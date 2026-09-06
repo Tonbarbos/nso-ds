@@ -1,0 +1,107 @@
+// Os bitmaps grandes que nao precisam morar na RAM.
+//
+// O ARM9 tem 3584 KB no BlocksDS e o binario ja ocupava 3192 deles, deixando
+// 328 KB de heap - menos do que os 1085 KB do soundbank, entao o malloc do
+// audio_init falhava e o jogo ficava inteiro sem som.
+//
+// Dois blocos eram gordura pura:
+//   - as 32 fotos de post (651 KB) para mostrar DUAS de cada vez, a da KAngel
+//     na tela de cima e a da Ame na de baixo;
+//   - os 9 quadros base da webcam (432 KB) para um humor de cada vez.
+//
+// Aqui eles vem do cartao, como o bank.dat e o live.dat ja vinham, e ficam em
+// RAM so enquanto estao em uso: duas fotos e um quadro base, 89 KB ao todo.
+
+#include <nds.h>
+#include <stdio.h>
+#include <string.h>
+#include "fs.h"
+#include "tweet.h"
+#include "anim.h"
+
+// --- fotos de post -------------------------------------------------------
+// Duas fatias, porque uma pagina do Tweeter desenha duas fotos por quadro
+// enquanto os contadores de retweet sobem. Com uma so, cada quadro relia 40 KB
+// do cartao.
+#define TW_IMG_SZ  (TW_IMG_W * TW_IMG_H)
+#define TW_REC     (TW_IMG_SZ + TW_PICN * 2)
+#define TW_HDR     20                       /* magica, n, w, h, ncores */
+#define TW_SLOTS   2
+
+static uint8_t  tw_pix[TW_SLOTS][TW_IMG_SZ] __attribute__((aligned(4)));
+static uint16_t tw_pal[TW_SLOTS][TW_PICN];
+static int   tw_qual[TW_SLOTS] = { -1, -1 };
+static int   tw_prox;                       /* proxima fatia a ser gasta */
+
+// Deixa a foto `i` em RAM e devolve a fatia onde ela ficou, ou -1.
+static int tw_slot(int i)
+{
+    if (i < 0 || i >= N_TWIMG) return -1;
+    for (int s = 0; s < TW_SLOTS; s++)
+        if (tw_qual[s] == i) return s;
+
+    // O arquivo abre e FECHA a cada leitura. Deixa-lo aberto somava um quinto
+    // descritor sobre o cartao - bank.dat, live.dat, a BGM e o animbase.dat ja
+    // estavam abertos - e a janela do Tweeter travava na rodinha ao abrir.
+    FILE *f = fs_mount() ? fopen("twimg.dat", "rb") : NULL;
+    if (!f) return -1;
+
+    int s = tw_prox;
+    tw_prox = (tw_prox + 1) % TW_SLOTS;
+    tw_qual[s] = -1;              /* leitura pela metade nao vale como cache */
+    int ok = fseek(f, TW_HDR + (long)i * TW_REC, SEEK_SET) == 0 &&
+             fread(tw_pix[s], 1, TW_IMG_SZ, f) == TW_IMG_SZ &&
+             fread(tw_pal[s], 2, TW_PICN, f) == TW_PICN;
+    fclose(f);
+    if (!ok) return -1;
+    tw_qual[s] = i;
+    return s;
+}
+
+// Sem o arquivo, preto e uma paleta vazia: o post continua legivel, so a foto
+// e que sai em branco. Melhor do que devolver ponteiro nulo para o memcpy.
+static uint8_t  tw_vazio[TW_IMG_SZ] __attribute__((aligned(4)));
+static uint16_t tw_pal_vazia[TW_PICN];
+
+const uint8_t *tw_img(int i)
+{
+    int s = tw_slot(i);
+    return s < 0 ? tw_vazio : tw_pix[s];
+}
+
+const uint16_t *tw_img_pal(int i)
+{
+    int s = tw_slot(i);
+    return s < 0 ? tw_pal_vazia : tw_pal[s];
+}
+
+// --- quadro base da webcam ----------------------------------------------
+// Duas fatias, e por causa do celular: cada mensagem do JINE troca o humor para
+// o ame_sumaho e devolve para o idle logo depois. Com uma fatia so, esse
+// vaivem relia 48 KB do cartao duas vezes por mensagem.
+#define AB_SZ     (256 * 192)
+#define AB_HDR    12                        /* magica, n, tamanho */
+#define AB_SLOTS  2
+
+static uint8_t ab_pix[AB_SLOTS][AB_SZ] __attribute__((aligned(4)));
+static int   ab_qual[AB_SLOTS] = { -1, -1 };
+static int   ab_prox;
+
+const uint8_t *anim_base(int i)
+{
+    if (i < 0 || i >= N_ANIM) i = 0;
+    for (int s = 0; s < AB_SLOTS; s++)
+        if (ab_qual[s] == i) return ab_pix[s];
+
+    int s = ab_prox;
+    ab_prox = (ab_prox + 1) % AB_SLOTS;
+    ab_qual[s] = -1;
+
+    FILE *f = fs_mount() ? fopen("animbase.dat", "rb") : NULL;
+    if (!f) return ab_pix[s];
+    if (fseek(f, AB_HDR + (long)i * AB_SZ, SEEK_SET) == 0 &&
+        fread(ab_pix[s], 1, AB_SZ, f) == AB_SZ)
+        ab_qual[s] = i;
+    fclose(f);
+    return ab_pix[s];
+}

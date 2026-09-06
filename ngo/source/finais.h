@@ -1,0 +1,48 @@
+#pragma once
+#include <stdint.h>
+/* A grade da tela de GAME OVER: um quadradinho por final. */
+#define N_FIM 24
+#define N_CREDITO 11
+#define N_BAD 11   /* falas do Catastrophe */
+#define N_MIDOKU 4  /* Event_4timesJINE: o aviso do Flatline */
+#define N_INRAN 2   /* Ending_Lust: as duas falas dela */
+#define N_NEEDY 19  /* todas as falas da cena */
+#define NEEDY_SPAM 12   /* "you dont do you", repetida 19 vezes */
+#define N_WORK 6     /* Ending_Work: 4 falas antes dos anos, 2 depois */
+#define N_WORK_OP 12  /* 3 respostas para a JINE004 e 9 para a JINE005 */
+#define FIM_GRAND           0
+#define FIM_HAPPY           1
+#define FIM_META            2
+#define FIM_NORMAL          3
+#define FIM_BAD             4
+#define FIM_WORK            5
+#define FIM_NEEDY           6
+#define FIM_YAMI            7
+#define FIM_AV              8
+#define FIM_HEALTHY         9
+#define FIM_LUST           10
+#define FIM_NTR            11
+#define FIM_SUKISUKI       12
+#define FIM_STRESSFUL      13
+#define FIM_SUCIDE         14
+#define FIM_JINE           15
+#define FIM_KOWAIINTERNET  16
+#define FIM_YARISUTE       17
+#define FIM_KYOUSO         18
+#define FIM_JISATU         19
+#define FIM_JIKKA          20
+#define FIM_GINGA          21
+#define FIM_DARKANGEL      22
+#define FIM_IDEON          23
+extern const char *const fim_work[N_WORK];
+extern const char *const fim_work_op[N_WORK_OP];
+extern const char *const fim_needy[N_NEEDY];
+extern const char *const fim_vezes[5];
+extern const char *const fim_trauma[5];
+extern const char *const fim_bad[N_BAD];
+extern const char *const fim_bad_sep;
+extern const char *const fim_midoku[N_MIDOKU];
+extern const char *const fim_inran[N_INRAN];
+extern const char *const fim_nome[N_FIM];
+extern const char *const fim_razao[N_FIM][2];
+extern const char *const fim_creditos[N_CREDITO];

@@ -1,0 +1,81 @@
+# =============================================================================
+# ngo-ds - o que NAO vai para o repositorio
+#
+# Duas regras mandam aqui, e as duas sao de recusa por padrao:
+#
+#   1. Nada que saia do computador de quem desenvolve. Os despejos de
+#      diagnostico trazem nome de usuario do Windows, caminhos de instalacao,
+#      registro, modelo de placa e de monitor, e estado de save.
+#   2. Nada que venha do jogo. A arte, o texto, o audio e o codigo decompilado
+#      sao da Why so serious? / WSS playground; o port e o codigo daqui, nao os
+#      assets. Quem for compilar precisa da propria copia do jogo e roda os
+#      geradores de tools/.
+#
+# Por isso a pasta ngo/source/ e "tudo bloqueado, e libera o que se sabe que e
+# codigo": arquivo gerado novo que apareca fica de fora sozinho, sem depender
+# de alguem lembrar de vir aqui.
+# =============================================================================
+
+# --- 1. dados pessoais -------------------------------------------------------
+ngo_diag*.txt
+*.sav
+*.dsv
+
+# --- 2. o jogo ---------------------------------------------------------------
+# assets extraidos, o Assembly-CSharp decompilado, sprites, audio original
+fontes/
+# quadros do video de referencia: sao capturas do jogo
+ref/
+# a documentacao cita falas dos finais e mensagens do JINE - texto original do
+# jogo, ainda que em trecho curto
+spec/
+GAMEPLAY.md
+ESTADO_DO_PROJETO.md
+
+# --- 2b. os geradores --------------------------------------------------------
+# tools/ traz caminho absoluto com o usuario do Windows em quase todo arquivo, e
+# os geradores descrevem como extrair os assets do jogo. Ficam fora.
+tools/
+
+# --- 3. fontes gerados a partir dos assets -----------------------------------
+# Bloqueia tudo e libera so o que e escrito a mao. Os .h passam porque so tem
+# medida, contagem e declaracao - nenhum dado do jogo.
+ngo/source/*.c
+!ngo/source/main.c
+!ngo/source/audio.c
+!ngo/source/bank.c
+!ngo/source/blobs.c
+!ngo/source/fs.c
+
+# --- 4. dados empacotados para o cartao --------------------------------------
+ngo/nitrofs/
+ngo/audio/
+
+# --- 4b. o projeto de exemplo -----------------------------------------------
+# hello/ e o template do BlocksDS que serviu para levantar a toolchain. Nao faz
+# parte do port e traz audio de terceiros com licenca propria (mod-archive).
+hello/
+
+# --- 5. saida de compilacao --------------------------------------------------
+ngo/build/
+*.nds
+*.elf
+*.map
+*.o
+*.d
+*.bin
+
+# --- 6. copias de trabalho ---------------------------------------------------
+# backup/ guarda uma copia do main.c a cada patch, e tambem dos .c gerados:
+# 96 MB que nao interessam a ninguem de fora.
+backup/
+*.antes_*
+*.ok-*
+
+# --- 7. lixo de editor e de sistema ------------------------------------------
+__pycache__/
+*.pyc
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

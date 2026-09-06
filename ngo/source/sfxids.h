@@ -1,0 +1,52 @@
+#pragma once
+/* Gerado por tools/mkaudio.py a partir de tools/sfx_manifest.py. */
+#include "soundbank.h"
+
+#define SND_BOOT_PIKO        SFX_BIOS_PIKO
+#define SND_BOOT_HDD         SFX_BIOS_HDD
+#define SND_BOOT_CAUTION     SFX_BOOT_CAUTION
+#define SND_BOOT_JINGLE      SFX_BOOT
+#define SND_DAY_START        SFX_DAY_START
+#define SND_UI_CLICK         SFX_CLICK
+#define SND_UI_SELECT        SFX_PIPORO
+#define SND_UI_CONFIRM       SFX_COMMAND_EXECUTE
+#define SND_UI_CANCEL        SFX_WINDOW_CLOSE
+#define SND_UI_ERROR         SFX_ERROR
+#define SND_JINE_RECEIVE     SFX_JINE_RECIEVE
+#define SND_JINE_SEND        SFX_JINE_SEND_STAMP
+#define SND_NOTIFICATION     SFX_NSO_NOTIFICATION
+#define SND_STATUS_SHOWDIFF  SFX_STATUS_SHOWDIFF
+#define SND_RENEWAL          SFX_RENEWAL
+#define SND_ZAZAZA           SFX_ODEKAKE_ZAZAZA
+#define SND_STRESS_UP1       SFX_STRESS_UP_LV1
+#define SND_STRESS_UP2       SFX_STRESS_UP_LV2
+#define SND_STRESS_UP3       SFX_STRESS_UP_LV3
+#define SND_STRESS_DOWN      SFX_STRESS_DOWN
+#define SND_STATUS_UP        SFX_STATUS_UP
+#define SND_STATUS_DOWN      SFX_STATUS_DOWN
+#define SND_NADENADE         SFX_NADENADE_1
+#define SND_NADENADE2        SFX_NADENADE_2
+#define SND_SUPERCHAT        SFX_HAISIN_SUPERCHAT
+#define SND_TRASH            SFX_TRASH
+#define SND_STREAM_END       SFX_ENDHAISHIN
+#define SND_RESULT_START     SFX_RESULT_START
+#define SND_PIYO             SFX_PIYO
+#define SND_TETEHEN          SFX_TETEHEN
+#define SND_PIEN             SFX_PIEN
+#define SND_MAIL             SFX_MAIL
+#define SND_BLUESCREEN       SFX_BLUESCREEN
+#define SND_HEARTBEAT        SFX_HEARTBEAT
+#define SND_ZUGOZUGO         SFX_ZUGOZUGOZUGO
+#define SND_ZUBASI           SFX_ZUBASI
+#define SND_BUGO             SFX_BUGO
+#define SND_SEX_ZUBA         SFX_ZUBAZUBA
+#define SND_SEX_PERO         SFX_PEROPERO
+#define SND_GAMEPLAY         SFX_GAMEPLAY
+#define SND_TAKEPILL1        SFX_TAKEPILL_LV1
+#define SND_TAKEPILL2        SFX_TAKEPILL_LV2
+#define SND_TAKEPILL3        SFX_TAKEPILL_LV3
+#define SND_TAKEPILL4        SFX_TAKEPILL_LV4
+#define SND_PILL_SHAKE       SFX_PILL_ZARAZARA
+#define SND_POKO             SFX_POKO
+#define SND_ZUGYAAN          SFX_ZUGYAAAANN
+#define SND_GOSOGOSO         SFX_GOSOGOSO

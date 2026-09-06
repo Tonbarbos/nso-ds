@@ -1,0 +1,11 @@
+#pragma once
+#include <stdint.h>
+#define N_EMOJI 14
+#define EMOJI_W 12
+#define EMOJI_H 8
+#define EMOJI_NCOL 8
+#define EMOJI_1 127            /* primeiro codigo de emoji */
+#define EMOJI_N 141            /* o codigo de continuacao, em branco */
+/* os indices no bitmap sao 1..EMOJI_NCOL; 0 e transparente */
+extern const uint8_t emoji_pix[N_EMOJI][EMOJI_W * EMOJI_H];
+extern const uint16_t emoji_rgb[EMOJI_NCOL];
