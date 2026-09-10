@@ -231,5 +231,8 @@
 #define CLIP_NTR3                     228
 #define CLIP_NTR4                     229
 #define CLIP_NTR5                     230
-#define CLIP_END                      231
-#define N_CLIPS 232
+#define CLIP_SAYONARA1                231
+#define CLIP_SAYONARA2                232
+#define CLIP_SAYONARA3                233
+#define CLIP_END                      234
+#define N_CLIPS 235

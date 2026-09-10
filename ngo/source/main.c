@@ -705,17 +705,26 @@ static int bd_t = 0;
    da 7,2 quadros por caractere. Era um valor fixo aqui: as falas curtas ficavam
    arrastadas e as longas nao davam tempo de ler. */
 #define KY_FALA    45            /* piso: nem a fala mais curta passa voando */
-static int ky_espera(const char *t)
+
+/* JineManager.AddJineHistory: em ingles a espera e o TAMANHO da fala vezes 120
+   ms - a 60 Hz, 7,2 quadros por caractere. (JP usa 180, CN/KO/TW usam 200.)
+
+   Sem teto, de proposito: o original tambem nao tem. Quem manda no ritmo e o
+   tamanho da fala, e quem tiver pressa aperta - a espera do original chama-se
+   DelaySkippable, e o jn_pula e esse clique. */
+#define JN_PISO    45            /* nem a fala mais curta passa voando */
+static int jn_pula = 0;          /* o toque mantido adianta a espera */
+static int jn_espera(const char *t)
 {
     int n = 0;
     while (t && t[n]) n++;
-    // O original da 7,2 quadros por caractere. Aqui sai um pouco mais rapido:
-    // a fala do port e a mesma, mas ela chega em uma tela de 256 px e com o
-    // surto por cima, e nesse ritmo a cena arrastava.
-    int q = n * 5;
-    if (q < KY_FALA) q = KY_FALA;
-    if (q > 240) q = 240;        /* teto de 4 s */
-    return q;
+    int q = n * 36 / 5;          /* 120 ms por caractere, a 60 Hz */
+    return q < JN_PISO ? JN_PISO : q;
+}
+
+static int ky_espera(const char *t)
+{
+    return jn_espera(t);
 }
 #define KY_ANTES    5            /* falas antes de a conversa tomar tudo */
 #define KY_RAMPA  300            /* 5 s: o vortice primeiro, o vermelho depois */
@@ -1053,7 +1062,6 @@ static void enter_epi(void);
 static void enter_pick(void);
 static void draw_cuddle_side(void);
 static void love_dim(int amt);
-static void draw_love(int f);
 static void enter_love(void);
 static void end_love(void);
 static void dim_pal(void);
@@ -1292,6 +1300,7 @@ static void enter_tweet(void);
 #define JK_EVOPC  17   /* a resposta dele: jn_txt e o indice em ev_opc */
 #define JK_MIDOKU 18   /* aviso do Flatline: jn_txt e o indice em fim_midoku */
 #define JK_INRAN  19   /* Ending_Lust: jn_txt e o indice em fim_inran */
+#define JK_SUI    20   /* Ending_Sucide: jn_txt e o indice em fim_sui */
 
 static const int TM_MAX[N_STATS] = { 0, 100, 120, 100 };
 /* O teto do estresse e 100 ate ela estourar; ai o jogo o sobe para 120
@@ -2102,7 +2111,8 @@ static void bd_tick(void)
     bd_t++;
     switch (bd_fase) {
     case 0:                                   /* as falas */
-        if (bd_t < BD_FALA) return;
+        // Era um valor fixo: as falas longas passavam antes de dar tempo de ler.
+        if (bd_t < jn_espera(fim_bad[bd_f]) && !jn_pula) return;
         bd_t = 0;
         if (bd_f == BD_ANTES) bgm_outra("bgm_yami.raw");   /* BGM_event_yami */
         jn_add(0, JK_BAD, bd_f, 0, 0);
@@ -2638,9 +2648,8 @@ static void wk_tick(void)
     wk_t++;
     switch (wk_fase) {
     case 0: {                                 /* as quatro primeiras falas */
-        int espera = (int)strlen(fim_work[wk_f]) * 8;
-        if (espera < WK_FALA) espera = WK_FALA;
-        if (espera > 330) espera = 330;
+        int espera = jn_espera(fim_work[wk_f]);
+        if (jn_pula) espera = wk_t + 1;
         // Metade da espera com as reticencias no ar, metade depois da fala.
         if (wk_t == espera / 2) { wk_digita(); return; }
         if (wk_t < espera) return;
@@ -2771,6 +2780,84 @@ static void nt_tick(void)
     }
 }
 
+// Ending_Sucide (There Are No Angels). Seis falas de manha, quatro a noite
+// pedindo a ultima live, e a live do terraco.
+//
+// As quatro da noite nao esperam anoitecer: o original assina o DayPart e so
+// age quando ele chega a 3, mas aqui os atalhos ja estao travados e o jogador
+// nao teria como fazer a noite chegar - a cena ficaria parada. Correm seguidas,
+// como no Catastrophe.
+#define SU_FALA  150             /* 2,5 s entre uma fala e a seguinte */
+#define SU_LIVE  210             /* 3,5 s da ultima fala ate a live comecar */
+#define SU_DLG   240             /* 4 s do fim da live ate a cartela */
+static int su_on = 0, su_fase = 0, su_f = 0;
+static unsigned su_vbl = 0;
+
+static void su_comeca(void)
+{
+    rot_on = 0;
+    rot_atalhos = 0;             /* SetShortcutState(false) */
+    n_toast = 0;
+    fim_atual = FIM_SUCIDE;
+    fim_dlg = 0;
+    su_on = 1; su_fase = 0; su_f = 0; su_vbl = vbl_count;
+    // Como no Catastrophe: o go_avancar acabou de por a paleta da regua de dias
+    // na tela de cima, e sem devolver a da webcam a Ame sai preta.
+    anim_set(anim_i);
+    anim_tick();
+    state = ST_JINE; t = 0;
+    jn_pal_load();
+    dmaCopy(pal_jn, BG_PALETTE_SUB, 256 * 2);
+    jn_scroll = 0;
+    draw_jine();
+    bgm_outra("bgm_dead.raw");   /* BGM_ending_dead */
+}
+
+// Acabada a live nao ha post nenhum: o original chama o osimai() direto, que e
+// a cartela. O ceu com a antena - o ultimo quadro do sayonara3 - fica na tela
+// de cima ate ela subir.
+static void su_pos_live(void)
+{
+    su_fase = 3; su_vbl = vbl_count;
+    // Quem apaga a faixa da legenda e o end_live, que esta cena pula: sem isto
+    // a ultima legenda ficaria no ar por cima da cartela.
+    clear_b(band_gfx, 0);
+    bgHide(2);
+}
+
+static void su_tick(void)
+{
+    if (!su_on || fim_dlg) return;
+    if (su_fase == 2) return;            /* a live corre no ST_LIVE */
+    int dt = (int)(vbl_count - su_vbl);
+    if (su_fase == 0) {                  /* as dez falas */
+        if (dt < jn_espera(fim_sui[su_f]) && !jn_pula) return;
+        su_vbl = vbl_count;
+        jn_add(0, JK_SUI, su_f, 0, 0);
+        sfx(SND_JINE_RECEIVE);
+        jn_scroll = 0;
+        draw_jine();
+        if (++su_f >= N_SUI) su_fase = 1;
+        return;
+    }
+    if (su_fase == 1) {                  /* e entao a live do terraco */
+        if (dt < SU_LIVE) return;
+        su_fase = 2;
+        // Quem indexa o roteiro e o scr_live, nao o live_sel - o mesmo cuidado
+        // do Cucked, senao roda a live do Dia 0.
+        live_sel = scr_live = LIVE_SUI;
+        // AudioManager.StopAll() e entao o BGM_wind, em laco: o vento do
+        // terraco. O enter_live nao mexe na musica, entao ela atravessa a cena.
+        bgm_outra("bgm_wind.raw");
+        enter_live();
+        return;
+    }
+    if (dt >= SU_DLG && !fim_dlg) {      /* a cartela */
+        fim_dlg = 1;
+        draw_fim_dlg(sub_gfx);
+    }
+}
+
 /* Qual grupo de evento cabe no estado dela agora. Sao as mesmas condicoes que
    dao nome aos grupos do EventChooser. */
 static int ev_pool_ok(int p)
@@ -2830,9 +2917,8 @@ static void ev_tick(void)
     }
     if (ev_f >= e->n_fala) return;
     const char *t = ev_fala[e->fala0 + ev_f];
-    int espera = (int)strlen(t) * 7;
-    if (espera < EV_FALA) espera = EV_FALA;
-    if (ev_t < espera) return;
+    int espera = jn_espera(t);
+    if (ev_t < espera && !jn_pula) return;
     ev_t = 0;
     jn_add(0, JK_EVENT, e->fala0 + ev_f, 0, 0);
     sfx(SND_JINE_RECEIVE);
@@ -2952,8 +3038,6 @@ static void bm_tick(void)
 #define LU_CICLO  120            /* 2 s por leva de fogos, e recomeca */
 #define LU_SAIDA  210            /* 3,5 s dela saindo do quarto */
 #define LU_CENA   300            /* 5 s de cena do *** */
-#define LU_SHAKE   24            /* o mesmo balanco do LV_SHAKE, que
-                                    so e definido bem mais abaixo */
 #define LU_JANELA 3              /* fase: a janela no ar, esperando a escolha */
 #define LU_SAINDO 4              /* fase: ela saindo (so na primeira vez) */
 #define LU_EFEITO 5              /* fase: os coracoes e o balanco */
@@ -2961,78 +3045,11 @@ static void bm_tick(void)
 static int lu_wf = 0;            /* ultimo quadro vivo mostrado */
 static int lu_saiu = 0;          /* ela ja saiu do quarto e nao volta */
 
-/* Fogos de artificio brancos em forma de coracao, na tela de cima - que a esta
-   altura esta vazia, porque ela saiu do quarto e nao voltou. Eles abrem do
-   centro para fora e apagam junto com o contador. */
-/* O quarto deslocado para cima dentro do proprio buffer, repetindo a ultima
-   linha no lugar que sobra. O tremor era feito no REG_BG3Y, que rola o fundo e
-   deixava uma faixa preta embaixo. */
-static void lu_quarto(int dy)
-{
-    for (int y = 0; y < 192; y++) {
-        int sy = y + dy;
-        if (sy > 191) sy = 191;
-        memcpy(mt_buf + y * 256, tr_buf + sy * 256, 256);
-    }
-}
+/* A cena do *** mora la embaixo, junto do pal_love: e de la que sai a cor da
+   parede em que os coracoes se dissolvem. */
+static void lv_cena(int f);
+static void lu_fogo(int f);
 
-/* Um coracao que entra e sai por preenchimento. A paleta nao mistura cor, entao
-   o "fade" e o desenho se completando: primeiro um pixel a cada quatro, depois
-   um a cada dois, depois inteiro - e o caminho de volta na saida. */
-static void lu_coracao(int x, int y, int nivel)
-{
-    if (nivel <= 0) return;
-    for (int r = 0; r < HEART_SZ; r++)
-        for (int c = 0; c < HEART_SZ; c++) {
-            if (!heart_ico[r * HEART_SZ + c]) continue;
-            if (nivel == 1 && ((r + c) & 3)) continue;
-            if (nivel == 2 && ((r + c) & 1)) continue;
-            if (nivel == 3 && ((r + c) & 3) == 3) continue;
-            pxb(mt_buf, x + c, y + r, C_HEART);
-        }
-}
-
-/* Os coracoes da parede. No video eles nao sobem do chao: aparecem em pontos
-   espalhados da parede da direita, no lugar, e somem ali mesmo. Cada um tem
-   vida propria e sorteia posicao nova a cada volta. */
-#define LU_NCOR  9               /* quantos ao mesmo tempo */
-#define LU_VIDA  75              /* 1,25 s de vida por coracao */
-static void lu_coracoes(int f)
-{
-    for (int i = 0; i < LU_NCOR; i++) {
-        int t = f + i * 17;                      /* cada um em seu tempo */
-        unsigned h = (unsigned)((t / LU_VIDA) * 2654435761u + i * 40503u);
-        int fase = t % LU_VIDA;
-        int x = 132 + (int)((h >> 9) % 108);     /* a faixa da parede */
-        int y = 14 + (int)((h >> 19) % 104);
-        int q = LU_VIDA / 4;
-        int nivel = fase < q ? 1 + fase * 3 / q
-                  : fase > LU_VIDA - q ? 1 + (LU_VIDA - fase) * 3 / q : 4;
-        if (nivel > 4) nivel = 4;
-        lu_coracao(x, y, nivel);
-    }
-}
-
-/* Coracoes estourando em volta da cadeira vazia - os "fogos". Desenham POR CIMA
-   do quarto que o lu_quarto acabou de montar. */
-#define LU_NFOG  7               /* quantos fogos ao mesmo tempo */
-#define LU_VFOG  54              /* 0,9 s por fogo */
-static void lu_fogo(int f)
-{
-    for (int k = 0; k < LU_NFOG; k++) {
-        int t = f + k * 23;
-        unsigned h = (unsigned)((t / LU_VFOG) * 1103515245u + k * 12345u);
-        int fase = t % LU_VFOG;
-        // posicao sorteada na tela inteira, longe das bordas
-        int x = 8 + (int)((h >> 7) % (256 - 16 - HEART_SZ));
-        int y = 8 + (int)((h >> 18) % (192 - 16 - HEART_SZ));
-        int q = LU_VFOG / 3;
-        int nivel = fase < q ? 1 + fase * 3 / q
-                  : fase > LU_VFOG - q ? 1 + (LU_VFOG - fase) * 3 / q : 4;
-        if (nivel > 4) nivel = 4;
-        lu_coracao(x, y, nivel);
-    }
-}
 static int lu_on = 0, lu_fase = 0;
 static unsigned lu_vbl = 0;
 
@@ -3043,7 +3060,12 @@ static void lu_escolhe(void)
     sfx(SND_UI_CONFIRM);
     lu_vezes++;
     lu_vbl = vbl_count;
-    love_dim(256);                   /* a tela de baixo escurece, como no *** */
+    // Zero, nao 256: conferido no video, neste final a tela NUNCA apaga
+    // durante o ***. Com 256 a de baixo saia escura na primeira vez e a de cima
+    // na segunda - na primeira o quadro vivo do clipe repunha a paleta de cima,
+    // na segunda nao ha clipe nenhum para repor. A chamada fica porque e ela
+    // que arruma o pal_love e o pend_pal; so o escurecimento sai.
+    love_dim(0);
     if (lu_saiu) {
         // Ela JA esta fora do quarto: nao ha saida para mostrar de novo. Era
         // isso que a fazia nascer na cadeira a cada escolha.
@@ -3078,7 +3100,7 @@ static void lu_tick(void)
     if (!lu_on) return;
     int dt = (int)(vbl_count - lu_vbl);
     if (lu_fase < N_INRAN) {
-        if (dt < LU_FALA) return;
+        if (dt < jn_espera(fim_inran[lu_fase]) && !jn_pula) return;
         lu_vbl = vbl_count;
         jn_add(0, JK_INRAN, lu_fase, 0, 0);
         sfx(SND_JINE_RECEIVE);
@@ -3125,25 +3147,10 @@ static void lu_tick(void)
     if (lu_fase == LU_EFEITO) {           /* os coracoes e o balanco */
         int f = dt;
         if (f == LU_CENA / 2) sfx(SND_SEX_PERO);
-        // A tela de cima esta com a paleta do QUARTO, e o C_HEART e um indice
-        // da interface: sem fixar a cor aqui os coracoes saiam invisiveis.
-        // A tela de cima esta com a paleta do QUARTO, e o C_HEART e um indice
-        // da interface: sem fixar a cor aqui os coracoes saiam invisiveis.
-        BG_PALETTE[C_HEART] = ARGB16(1, 31, 6, 15);
-        {
-            // O tremor e feito no proprio buffer, nao no registrador de
-            // rolagem: assim nao abre faixa preta embaixo.
-            int ph = f % LU_SHAKE;
-            int sub = ph < LU_SHAKE / 2 ? ph : LU_SHAKE - ph;
-            lu_quarto(sub * 4 / (LU_SHAKE / 2));
-            lu_coracoes(f);       /* os da parede */
-            lu_fogo(f);           /* e os fogos, espalhados */
-            mt_pend = 1;
-        }
-        if (f % LU_SHAKE == LU_SHAKE / 2) sfx(SND_PIYO);
+        lv_cena(f);               /* a mesma cena do Hang Out */
+        lu_fogo(f);               /* e os fogos, que so este final tem */
         if (f < LU_CENA) return;
         lu_vbl = vbl_count;
-        love_dim(0);                      /* a tela de baixo clareia de volta */
         // O quarto limpo volta: sem isto os coracoes da cena ficavam parados na
         // tela enquanto a janela esperava a proxima escolha.
         memcpy(mt_buf, tr_buf, 256 * 192);
@@ -3838,6 +3845,7 @@ static const char *jn_text(int r)
     if (jn_kind[r] == JK_EVOPC) return ev_resp[jn_txt[r]];
     if (jn_kind[r] == JK_MIDOKU) return fim_midoku[jn_txt[r]];
     if (jn_kind[r] == JK_INRAN)  return fim_inran[jn_txt[r]];
+    if (jn_kind[r] == JK_SUI)    return fim_sui[jn_txt[r]];
     if (jn_kind[r] == JK_QUIZ) {
         int p = jn_txt[r] >> 5, v = jn_txt[r] & 31;
         if (p == 0) return places[v].nome;
@@ -6429,9 +6437,12 @@ static void go_avancar(void)
     // que e o "else" dela; os outros sete caem no Catastrophe junto.
     if (day >= 30 && fim_atual < 0 && fim_pend < 0) {
         // A ordem do chooseMaturo, nos ramos que existem: os dois status
-        // altos e o Needy; so o amor, e o Labor is Evil; o resto cai no
-        // Catastrophe (junto com o Sucide, que ainda nao existe).
+        // altos e o Needy; so a escuridao, e o There Are No Angels; so o amor,
+        // e o Labor is Evil; o resto cai no Catastrophe. Os ramos de 500 mil e
+        // de 1 milhao de seguidores ainda nao existem, e como todos eles vem
+        // ANTES destes, quem chegar la em cima cai no Needy por enquanto.
         if (darkness >= 60 && affection >= 60) fim_pend = FIM_NEEDY;
+        else if (darkness >= 60)               fim_pend = FIM_SUCIDE;
         else if (affection >= 60)              fim_pend = FIM_WORK;
         else                                   fim_pend = FIM_BAD;
         return;
@@ -7794,7 +7805,6 @@ static void draw_cuddle_side(void)
 #define LV_CALMA   90            /* 1,5 s ate parar de tremer e clarear */
 #define LV_FADE    60            /* 1 s do escurecimento (DOTween.To .. 1f, 1f) */
 #define LV_SHAKE   24            /* um balanco inteiro: 0,2 s para cada lado */
-#define N_CORACAO   7
 
 #define LV_A2 (LV_SAIDA + LV_ESPERA)              /* comecam os coracoes */
 #define LV_A3 (LV_A2 + LV_CENA)                   /* acabam os coracoes */
@@ -7828,24 +7838,211 @@ static void love_dim(int amt)
     pend_pal = pal_love;         /* os quadros do clipe seguem a mesma paleta */
 }
 
-// O quarto vazio e recopiado a cada quadro antes dos coracoes: desenhando
-// direto na tela eles iam deixando rastro e viravam uma coluna rosa.
-static void draw_love(int f)
+
+/* --- a cena do ***, a mesma no Hang Out e no Ending_Lust ----------------
+   Medido no video (1011-1019), quadro a quadro: os coracoes nascem na parede,
+   SOBEM uns 9 px na escala do DS, encolhem e somem. Nao ficam parados
+   piscando, que e o que eu tinha feito antes. */
+
+/* O quarto deslocado para cima dentro do proprio buffer, repetindo a ultima
+   linha no lugar que sobra. O tremor era feito no REG_BG3Y, que rola o fundo e
+   deixava uma faixa preta embaixo. */
+static void lv_quarto(int dy)
 {
-    memcpy(mt_buf, tr_buf, 256 * 192);
-    for (int i = 0; i < N_CORACAO; i++) {
-        int fase = (f * 2 + i * 47) % 220;
-        int hx = 196 + ((i * 37) % 46);
-        int hy = 176 - fase * 3 / 4;
-        if (hy < 20 || hy > 180) continue;
-        const uint8_t *p = heart_ico;
-        for (int r = 0; r < HEART_SZ; r++)
-            for (int c = 0; c < HEART_SZ; c++)
-                if (p[r * HEART_SZ + c])
-                    pxb(mt_buf, hx + c, hy + r, C_HEART);
+    for (int y = 0; y < 192; y++) {
+        int sy = y + dy;
+        if (sy > 191) sy = 191;
+        memcpy(mt_buf + y * 256, tr_buf + sy * 256, 256);
     }
+}
+
+/* Os passos entre a parede e o rosa cheio. O DS nao mistura cor por pixel,
+   entao o "fade" tem de estar na PALETA: em vez de desenhar meio coracao,
+   desenha-se o coracao inteiro numa cor que ja e quase a da parede.
+
+   Quantos passos dao e coisa que so se sabe olhando o quarto - por isso o
+   lv_niv e contado na hora, e nao um numero fixo aqui. Com os 21 indices que o
+   quarto deixa livres dao os oito; sem nenhum, a cena cai para um tom so. */
+#define LV_NIV_MAX 8
+static uint8_t  lv_cor[LV_NIV_MAX] = { C_HEART, C_HEART, C_HEART, C_HEART,
+                                       C_HEART, C_HEART, C_HEART, C_HEART };
+static uint16_t lv_rgb[LV_NIV_MAX];
+static int lv_niv = 1;
+
+static uint16_t lv_mistura(uint16_t a, uint16_t b, int k)   /* k em oitavos */
+{
+    int r = (( a        & 31) * (8 - k) + ( b        & 31) * k) / 8;
+    int g = (((a >>  5) & 31) * (8 - k) + ((b >>  5) & 31) * k) / 8;
+    int z = (((a >> 10) & 31) * (8 - k) + ((b >> 10) & 31) * k) / 8;
+    return (uint16_t)(0x8000 | (z << 10) | (g << 5) | r);
+}
+
+/* Tem de rodar DEPOIS de o quarto estar no tr_buf: so entao da para saber quais
+   indices ele deixou livres e qual e a cor da parede onde os coracoes nascem.
+   Se nao sobrar indice nenhum, todos os niveis caem no C_HEART e a cena volta a
+   ser o que era - feia, mas inteira. */
+static void lv_paleta(void)
+{
+    uint8_t uso[256];
+    int hist[256];
+    memset(uso, 0, sizeof uso);
+    memset(hist, 0, sizeof hist);
+    for (int i = 0; i < 256 * 192; i++) uso[tr_buf[i]] = 1;
+    // A amostra sai da faixa onde os coracoes nascem de verdade - a beirada
+    // direita -, nao do meio do quarto: e nessa cor que eles tem de sumir.
+    for (int y = 20; y < 120; y++)
+        for (int x = 226; x < 256; x++) hist[tr_buf[y * 256 + x]]++;
+    int parede = 0;
+    for (int i = 1; i < 256; i++) if (hist[i] > hist[parede]) parede = i;
+
+    // Do BG_PALETTE, nao do pal_love: no Ending_Lust a tela de cima NAO esta
+    // escurecida, e misturar com a parede escura fazia o coracao fraco sair
+    // marrom em cima de uma parede clara.
+    uint16_t fundo = BG_PALETTE[parede], cheio = ARGB16(1, 31, 6, 15);
+    int n = 0;
+    // De cima para baixo: a faixa alta e a da interface, que a tela de CIMA nao
+    // usa durante a cena - o quarto e a unica coisa no ar.
+    for (int i = 255; i >= 1 && n < LV_NIV_MAX - 1; i--) {
+        if (uso[i] || i == C_HEART) continue;
+        lv_cor[n++] = (uint8_t)i;
+    }
+    // As cores so depois de saber QUANTOS degraus deram: eles tem de ir da
+    // parede ao rosa cheio seja qual for o numero, senao os niveis fracos saem
+    // pintados de rosa forte.
+    lv_niv = n + 1;
+    for (int k = 0; k < n; k++)
+        lv_rgb[k] = lv_mistura(fundo, cheio, (k + 1) * 8 / lv_niv);
+    lv_cor[n] = C_HEART;
+    lv_rgb[n] = cheio;
+}
+
+/* Um coracao de tamanho qualquer, centrado em (x,y), por amostragem do desenho
+   de 10x10. Dez tamanhos em vez dos quatro degraus de preenchimento de antes -
+   e o que faz o crescimento parecer continuo. */
+static void lv_coracao(int x, int y, int sz, int niv)
+{
+    if (sz <= 0) return;
+    if (sz > HEART_SZ) sz = HEART_SZ;
+    if (niv < 0) niv = 0;
+    if (niv >= lv_niv) niv = lv_niv - 1;
+    uint8_t cor = lv_cor[niv];
+    int x0 = x - sz / 2, y0 = y - sz / 2;
+    for (int r = 0; r < sz; r++) {
+        const uint8_t *lin = heart_ico + (r * HEART_SZ / sz) * HEART_SZ;
+        for (int c = 0; c < sz; c++)
+            if (lin[c * HEART_SZ / sz]) pxb(mt_buf, x0 + c, y0 + r, cor);
+    }
+}
+
+/* Os coracoes que saem da parede.
+
+   Medido no video, seguindo cada um: eles NAO se espalham pelo quarto - ficam
+   todos numa faixa estreita da beirada direita (fracoes 0,88 a 0,98 da largura
+   do quarto) e sobem dali. E a subida e AMORTECIDA: um deles anda 78,5 -> 70,6
+   -> 68,9 -> 68,0 -> 67,6, ou seja passos de 8,0 / 1,7 / 0,9 / 0,4. Ele sai
+   depressa e vai parando, como se a parede o tivesse expulsado.
+
+   O recorte 4:3 do mkanim.py e mais fechado que a webcam do jogo: as posicoes
+   do original cairiam em x = 241..268, metade fora da tela. Por isso a faixa
+   fica na beirada visivel e eles se descolam um pouco para a esquerda, coisa
+   que no original quase nao acontece - nesta moldura, sem isso nao da para ver
+   de onde saem. */
+#define LV_NCOR   7              /* quantos ao mesmo tempo */
+#define LV_VIDA  66              /* 1,1 s de vida por coracao */
+#define LV_SOBE  16              /* quanto sobe, com a saida amortecida */
+#define LV_SAI   14              /* quanto se descola da parede */
+#define LV_PAREDE 250            /* a coluna de onde eles saem */
+static void lv_coracoes(int f)
+{
+    for (int i = 0; i < LV_NCOR; i++) {
+        int t = f + i * 19;                      /* cada um em seu tempo */
+        // O `i` entra ANTES da multiplicacao. Somado depois ele so mexia nos
+        // bits baixos, e como a altura e o tamanho saem dos bits altos os sete
+        // coracoes sorteavam tudo igual e apareciam em cacho.
+        unsigned h = (unsigned)(t / LV_VIDA + i * 977) * 2654435761u;
+        int fase = t % LV_VIDA;
+        int y = 26 + (int)((h >> 19) % 92);      /* em qualquer altura */
+        int smax = 3 + (int)((h >> 27) % 7);     /* de 4 a 10 px, como no video */
+
+        // Sobe depressa e desce devagar, sem parar no cheio: parando, 30% da
+        // vida saia no mesmo tom e o coracao parecia piscar em vez de sumir.
+        int e = fase < LV_VIDA / 4
+              ? fase * 1024 / LV_VIDA
+              : (LV_VIDA - fase) * 1024 / (3 * LV_VIDA);
+        if (e < 16) continue;
+
+        // O afastamento amortecido: rapido no comeco, quase parado no fim. Em
+        // velocidade constante ele so flutuava; e a freada que faz a parede
+        // parecer a origem.
+        int p = fase * 256 / LV_VIDA;
+        int d = 256 - (256 - p) * (256 - p) / 256;
+        // Ele BROTA de um ponto: 1 px na parede e o tamanho cheio num quarto da
+        // vida, e dali em diante nao cresce mais. Seguindo o `d` como eu tinha
+        // feito, o coracao ficava maior justamente enquanto sumia - o `d` so
+        // chega ao fim no fim da vida -, e isso e o contrario de emergir.
+        int g = fase < LV_VIDA / 4 ? fase * 256 / (LV_VIDA / 4) : 256;
+        int sz = 1 + smax * g / 256;
+        lv_coracao(LV_PAREDE - (int)((h >> 9) % 7) - LV_SAI * d / 256,
+                   y - LV_SOBE * d / 256, sz, e * lv_niv / 257);
+    }
+}
+
+/* Um quadro inteiro da cena: o quarto tremendo e os coracoes da parede. E o que
+   o Hang Out e o final tem em comum - o final so acrescenta os fogos por cima.
+   O tremor e feito no proprio buffer, nao no registrador de rolagem: assim nao
+   abre faixa preta embaixo. */
+static void lv_cena(int f)
+{
+    int ph = f % LV_SHAKE;
+    int sub = ph < LV_SHAKE / 2 ? ph : LV_SHAKE - ph;
+    // O relogio da cena conta vblank, e o laco as vezes gasta mais de um
+    // quadro: "f == 0" pode simplesmente nao acontecer, e ai a cena inteira
+    // sairia com os coracoes de um tom so. Cena nova e quando o f anda para
+    // TRAS - disso nao escapa.
+    static int lv_ult = 1 << 30;
+    if (f < lv_ult) lv_paleta();
+    lv_ult = f;
+    // Os indices do coracao sao emprestados da faixa da interface: sem repor a
+    // cor a cada quadro eles somem assim que a paleta do quarto e empurrada de
+    // novo. Vao nos dois lugares - no BG_PALETTE para valer agora, e no
+    // pal_love para sobreviver ao pend_pal do caminho do Hang Out.
+    for (int k = 0; k < lv_niv; k++) {
+        BG_PALETTE[lv_cor[k]] = lv_rgb[k];
+        pal_love[lv_cor[k]]   = lv_rgb[k];
+    }
+    if (f % LV_SHAKE == LV_SHAKE / 2) sfx(SND_PIYO);
+    lv_quarto(sub * 4 / (LV_SHAKE / 2));
+    lv_coracoes(f);
     mt_pend = 1;
 }
+
+/* Coracoes estourando espalhados pela tela - os "fogos". Sao SO do Ending_Lust:
+   o *** de todo dia tem os da parede e nada mais. Desenham por cima do que o
+   lv_cena acabou de montar, com o mesmo crescer e desvanecer, so que sem subir:
+   eles estouram no lugar. */
+#define LU_NFOG  7               /* quantos fogos ao mesmo tempo */
+#define LU_VFOG  54              /* 0,9 s por fogo */
+static void lu_fogo(int f)
+{
+    for (int k = 0; k < LU_NFOG; k++) {
+        int t = f + k * 23;
+        // O mesmo cuidado dos coracoes da parede: o `k` antes da multiplicacao,
+        // senao os sete fogos sobem todos na mesma altura.
+        unsigned h = (unsigned)(t / LU_VFOG + k * 977) * 1103515245u;
+        int fase = t % LU_VFOG;
+        int x = 8 + (int)((h >>  7) % (256 - 16));
+        int y = 8 + (int)((h >> 18) % (192 - 16));
+        int e = fase < LU_VFOG / 4
+              ? fase * 1024 / LU_VFOG
+              : (LU_VFOG - fase) * 1024 / (3 * LU_VFOG);
+        if (e < 16) continue;
+        // Metade do tamanho ja de saida: preso ao envelope como os da parede,
+        // o fogo passava a vida em dois ou tres pixels.
+        lv_coracao(x, y, HEART_SZ / 2 + HEART_SZ * e / (2 * 256),
+                   e * lv_niv / 257);
+    }
+}
+
 
 static void enter_love(void)
 {
@@ -8163,7 +8360,15 @@ int main(void)
             else if (q == FIM_JINE)     ig_comeca();
             else if (q == FIM_STRESSFUL) bm_comeca();
             else if (q == FIM_LUST)      lu_comeca();
+            else if (q == FIM_SUCIDE)    su_comeca();
         }
+        // DelaySkippable: o toque MANTIDO adianta a espera da fala, em qualquer
+        // cena de fala corrida. Sem ele a conta do original - 7,2 quadros por
+        // caractere - deixaria as falas longas quase dez segundos paradas. Nao
+        // vale quando ha resposta a escolher, senao o mesmo toque escolheria
+        // sem querer.
+        jn_pula = state == ST_JINE && (keysHeld() & KEY_TOUCH) &&
+                  !jn_resv && wk_qpend < 0 && ky_perg < 0;
         rev_tick();
         ov_tick();
         bd_tick();
@@ -8175,6 +8380,7 @@ int main(void)
         ig_tick();
         bm_tick();
         lu_tick();
+        su_tick();
         if (hl_on && !fim_dlg && state == ST_TWEET && ++hl_t >= HL_PASSO) {
             // um post a cada HL_PASSO; depois do terceiro, a janela
             hl_t = 0;
@@ -8215,6 +8421,7 @@ int main(void)
                 memset(ev_visto, 0, sizeof ev_visto);
                 if (tilt) tilt_set(0);   /* a proxima run comeca reta */
                 bd_on = ov_on = hl_on = nd_on = ig_n = nt_on = wk_on = 0;
+                su_on = 0;
                 ig_on = 0; bm_on = 0; stress_teto = 100;
                 lu_on = 0; lu_so_sexo = 0; vezes_amor = 0;
                 lu_vezes = 0; lu_saiu = 0;
@@ -8344,6 +8551,12 @@ int main(void)
                     affection = 50; darkness = 40;
                     stress_teto = 120; stress = 120;
                     followers = 60000; daypart = 1; time_pend = 1;
+                    break;
+                case 10:
+                    // There Are No Angels: escuridao alta, amor abaixo de 60 e
+                    // longe dos 500 mil seguidores. Basta virar o dia 30.
+                    affection = 30; stress = 40; darkness = 70;
+                    followers = 90000; daypart = 2; time_pend = 1;
                     break;
                 case 7:
                     // Partida normal, sem final armado. Manha do dia escolhido,
@@ -8484,6 +8697,23 @@ int main(void)
             break;
 
         case ST_LIVE: {
+            // There Are No Angels: acabada a live, a tela de cima fica parada
+            // no ceu com a antena e quem manda e o su_tick. Deixando o resto do
+            // caso correr, o draw_live_bottom repintava por cima da cartela -
+            // mas sair antes do tratamento do toque deixava o OK dela morto.
+            if (su_on && su_fase >= 3) {
+                if (fim_dlg && (k & KEY_TOUCH)) {
+                    touchPosition tp;
+                    touchRead(&tp);
+                    if (tp.px >= FDLG_BX && tp.px < FDLG_BX + FDLG_BW &&
+                        tp.py >= FDLG_BY && tp.py < FDLG_BY + 16) {
+                        sfx(SND_UI_CONFIRM);
+                        su_on = 0; fim_dlg = 0;
+                        enter_gameover(FIM_SUCIDE);
+                    }
+                }
+                break;
+            }
             // clipe da KAngel: as chaves vem do live.dat
             int nk = live_clip_nkeys(live_clip);
             int want = -1, wf = 0;
@@ -8593,6 +8823,16 @@ int main(void)
                 // Ending_Ntr: a live e incontrolavel e nao rende nada. Ela
                 // corre sozinha ate o fim e entrega direto para o post.
                 if (live_fim) { sfx(SND_STREAM_END); nt_pos_live(); }
+                break;
+            }
+            if (su_on) {
+                // There Are No Angels: idem, e nem post existe - depois da
+                // queda vem a cartela. So na fase 2: sem essa guarda o
+                // su_pos_live rodava a cada quadro e reiniciava o relogio dela.
+                if (live_fim && su_fase == 2) {
+                    sfx(SND_STREAM_END);
+                    su_pos_live();
+                }
                 break;
             }
             if ((k & KEY_A) || live_fim) {
@@ -9133,26 +9373,22 @@ int main(void)
                 int f = lv_t - LV_A2;
                 if (f == 0) sfx(SND_SEX_ZUBA);
                 if (f == LV_CENA / 2) sfx(SND_SEX_PERO);
-                if (f % LV_SHAKE == LV_SHAKE / 2) sfx(SND_PIYO);
-                draw_love(f);
-                int ph = f % LV_SHAKE;
-                int sub = ph < LV_SHAKE / 2 ? ph : LV_SHAKE - ph;
-                REG_BG3Y = (sub * 4 / (LV_SHAKE / 2)) << 8;
+                lv_cena(f);
                 break;
             }
             {                                // 1,5 s de rabo: para e clareia
                 int g = lv_t - LV_A3;
-                if (g == 0) anim_set(anim_i);    /* ela volta para o quarto */
-                anim_tick();
-                int amp = 4 * (LV_CALMA - g) / LV_CALMA;
-                int ph = g % LV_SHAKE;
-                int sub = ph < LV_SHAKE / 2 ? ph : LV_SHAKE - ph;
-                REG_BG3Y = (sub * amp / (LV_SHAKE / 2)) << 8;
+                // Ela NAO volta aqui. No jogo a cadeira continua vazia ate o
+                // post sair no Tweeter - era o anim_tick desta parte que a
+                // fazia reaparecer com a tela ainda escura, antes do post. Quem
+                // a traz de volta e o anim_randomize do end_love, quando a area
+                // de trabalho reaparece atras do Tweeter.
+                memcpy(mt_buf, tr_buf, 256 * 192);
+                mt_pend = 1;
+                // O balanco desta ultima parte tambem saia pelo REG_BG3Y, com a
+                // mesma faixa preta. A tela ja esta clareando: nao faz falta.
                 love_dim(256 - g * 256 / LV_CALMA);
-                if (g >= LV_CALMA) {
-                    REG_BG3Y = 0;
-                    end_love();
-                }
+                if (g >= LV_CALMA) end_love();
             }
             break;
 

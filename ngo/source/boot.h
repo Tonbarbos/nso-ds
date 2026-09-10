@@ -1,6 +1,6 @@
 #pragma once
 #include <stdint.h>
-#define N_SLOTS 10
+#define N_SLOTS 11
 /* `fim` e so o rotulo da lista: qual final aquele save esta armado para
    disparar. Os status vem do switch do ST_WELCOME. O Data 8 nao arma nada -
    e uma partida no meio do caminho, para jogar. */

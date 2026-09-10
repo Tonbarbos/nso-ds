@@ -1,7 +1,8 @@
 #pragma once
 #include <stdint.h>
-#define N_LIVE 62
+#define N_LIVE 63
 #define LIVE_NTR 61   /* Ending_Ntr_Haishin: a live do final Cucked */
+#define LIVE_SUI 62   /* Ending_Sucide_haishin: a live de despedida */
 #define N_READLINE 9
 #define N_TOPIC 12
 #define N_LEVEL 5

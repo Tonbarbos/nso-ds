@@ -6,6 +6,8 @@
 #define N_BAD 11   /* falas do Catastrophe */
 #define N_MIDOKU 4  /* Event_4timesJINE: o aviso do Flatline */
 #define N_INRAN 2   /* Ending_Lust: as duas falas dela */
+#define N_SUI 10     /* There Are No Angels: 6 de manha, 4 a noite */
+#define SUI_NOITE 6  /* dali em diante e o pedido da ultima live */
 #define N_NEEDY 19  /* todas as falas da cena */
 #define NEEDY_SPAM 12   /* "you dont do you", repetida 19 vezes */
 #define N_WORK 6     /* Ending_Work: 4 falas antes dos anos, 2 depois */
@@ -43,6 +45,7 @@ extern const char *const fim_bad[N_BAD];
 extern const char *const fim_bad_sep;
 extern const char *const fim_midoku[N_MIDOKU];
 extern const char *const fim_inran[N_INRAN];
+extern const char *const fim_sui[N_SUI];
 extern const char *const fim_nome[N_FIM];
 extern const char *const fim_razao[N_FIM][2];
 extern const char *const fim_creditos[N_CREDITO];
