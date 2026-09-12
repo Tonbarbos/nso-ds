@@ -1,14 +1,26 @@
 #pragma once
 #include <stdint.h>
-#define N_TWEET   285
-#define N_TWPAIR  166
+#define N_TWEET   299
+#define N_TWPAIR  180
 /* Ending_Healthy: os tres posts de despedida */
 #define TWP_KENJO1 161
 #define TWP_KENJO2 162
 #define TWP_KENJO3 163
 /* Ending_Bad: a dupla de despedida */
 #define TWP_NTR_K 164
-#define TWP_LIVE 106
+#define TWP_AV_K 165
+/* Utopian Parody: quatro da conta aberta e tres da privada. */
+#define TWP_NORM_K1 166
+#define TWP_NORM_K2 167
+#define TWP_NORM_K3 168
+#define TWP_NORM_K4 169
+#define TWP_NORM_A1 170
+#define TWP_NORM_A2 171
+#define TWP_NORM_A3 172
+/* Painful Future: os seis da conta aberta, antes da live. */
+#define TWP_YAMI0 173
+#define N_TWP_YAMI 6   /* sao seguidos a partir do TWP_YAMI0 */
+#define TWP_LIVE 120
 /* Ending_Jine: um post por recado ignorado */
 #define TWP_MIDOKU 95
 /* Ending_Stressful: os tres posts de despedida */
@@ -41,7 +53,7 @@
 #define TWP_NET4_N   6
 #define TWP_BAD_K 159
 #define TWP_BAD_A 160
-#define N_TWIMG   32
+#define N_TWIMG   34
 #define N_TWCOM   5
 #define TW_COM_AV 16
 #define TW_IMG_W  184

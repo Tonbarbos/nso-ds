@@ -799,6 +799,9 @@ static void ky_monta_papel(void)
         }
 }
 #define KY_NOPC    4             /* opcoes por pergunta */
+// O Utopian Parody oferece CINCO respostas, uma a mais que o surto do Needy:
+// quem dimensiona a faixa e o buffer e este, nao o KY_NOPC.
+#define OPC_MAX    5
 /* Ending_Needy.GetNeedieList: ela repete "you dont do you" dezenove vezes, cada
    vez mais rapido, e so entao vem as quatro ultimas falas. O par e a espera
    ANTES da fala, em quadros de 60 Hz. */
@@ -853,6 +856,12 @@ static const char *ky_opc_txt(int i)
 
 // Monta as quatro opcoes com a certa numa posicao que varia com a resposta, para
 // nao ficar sempre no mesmo lugar.
+/* Ficam aqui em cima, e nao junto do resto da cena, porque o cena_opc - que e
+   quem monta a faixa de respostas - mora antes dela no arquivo. E o nm_trauma
+   porque quem o ESCREVE e o Event_LongLine, no dia 15, que vem antes. */
+static int nm_on = 0, nm_fase = 0;
+static int nm_trauma = -1;       /* qual das cinco ela contou; -1 = nenhuma */
+
 static int cena_opc(const char **out)
 {
     if (ky_perg >= 0) {
@@ -868,6 +877,11 @@ static int cena_opc(const char **out)
         if (n > KY_NOPC) n = KY_NOPC;
         for (int i = 0; i < n; i++) out[i] = ev_opc_txt(i);
         return n;
+    }
+    // Ending_Normal: as cinco respostas da pergunta do trauma.
+    if (nm_on && nm_fase == 3) {
+        for (int i = 0; i < N_NORM_OP; i++) out[i] = fim_norm_op[i];
+        return N_NORM_OP;
     }
     return 0;
 }
@@ -949,6 +963,13 @@ static unsigned ig_vbl = 0;      /* o relogio da cena e o vblank, nao a volta */
 static int jn_fundo(void)
 {
     if (jn_duplo) return 384;    /* as duas telas empilhadas */
+    // Com respostas no ar a bandeja de figurinhas nao e desenhada, e a faixa
+    // delas desce ate o 188 do jn_opc_base. Parando no JN_TRAY_Y (114), o
+    // jn_px cortava da TERCEIRA resposta para baixo - as cinco do Utopian
+    // Parody viravam duas e meia. Vale para todo mundo: as quatro de um evento
+    // avulso e as tres do Labor is Evil tambem saiam cortadas, o que nunca
+    // tinha sido visto porque nenhuma delas chegou a ser conferida na tela.
+    if (jn_resv) return 192;
     return jn_topo ? 192 : JN_TRAY_Y;
 }
 
@@ -970,7 +991,11 @@ static int jn_opc_y0(int n)
 
 static int jn_resv_opc(int n)
 {
-    int r = jn_fundo() - (jn_opc_y0(n) - 4);
+    // Nao da para usar o jn_fundo() aqui: ele so devolve os 192 DEPOIS de o
+    // jn_resv estar valendo, e neste ponto ele ainda e zero. A conta saia curta
+    // e as ultimas falas - inclusive a PERGUNTA - ficavam escondidas atras da
+    // faixa de respostas.
+    int r = (jn_duplo ? 384 : 192) - (jn_opc_y0(n) - 4);
     return r > 0 ? r : 0;
 }
 static int rot_opc = -1;          /* primeira resposta oferecida, -1 = nenhuma */
@@ -1301,6 +1326,9 @@ static void enter_tweet(void);
 #define JK_MIDOKU 18   /* aviso do Flatline: jn_txt e o indice em fim_midoku */
 #define JK_INRAN  19   /* Ending_Lust: jn_txt e o indice em fim_inran */
 #define JK_SUI    20   /* Ending_Sucide: jn_txt e o indice em fim_sui */
+#define JK_NORM   21   /* Ending_Normal: jn_txt e o indice em fim_norm */
+#define JK_NOPC   22   /* a resposta dele: jn_txt e o indice em fim_norm_op */
+#define JK_CARTA  23   /* Event_LongLine: jn_txt e o indice em fim_carta */
 
 static const int TM_MAX[N_STATS] = { 0, 100, 120, 100 };
 /* O teto do estresse e 100 ate ela estourar; ai o jogo o sobe para 120
@@ -1920,37 +1948,63 @@ static void draw_fim_dlg(uint8_t *b)
     uint16_t *pal = (b == jn_buf || b == jn_buf2) ? pal_jn
                   : (b == tw_buf) ? pal_tw
                   : (dt_pal ? dt_pal : pal_bottom);
-    pal[FD_BG]  = pal_bottom[C_PANELBG];
-    pal[FD_ED]  = pal_bottom[C_PANELED];
-    pal[FD_SEL] = pal_bottom[C_SEL];
-    pal[FD_TX]  = pal_bottom[C_TEXT];
+
+    /* Os quatro indices nao podem ser nenhum dos que o desenho de baixo ja usa.
+       Os fixos - 221 a 224 - caem DENTRO da faixa das fotos do Tweeter
+       (80..226): abrindo a janela por cima de um post com foto, os pixels da
+       foto que usavam esses indices trocavam de cor, e era aquela faixa
+       embaralhada atras dela. Aqui eles sao escolhidos olhando o que esta na
+       tela. Roda uma vez por final, entao a varredura nao pesa. */
+    uint8_t fd_bg = FD_BG, fd_ed = FD_ED, fd_sel = FD_SEL, fd_tx = FD_TX;
+    {
+        uint8_t uso[256];
+        memset(uso, 0, sizeof uso);
+        // De 16 em 16 bits: ler a VRAM de byte em byte e legal, mas em palavra
+        // e mais rapido e serve para os dois casos.
+        const uint16_t *w = (const uint16_t *)b;
+        for (int i = 0; i < 256 * 192 / 2; i++) {
+            uint16_t v = w[i];
+            uso[v & 0xFF] = 1;
+            uso[v >> 8] = 1;
+        }
+        uint8_t esc[4] = { FD_BG, FD_ED, FD_SEL, FD_TX };
+        int n = 0;
+        for (int i = 255; i >= 1 && n < 4; i--)
+            if (!uso[i]) esc[n++] = (uint8_t)i;
+        fd_bg = esc[0]; fd_ed = esc[1]; fd_sel = esc[2]; fd_tx = esc[3];
+    }
+    pal[fd_bg]  = pal_bottom[C_PANELBG];
+    pal[fd_ed]  = pal_bottom[C_PANELED];
+    pal[fd_sel] = pal_bottom[C_SEL];
+    pal[fd_tx]  = pal_bottom[C_TEXT];
     dmaCopy(pal, BG_PALETTE_SUB, 256 * 2);
     if (jn_duplo && (b == jn_buf || b == jn_buf2))
         dmaCopy(pal, BG_PALETTE, 256 * 2);
 
-    fill_b(b, FDLG_X, FDLG_Y, FDLG_W, FDLG_H, FD_BG);
+    fill_b(b, FDLG_X, FDLG_Y, FDLG_W, FDLG_H, fd_bg);
     for (int i = 0; i < FDLG_W; i++) {
-        pxb(b, FDLG_X + i, FDLG_Y, FD_ED);
-        pxb(b, FDLG_X + i, FDLG_Y + FDLG_H - 1, FD_ED);
+        pxb(b, FDLG_X + i, FDLG_Y, fd_ed);
+        pxb(b, FDLG_X + i, FDLG_Y + FDLG_H - 1, fd_ed);
     }
     for (int i = 0; i < FDLG_H; i++) {
-        pxb(b, FDLG_X, FDLG_Y + i, FD_ED);
-        pxb(b, FDLG_X + FDLG_W - 1, FDLG_Y + i, FD_ED);
+        pxb(b, FDLG_X, FDLG_Y + i, fd_ed);
+        pxb(b, FDLG_X + FDLG_W - 1, FDLG_Y + i, fd_ed);
     }
-    fill_b(b, FDLG_X + 1, FDLG_Y + 1, FDLG_W - 2, 12, FD_SEL);
+    fill_b(b, FDLG_X + 1, FDLG_Y + 1, FDLG_W - 2, 12, fd_sel);
     // A janela do fim e do sistema, nao da conversa: no jogo ela se chama
     // "the end".
-    text_b(b, FDLG_X + 5, FDLG_Y + 3, "the end", FD_BG);
+    text_b(b, FDLG_X + 5, FDLG_Y + 3, "the end", fd_bg);
     if (fim_atual >= 0) {
-        text_b(b, FDLG_X + 8, FDLG_Y + 22, fim_razao[fim_atual][0], FD_TX);
-        text_b(b, FDLG_X + 8, FDLG_Y + 32, fim_razao[fim_atual][1], FD_TX);
+        text_b(b, FDLG_X + 8, FDLG_Y + 22, fim_razao[fim_atual][0], fd_tx);
+        text_b(b, FDLG_X + 8, FDLG_Y + 32, fim_razao[fim_atual][1], fd_tx);
     }
-    fill_b(b, FDLG_BX, FDLG_BY, FDLG_BW, 16, FD_SEL);
+    fill_b(b, FDLG_BX, FDLG_BY, FDLG_BW, 16, fd_sel);
     for (int i = 0; i < FDLG_BW; i++) {
-        pxb(b, FDLG_BX + i, FDLG_BY, FD_ED);
-        pxb(b, FDLG_BX + i, FDLG_BY + 15, FD_ED);
+        pxb(b, FDLG_BX + i, FDLG_BY, fd_ed);
+        pxb(b, FDLG_BX + i, FDLG_BY + 15, fd_ed);
     }
-    text_b(b, FDLG_BX + (FDLG_BW - 2 * FONT_W) / 2, FDLG_BY + 4, "OK", C_PANELBG);
+    // O "OK" sai na cor de fundo da propria janela, que ja esta escolhida.
+    text_b(b, FDLG_BX + (FDLG_BW - 2 * FONT_W) / 2, FDLG_BY + 4, "OK", fd_bg);
 }
 
 // A fonte do port tem um tamanho so, e a tela de GAME OVER precisa de tres
@@ -2776,7 +2830,393 @@ static void nt_tick(void)
     tw_frame(0);
     if (nt_t >= NT_DLG && !fim_dlg) {
         fim_dlg = 1;
+        // A janela vai direto na tela, mas quem esta no ar e a paleta do
+        // Tweeter: sem isto o draw_fim_dlg copiava a da area de trabalho por
+        // cima e a foto do post virava lixo colorido.
+        dt_pal = pal_tw;
         draw_fim_dlg(sub_gfx);
+    }
+}
+
+/* Event_LongLine (dia 15): a carta do trauma. Com amor e escuridao ambos em 60
+   ou mais ela manda uma das cinco, sorteada, e e ESSA que a pergunta do Utopian
+   Parody cobra no dia 30. Sem ela o final sai na variacao curta, sem pergunta.
+
+   A carta e longa - de 527 a 976 caracteres - e vem quebrada em paragrafos, um
+   por mensagem. No ritmo do original (120 ms por caractere) a maior leva quase
+   dois minutos; o toque mantido adianta, como o DelaySkippable de la. */
+static int ll_on = 0, ll_pend = 0, ll_f = 0, ll_fim = 0;
+static unsigned ll_vbl = 0;
+
+static void ll_comeca(void)
+{
+    nm_trauma = rand() % 5;          /* Random.Range(0, 5) */
+    ll_on = 1;
+    ll_f = carta_ini[nm_trauma];
+    ll_fim = carta_ini[nm_trauma + 1];
+    ll_vbl = vbl_count;
+    state = ST_JINE; t = 0;
+    jn_pal_load();
+    dmaCopy(pal_jn, BG_PALETTE_SUB, 256 * 2);
+    jn_scroll = 0;
+    draw_jine();
+}
+
+static void ll_tick(void)
+{
+    // A abertura espera um quadro: o go_avancar ainda escreve o separador de
+    // periodo e chama o jn_recv depois do gancho, e abrir a conversa no meio
+    // disso embaralhava a ordem das falas.
+    if (ll_pend) { ll_pend = 0; ll_comeca(); return; }
+    if (!ll_on || fim_atual >= 0) return;
+    if ((int)(vbl_count - ll_vbl) < jn_espera(fim_carta[ll_f]) && !jn_pula)
+        return;
+    ll_vbl = vbl_count;
+    jn_add(0, JK_CARTA, ll_f, 0, 0);
+    sfx(SND_JINE_RECEIVE);
+    jn_scroll = 0;
+    draw_jine();
+    if (++ll_f >= ll_fim) ll_on = 0;
+}
+
+/* --- Ending_Normal (Utopian Parody) ------------------------------------- */
+
+/* EffectType.Noisy, o glitch do BlockedByeBye. Medido no video: a tela rasgada
+   em faixas horizontais, cada uma corrida para o lado sobre preto e com as cores
+   trocadas. A troca e um XOR no INDICE do pixel - num framebuffer paletado isso
+   e a coisa mais barata que existe -, e so vale na parte COPIADA: o que sobra
+   fica preto, porque 0 XOR chave daria cor onde deveria haver vazio. */
+#define NM_BANDA  6              /* altura de cada faixa rasgada */
+#define NM_COR0   1              /* onde comeca a paleta do glitch */
+#define NM_NCOR  15              /* quantas cores ela tem */
+
+/* A paleta do proprio glitch. Na primeira versao eu so embaralhava o INDICE e
+   deixava a paleta que estivesse no ar resolver - e o resultado foi uma tela
+   PRETA, porque os indices embaralhados caem justamente na faixa que a paleta
+   do Tweeter nao usa. Agora as cores sao instaladas aqui, saturadas como no
+   video, e o rasgo so escolhe entre elas: nao depende de mais nada. */
+static void nm_paleta(void)
+{
+    BG_PALETTE[0] = BG_PALETTE_SUB[0] = ARGB16(1, 0, 0, 0);
+    for (int i = 0; i < NM_NCOR; i++) {
+        unsigned h = (unsigned)(i + 1) * 2654435761u;
+        int r = (h & 1) ? 31 : (h >> 1 & 1) ? 14 : 0;
+        int g = (h >> 2 & 1) ? 31 : (h >> 3 & 1) ? 14 : 0;
+        int b = (h >> 4 & 1) ? 31 : (h >> 5 & 1) ? 14 : 0;
+        if (!r && !g && !b) r = g = 31;          /* nenhuma cor apagada */
+        uint16_t c = ARGB16(1, r, g, b);
+        BG_PALETTE[NM_COR0 + i] = c;
+        BG_PALETTE_SUB[NM_COR0 + i] = c;
+    }
+}
+
+static void nm_rasga(uint8_t *dst, const uint8_t *src, unsigned semente)
+{
+    for (int y = 0; y < 192; y += NM_BANDA) {
+        semente = semente * 1103515245u + 12345u;
+        int off = (int)((semente >> 16) % 97) - 48;
+        uint8_t key = (uint8_t)(semente >> 9);
+        int some = ((semente >> 26) & 7) == 0;       /* uma faixa em oito apaga */
+        int n = 256 - (off < 0 ? -off : off);
+        for (int r = 0; r < NM_BANDA && y + r < 192; r++) {
+            // A linha e montada na RAM e so entao copiada. A VRAM do DS NAO
+            // aceita escrita de 8 bits - e por isso que existe o pxb, com a sua
+            // leitura-modificacao-escrita de 16. Escrevendo byte a byte direto
+            // ali, o memset (que sai em palavras) pegava e o resto era
+            // descartado: a tela ficava toda PRETA.
+            uint8_t linha[256];
+            memset(linha, 0, sizeof linha);
+            if (!some) {
+                const uint8_t *ss = src + (y + r) * 256 + (off > 0 ? off : 0);
+                uint8_t *dd = linha + (off < 0 ? -off : 0);
+                // O desenho de baixo ainda manda - o que era fundo continua
+                // sendo fundo -, mas a cor sai da paleta do glitch.
+                for (int x = 0; x < n; x++)
+                    dd[x] = (uint8_t)(NM_COR0 + (((ss[x] ^ key) >> 2) % NM_NCOR));
+            }
+            memcpy(dst + (y + r) * 256, linha, 256);
+        }
+    }
+    // as faiscas brancas, pelo pxb - mesma razao
+    for (int i = 0; i < 40; i++) {
+        semente = semente * 1103515245u + 12345u;
+        pxb(dst, (int)((semente >> 20) % 256), (int)((semente >> 8) % 192),
+            NM_COR0);
+    }
+}
+
+#define NM_PASSO  264            /* Constants.SLOW: 4400 ms entre um post e o
+                                    seguinte. O de cima gasta 1,5 s so para
+                                    assentar (TW_T_KAN), entao sobram uns 2,5 s
+                                    de leitura - que e o do original. */
+#define NM_GLITCH 132            /* 2,2 s de tela rasgada (MIDDLE) */
+#define NM_BLOCK  270            /* 4,5 s do bloqueio ate a cartela */
+static int nm_f = 0;
+static unsigned nm_vbl = 0;
+
+/* Os sete posts, na ordem do original: tres da conta aberta na noite do dia 30
+   e, depois dos anos, tres da privada e o ultimo da aberta. */
+static const uint16_t NM_POST[7] = {
+    TWP_NORM_K1, TWP_NORM_K2, TWP_NORM_K3,
+    TWP_NORM_A1, TWP_NORM_A2, TWP_NORM_A3, TWP_NORM_K4,
+};
+
+/* O novo entra EM CIMA e o anterior desce, que e como o port mostra qualquer
+   dupla de posts - uma tela cada. Punha um lado so e a outra tela ficava com a
+   webcam no ar, que e o que dava a Ame perdida no meio do Tweeter. A cadeia
+   atravessa a pergunta: o post 3 entra com o 2 embaixo. */
+static void nm_posta(int n)
+{
+    tw_ov_k = NM_POST[n];
+    tw_ov_a = n ? NM_POST[n - 1] : TW_SO_URA;
+    tw_t = n ? TW_T_AME : 0;
+    tw_spin = 0;
+    tw_frame(1);
+}
+
+static void nm_comeca(void)
+{
+    rot_on = 0;
+    rot_atalhos = 0;             /* SetShortcutState(false) */
+    n_toast = 0;
+    fim_atual = FIM_NORMAL;
+    fim_dlg = 0;
+    nm_on = 1; nm_fase = 0; nm_f = 0; nm_vbl = vbl_count;
+    anim_set(anim_i);
+    anim_tick();
+    state = ST_JINE; t = 0;
+    jn_pal_load();
+    dmaCopy(pal_jn, BG_PALETTE_SUB, 256 * 2);
+    // A conversa toma as DUAS telas, como no Ending_Needy. Sem isto a de cima
+    // ficava com a webcam rodando por baixo da paleta do JINE - era aquela Ame
+    // com as cores trocadas.
+    jn_duplo = 1;
+    jn_scroll = 0;
+    draw_jine();
+}
+
+// O bloqueio: o glitch, o Poketter dizendo que ela te bloqueou, e a cartela.
+static void nm_bloqueia(void)
+{
+    nm_fase = 8; nm_vbl = vbl_count;
+    // Sai do ST_JINE: vindo do caminho do ERRO a cena estava na conversa, e o
+    // anim_tick de la continuava desenhando a Ame na tela de cima por cima de
+    // tudo. No ST_TWEET o nm_on corta o caso inteiro.
+    jn_duplo = 0; jn_pend = 0;
+    state = ST_TWEET; t = 0;
+    // O que estiver no ar e o que vai ser rasgado. As duas telas sao salvas
+    // agora porque o rasgo e refeito do zero a cada quadro.
+    memcpy(mt_buf, main_gfx, 256 * 192);
+    memcpy(tr_buf, sub_gfx, 256 * 192);
+    nm_paleta();
+    bgm_stop();
+}
+
+static void nm_tick(void)
+{
+    if (!nm_on || fim_dlg) return;
+    int dt = (int)(vbl_count - nm_vbl);
+
+    switch (nm_fase) {
+    case 0:                                   /* as tres falas da manha */
+        if (dt < jn_espera(fim_norm[nm_f]) && !jn_pula) return;
+        nm_vbl = vbl_count;
+        jn_add(0, JK_NORM, nm_f, 0, 0);
+        sfx(SND_JINE_RECEIVE);
+        jn_scroll = 0;
+        draw_jine();
+        if (++nm_f >= NORM_NOITE) {
+            nm_fase = 1;
+            // BGM_event_kincho: a noite comeca com os tres posts da conta
+            // aberta, que e onde ela desabafa sobre os numeros.
+            bgm_outra("bgm_kincho.raw");
+            tw_visto = 1; tw_drag = 0; tw_page = 0; tw_out = 0;
+            jn_duplo = 0;
+            state = ST_TWEET; t = 0;
+            nm_f = 0;
+            nm_posta(0);
+        }
+        return;
+
+    case 1:                                   /* os tres posts da noite */
+        // O relogio do Tweeter tem de andar: o post de CIMA so aparece quando o
+        // tw_t chega ao TW_T_KAN, e o caso ST_TWEET nao roda (o nm_on corta ele
+        // inteiro). Sem isto a tela de cima ficava na rodinha para sempre.
+        tw_spin++; tw_t++; tw_frame(0);
+        if (dt < NM_PASSO) return;
+        nm_vbl = vbl_count;
+        if (nm_f < 2) nm_posta(++nm_f);
+        else {
+            // de volta para a conversa: as duas falas e a pergunta
+            nm_fase = 2; nm_f = NORM_NOITE;
+            state = ST_JINE; t = 0;
+            jn_pal_load();
+            dmaCopy(pal_jn, BG_PALETTE_SUB, 256 * 2);
+            jn_duplo = 1;
+            jn_scroll = 0;
+            draw_jine();
+        }
+        return;
+
+    case 2:                                   /* JINE001..004 */
+        if (dt < jn_espera(fim_norm[nm_f]) && !jn_pula) return;
+        nm_vbl = vbl_count;
+        jn_add(0, JK_NORM, nm_f, 0, 0);
+        sfx(SND_JINE_RECEIVE);
+        jn_scroll = 0;
+        if (nm_f == NORM_PERG) {
+            // StartOption(resList): as cinco respostas entram e a cena para
+            // ate ele escolher.
+            jn_resv = jn_resv_opc(N_NORM_OP);
+            nm_fase = 3;
+        } else {
+            nm_f++;
+        }
+        draw_jine();
+        return;
+
+    case 4:                                   /* as quatro falas do acerto */
+        if (dt < jn_espera(fim_norm[nm_f]) && !jn_pula) return;
+        nm_vbl = vbl_count;
+        jn_add(0, JK_NORM, nm_f, 0, 0);
+        sfx(SND_JINE_RECEIVE);
+        jn_scroll = 0;
+        draw_jine();
+        if (++nm_f >= N_NORM) {
+            // hibi(): passam os anos, e o Poketter abre travado.
+            // A cadeia continua de onde parou: o post 3 entra com o 2 embaixo.
+            nm_fase = 5; nm_f = 3;
+            bgm_outra("bgm_kenjo.raw");       /* BGM_ending_kenjo */
+            tw_visto = 1; tw_drag = 0; tw_page = 0; tw_out = 0;
+            jn_duplo = 0;
+            state = ST_TWEET; t = 0;
+            nm_posta(3);
+        }
+        return;
+
+    case 5:                                   /* os anos, na conta privada */
+        tw_spin++; tw_t++; tw_frame(0);
+        if (dt < NM_PASSO) return;
+        nm_vbl = vbl_count;
+        if (nm_f < 6) nm_posta(++nm_f);
+        else          nm_bloqueia();
+        return;
+
+    case 8:                                   /* o glitch */
+        {
+            // O laco tem um bloco de flush que copia tw_buf/tw_top por cima das
+            // duas telas E repoe a paleta do Tweeter. Era ele que apagava o
+            // glitch inteiro - a tela saia PRETA. Aqui as pendencias sao
+            // derrubadas antes de desenhar, e a paleta reposta todo quadro.
+            tr_pend = tw_pend = tw_top_pend = mt_pend = pend = 0;
+            nm_paleta();
+            // Refeito a cada quadro, com semente nova: e o que faz a tela
+            // FERVER em vez de congelar num rasgo so.
+            unsigned sem = (unsigned)vbl_count * 2654435761u;
+            nm_rasga(main_gfx, mt_buf, sem);
+            nm_rasga(sub_gfx, tr_buf, sem ^ 0x5bd1e995u);
+        }
+        if (dt < NM_GLITCH) return;
+        nm_vbl = vbl_count;
+        nm_fase = 9;
+        // isBlocked: o Poketter vira o aviso, e nada mais. A paleta do glitch
+        // sai de cena aqui. NAO pode ser a do Tweeter: vindo do caminho do erro
+        // o jogador nunca passou por ele, e o pal_tw traz as cores da ultima
+        // foto carregada - era isso que deixava o aviso e a cartela ilegiveis.
+        // A da area de trabalho existe sempre.
+        dt_pal = pal_bottom;
+        dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
+        dmaCopy(pal_bottom, BG_PALETTE, 256 * 2);
+        fill_b(sub_gfx, 0, 0, 256, 192, C_PANELBG);
+        fill_b(main_gfx, 0, 0, 256, 192, C_PANELBG);
+        text_b(sub_gfx, 128 - textw("@x_angelkawaii_x blocked you.") / 2, 88,
+               "@x_angelkawaii_x blocked you.", C_TEXT);
+        return;
+
+    case 9:                                   /* e a cartela */
+        if (dt < NM_BLOCK || fim_dlg) return;
+        fim_dlg = 1;
+        draw_fim_dlg(sub_gfx);
+        return;
+    }
+}
+
+// Ending_Av (Fallen Angel). O gatilho nao e do dia 30: o StartHaishin do
+// original enfileira este final e da um RETURN antes do Action_HaishinStart, ou
+// seja escolher o Sexy Stream 5 ja e o final - a live nem chega a comecar.
+#define AV_SAIDA  210            /* 3,5 s dela saindo do quarto */
+#define AV_VAZIO  150            /* 2,5 s de cadeira vazia antes do resultado */
+#define AV_POST   240            /* 4 s do post ate a cartela */
+static int av_on = 0, av_fase = 0;
+static unsigned av_vbl = 0;
+
+static void av_comeca(void)
+{
+    rot_on = 0;
+    rot_atalhos = 0;             /* SetShortcutState(false) */
+    n_toast = 0;
+    fim_atual = FIM_AV;
+    fim_dlg = 0;
+    av_on = 1; av_fase = 0; av_vbl = vbl_count;
+    preview = -1;
+    // WebCamManager.GoOut(): ela sai do quarto.
+    live_open();
+    live_set_clip(CLIP_STREAM_AME_OUT_A, 0);
+    live_af = 0; live_ak = -1;
+    sfx(SND_ZAZAZA);
+    dt_pal = pal_bottom;
+    dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
+    state = ST_DESKTOP; t = 0;
+    dirty = 1;
+}
+
+static void av_tick(void)
+{
+    if (!av_on || fim_dlg) return;
+    int dt = (int)(vbl_count - av_vbl);
+
+    if (av_fase == 0) {                   /* ela sai do quarto */
+        live_clip_passo();
+        if (dt < AV_SAIDA) return;
+        av_vbl = vbl_count;
+        // SE_zugyaaaann e HideGirl(): a cadeira fica vazia e assim continua.
+        sfx(SND_ZUGYAAN);
+        live_cadeira_vazia();
+        av_fase = 1;
+        return;
+    }
+
+    if (av_fase == 1) {                   /* a janela de resultado */
+        if (dt < AV_VAZIO) return;
+        av_vbl = vbl_count;
+        bgm_outra("bgm_kenjo.raw");       /* BGM_ending_kenjo */
+        // UpdateStatus(Follower, 50000). E a janela de Resultado que faz o
+        // numero subir - por isso ela abre mesmo sem ter havido live nenhuma.
+        sfx(SND_WOW);
+        {
+            int d[N_STATS] = { 50000, 0, 0, 0 };
+            followers += 50000;
+            tm_queue(d);
+        }
+        enter_result();
+        // O enter_result poe o "SEE YOU" na tela de cima; aqui nao houve live,
+        // e o que fica e a cadeira vazia.
+        live_cadeira_vazia();
+        av_fase = 2;
+        return;
+    }
+
+    if (av_fase == 3) {                   /* o post, e entao a cartela */
+        tw_spin++;
+        tw_t++;
+        tw_frame(0);
+        if (dt >= AV_POST && !fim_dlg) {
+            fim_dlg = 1;
+            // Idem: a paleta no ar e a do Tweeter, nao a da area de trabalho.
+            dt_pal = pal_tw;
+            draw_fim_dlg(sub_gfx);
+        }
+        return;
     }
 }
 
@@ -3846,6 +4286,9 @@ static const char *jn_text(int r)
     if (jn_kind[r] == JK_MIDOKU) return fim_midoku[jn_txt[r]];
     if (jn_kind[r] == JK_INRAN)  return fim_inran[jn_txt[r]];
     if (jn_kind[r] == JK_SUI)    return fim_sui[jn_txt[r]];
+    if (jn_kind[r] == JK_NORM)   return fim_norm[jn_txt[r]];
+    if (jn_kind[r] == JK_NOPC)   return fim_norm_op[jn_txt[r]];
+    if (jn_kind[r] == JK_CARTA)  return fim_carta[jn_txt[r]];
     if (jn_kind[r] == JK_QUIZ) {
         int p = jn_txt[r] >> 5, v = jn_txt[r] & 31;
         if (p == 0) return places[v].nome;
@@ -4577,7 +5020,7 @@ static void draw_jine(void)
     // Com respostas na tela as figurinhas somem: e para abrir espaco e para ele
     // so poder responder o que foi oferecido. Na tela de cima elas tambem nao
     // aparecem, porque la o toque nao alcanca.
-    const char *cop[KY_NOPC];
+    const char *cop[OPC_MAX];
     int cn = cena_opc(cop);
     if (cn > 0) {
         // As mesmas pilulas das respostas do roteiro, mas ancoradas no fim da
@@ -5382,7 +5825,10 @@ static void draw_result(void)
     if (t == 2) {              /* depois que o quadro do fim chegou na VRAM */
         /* so a arte e o cartao: o quadro do fim ja cobriu a tela inteira */
         fill_b(main_gfx, 168, 84, 84, 14, C_PANELBG);
-        text_b(main_gfx, 174, 87, "SEE YOU...", C_TEXT);
+        // No Fallen Angel nao houve live nenhuma - a janela de resultado so
+        // abre para mostrar os 50 mil entrando -, entao a despedida da stream
+        // nao tem o que despedir.
+        if (!av_on) text_b(main_gfx, 174, 87, "SEE YOU...", C_TEXT);
     }
 
     // Monta em RAM sobre o retrato do chat: desenhar 22 mil pixels direto na
@@ -6403,6 +6849,16 @@ static void go_avancar(void)
         if (day == 3 && !rot_on) {
             rot_on = 1; rot_i = ROT_DIA3; rot_t = -1;
         }
+        // FetchDayEvent, dia 15: com amor e escuridao ambos em 60 ou mais ela
+        // conta um dos cinco traumas. E esse que a pergunta do Utopian Parody
+        // cobra no dia 30 - sem ele o final sai na variacao curta.
+        if (day == 15 && nm_trauma < 0 && !rot_on &&
+            affection >= 60 && darkness >= 60)
+            ll_pend = 1;
+        // FetchDayEvent, dia 15: com amor e escuridao ambos em 60 ou mais ela
+        // conta um dos cinco traumas. E esse que a pergunta do Utopian Parody
+        // cobra no dia 30 - sem ele o final sai na variacao curta.
+
     }
     // Ela volta ao quarto com o tempo passando: quem saiu (dormir, Go Out)
     // fica fora ate aqui.
@@ -6436,12 +6892,14 @@ static void go_avancar(void)
     // condicoes. So dois ramos existem por enquanto - o Needy e o Catastrophe,
     // que e o "else" dela; os outros sete caem no Catastrophe junto.
     if (day >= 30 && fim_atual < 0 && fim_pend < 0) {
-        // A ordem do chooseMaturo, nos ramos que existem: os dois status
-        // altos e o Needy; so a escuridao, e o There Are No Angels; so o amor,
-        // e o Labor is Evil; o resto cai no Catastrophe. Os ramos de 500 mil e
-        // de 1 milhao de seguidores ainda nao existem, e como todos eles vem
-        // ANTES destes, quem chegar la em cima cai no Needy por enquanto.
-        if (darkness >= 60 && affection >= 60) fim_pend = FIM_NEEDY;
+        // A ordem do chooseMaturo, nos ramos que existem: 500 mil seguidores
+        // com o amor em 80 e o Utopian Parody; depois os dois status altos e o
+        // Needy; so a escuridao, e o There Are No Angels; so o amor, e o Labor
+        // is Evil; o resto cai no Catastrophe. Os ramos de 1 milhao de
+        // seguidores ainda nao existem, e como vem ANTES deste, quem chegar la
+        // em cima cai no Utopian Parody por enquanto.
+        if (followers >= 500000 && affection >= 80) fim_pend = FIM_NORMAL;
+        else if (darkness >= 60 && affection >= 60) fim_pend = FIM_NEEDY;
         else if (darkness >= 60)               fim_pend = FIM_SUCIDE;
         else if (affection >= 60)              fim_pend = FIM_WORK;
         else                                   fim_pend = FIM_BAD;
@@ -8361,6 +8819,7 @@ int main(void)
             else if (q == FIM_STRESSFUL) bm_comeca();
             else if (q == FIM_LUST)      lu_comeca();
             else if (q == FIM_SUCIDE)    su_comeca();
+            else if (q == FIM_NORMAL)    nm_comeca();
         }
         // DelaySkippable: o toque MANTIDO adianta a espera da fala, em qualquer
         // cena de fala corrida. Sem ele a conta do original - 7,2 quadros por
@@ -8381,6 +8840,9 @@ int main(void)
         bm_tick();
         lu_tick();
         su_tick();
+        av_tick();
+        nm_tick();
+        ll_tick();
         if (hl_on && !fim_dlg && state == ST_TWEET && ++hl_t >= HL_PASSO) {
             // um post a cada HL_PASSO; depois do terceiro, a janela
             hl_t = 0;
@@ -8421,7 +8883,7 @@ int main(void)
                 memset(ev_visto, 0, sizeof ev_visto);
                 if (tilt) tilt_set(0);   /* a proxima run comeca reta */
                 bd_on = ov_on = hl_on = nd_on = ig_n = nt_on = wk_on = 0;
-                su_on = 0;
+                su_on = av_on = nm_on = 0;
                 ig_on = 0; bm_on = 0; stress_teto = 100;
                 lu_on = 0; lu_so_sexo = 0; vezes_amor = 0;
                 lu_vezes = 0; lu_saiu = 0;
@@ -8551,6 +9013,31 @@ int main(void)
                     affection = 50; darkness = 40;
                     stress_teto = 120; stress = 120;
                     followers = 60000; daypart = 1; time_pend = 1;
+                    break;
+                case 12:
+                    // Utopian Parody: meio milhao de seguidores e o amor em 80,
+                    // na virada do dia 30.
+                    affection = 85; stress = 30; darkness = 40;
+                    followers = 600000; daypart = 2; time_pend = 1;
+                    // O save comeca no dia 29, entao o dia 15 - quando ela
+                    // conta o trauma - ja passou. Aqui ele vem escrito a mao
+                    // para o save cair na variacao COM pergunta; jogando de
+                    // verdade quem escreve e o Event_LongLine.
+                    nm_trauma = 2;            /* "When you were bullied at school" */
+                    break;
+                case 11:
+                    // Fallen Angel: basta transmitir o Sexy Stream 5. A ficha
+                    // precisa estar NA MESA - quem manda nisso e o chip_lv do
+                    // topico, que aqui ja vem no quinto nivel.
+                    // A NOITE: o pode_stream so libera a transmissao com o
+                    // daypart em 2, como no jogo.
+                    affection = 60; stress = 30; darkness = 60;
+                    followers = 120000; daypart = 2;
+                    // A ficha tem de estar NA MESA, senao o topico nem aparece
+                    // e o final nao teria como ser disparado. Escrito aqui e
+                    // nao no chip_init porque aquele roda no main(), antes de
+                    // qualquer save ser carregado.
+                    chip_lv[6] = 5; chip_used[6] = 0;
                     break;
                 case 10:
                     // There Are No Angels: escuridao alta, amor abaixo de 60 e
@@ -8892,6 +9379,16 @@ int main(void)
             // seguinte sai. Antes era so esperar.
             if (tm_t >= 0 && ((k & KEY_A) || (k & KEY_TOUCH))) { tm_rush(); break; }
             if (tm_t < 0 && t > res_livre && ((k & KEY_A) || (k & KEY_TOUCH))) {
+                if (av_on) {
+                    // Fallen Angel: o post da foto, nao o de fim de live - que
+                    // nem existe, porque live nenhuma aconteceu.
+                    tw_ov_k = TWP_AV_K;
+                    tw_visto = 1; tw_drag = 0; tw_page = 0; tw_out = 0;
+                    tw_t = 0; tw_spin = 0;
+                    av_fase = 3; av_vbl = vbl_count;
+                    enter_tweet();
+                    break;
+                }
                 tw_out = TWP_LIVE + live_sel + 1;
                 enter_tweet();
             }
@@ -8997,6 +9494,34 @@ int main(void)
                         draw_jine();
                         break;
                     }
+                }
+                break;
+            }
+            if (nm_on && nm_fase == 3 && (k & KEY_TOUCH)) {
+                touchPosition tp;
+                touchRead(&tp);
+                // Em duas telas o jn_opc_y0 devolve coordenada de tela
+                // cheia, e o toque vem em coordenada da tela de baixo.
+                int y0 = jn_opc_y0(N_NORM_OP) - (jn_duplo ? 192 : 0);
+                for (int b = 0; b < N_NORM_OP; b++) {
+                    int y = y0 + b * (OPC_H + OPC_GAP);
+                    if (tp.py < y || tp.py >= y + OPC_H) continue;
+                    if (tp.px < OPC_X || tp.px >= OPC_X + OPC_W) continue;
+                    jn_add(1, JK_NOPC, b, 0, 0);
+                    sfx(SND_JINE_SEND);
+                    jn_resv = 0;
+                    jn_scroll = 0;
+                    nm_vbl = vbl_count;
+                    // A resposta certa e a que casa com o trauma que ela contou.
+                    // Sem trauma nenhum o original pula direto para o bloqueio.
+                    if (nm_trauma >= 0 && b == nm_trauma) {
+                        bgm_outra("bgm_emo.raw");   /* BGM_event_emo */
+                        nm_fase = 4; nm_f = NORM_PERG + 1;
+                    } else {
+                        nm_bloqueia();
+                    }
+                    draw_jine();
+                    break;
                 }
                 break;
             }
@@ -9113,6 +9638,38 @@ int main(void)
                         bd_on = 0; fim_dlg = 0;
                         tw_ov_k = tw_ov_a = -1;
                         enter_gameover(FIM_BAD);
+                    }
+                }
+                break;
+            }
+            if (nm_on) {
+                // Quem desenha aqui e o nm_tick: o Poketter do final abre
+                // travado (o _close.interactable = false do original).
+                if (fim_dlg && (k & KEY_TOUCH)) {
+                    touchPosition tp;
+                    touchRead(&tp);
+                    if (tp.px >= FDLG_BX && tp.px < FDLG_BX + FDLG_BW &&
+                        tp.py >= FDLG_BY && tp.py < FDLG_BY + 16) {
+                        sfx(SND_UI_CONFIRM);
+                        nm_on = 0; fim_dlg = 0;
+                        jn_duplo = 0;
+                        tw_ov_k = tw_ov_a = -1;
+                        enter_gameover(FIM_NORMAL);
+                    }
+                }
+                break;
+            }
+            if (av_on) {
+                // Quem desenha aqui e o av_tick; o Tweeter nao responde.
+                if (fim_dlg && (k & KEY_TOUCH)) {
+                    touchPosition tp;
+                    touchRead(&tp);
+                    if (tp.px >= FDLG_BX && tp.px < FDLG_BX + FDLG_BW &&
+                        tp.py >= FDLG_BY && tp.py < FDLG_BY + 16) {
+                        sfx(SND_UI_CONFIRM);
+                        av_on = 0; fim_dlg = 0;
+                        tw_ov_k = tw_ov_a = -1;
+                        enter_gameover(FIM_AV);
                     }
                 }
                 break;
@@ -9865,6 +10422,12 @@ int main(void)
                 scr_live = (day == 1 && primeira_live) ? 0 : live_sel;
                 sfx(SND_UI_CONFIRM);
                 preview = -1;
+                // StartHaishin: com o Sexy Stream no nivel 5 o jogo enfileira o
+                // Ending_Av e da um return - a live nem comeca.
+                if (live_topic[live_sel] == 6 && live_level[live_sel] == 5) {
+                    av_comeca();
+                    break;
+                }
                 enter_bank();
                 break;
             }
@@ -10155,7 +10718,12 @@ int main(void)
                 pet = 300;
             }
             if (pet > 0 && --pet == 0) anim_set(0);
-            if (!jn_topo && !mail_fase && !ov_on) anim_tick();
+            // O av_on tambem: o Fallen Angel roda a saida dela AQUI, na area
+            // de trabalho, e o idle da webcam desenhava por cima dos quadros do
+            // clipe todo quadro - as duas animacoes brigando pela mesma tela.
+            // Os outros finais escapavam disso por fazerem a saida dentro do
+            // JINE, que ja exclui o anim_tick.
+            if (!jn_topo && !mail_fase && !ov_on && !av_on) anim_tick();
             if (k & KEY_START) { go_avancar(); break; }
             bgm_desktop();   // Event_CheckBGM: a faixa acompanha dia e seguidores
             tm_flush();      // chegou no desktop: pode revelar

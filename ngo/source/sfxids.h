@@ -2,6 +2,7 @@
 /* Gerado por tools/mkaudio.py a partir de tools/sfx_manifest.py. */
 #include "soundbank.h"
 
+#define SND_WOW              SFX_WOW
 #define SND_BOOT_PIKO        SFX_BIOS_PIKO
 #define SND_BOOT_HDD         SFX_BIOS_HDD
 #define SND_BOOT_CAUTION     SFX_BOOT_CAUTION
