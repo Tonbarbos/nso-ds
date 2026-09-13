@@ -311,6 +311,22 @@ static int jn_clip = JN_TOP;
 #define EGO_MOSTRA 4             /* quantos resultados a busca traz */
 #define ST_TOPO  28              /* janela de leitura do /st/ */
 #define ST_FIM  170
+/* A janela de leitura e VARIAVEL: no Painful Future o forum e a janela
+   maximizada do original e toma as duas telas, entao o mesmo desenho roda duas
+   vezes com recortes diferentes. Fora dali estes sao o 28 e o 170 de sempre. */
+static int st_dy = 0, st_y0 = ST_TOPO, st_y1 = ST_FIM, st_duplo = 0;
+/* E uma thread de fora, quando houver: o Painful Future tem a dele, o grupo
+   Charisma - "Anyone here remember KAngel?", 21 posts, anos depois. Com
+   st_tab em zero vale a tabela por faixa de seguidor, como sempre. */
+static const st_post_t *st_tab = 0;
+static int st_ntab = ST_POSTS;
+static const char *st_titulo = "Let's talk about KAngel";
+
+/* Quanto da thread cabe na tela - as duas, no modo duplo. */
+static int st_vis(void)
+{
+    return st_duplo ? (192 - ST_TOPO) + ST_FIM : ST_FIM - ST_TOPO;
+}
 #define DR_ANIM  264             /* Constants.SLOW: 4,4 s dela tomando */
 #define DR_RAMP   72             /* 1,2 s do shader subindo (DOTween) */
 #define DR_HOLD  300             /* 5 s no auge, antes do post */
@@ -366,6 +382,22 @@ static int jn_clip = JN_TOP;
 #define FEED_Y0  64                 /* faixa do chat, de cima e de baixo */
 #define FEED_Y1 160
 #define FEED_COLS 39
+/* As cores de superchat do LiveComment, na ordem do vetor dele. O vermelho
+   aparece duas vezes (a primeira e a ultima), entao sai com o dobro da chance -
+   e isso e do original, nao um descuido daqui. Os indices sao da arte da area
+   de trabalho, que nao esta na tela enquanto a live roda. */
+#define SC_N   8
+#define C_SC0  205
+static const uint16_t sc_rgb[SC_N] = {
+    ARGB16(1, 28, 10, 10),   /* Red        */
+    ARGB16(1, 20, 22, 29),   /* Blue       */
+    ARGB16(1, 17, 26, 31),   /* Cyan       */
+    ARGB16(1, 17, 31, 24),   /* LightGreen */
+    ARGB16(1, 30, 31, 17),   /* Yellow     */
+    ARGB16(1, 31, 25,  2),   /* Orange     */
+    ARGB16(1, 28, 19, 28),   /* Magenta    */
+    ARGB16(1, 28, 10, 10),   /* Red, de novo */
+};
 #define C_BAR 250
 #define C_TRACK 251
 #define C_SEL 252
@@ -1079,6 +1111,10 @@ static const uint8_t SUB_EDGE[N_SUBST] = { 255,    255,    255,    C_SUBK, C_SUB
 static const char *const SUB_NOME[N_SUBST] = {
     "white", "black", "pink", "white+edge", "pink+edge" };
 static uint8_t live_hot[LIVE_ROWS];
+static uint8_t live_cor[LIVE_ROWS];   /* qual das oito, por linha */
+/* A paleta de baixo com as cores de superchat por cima. Nao da para pinta-las
+   na pal_bottom de vez: aqueles indices sao da arte da area de trabalho. */
+static uint16_t pal_live[256];
 static uint8_t live_off[LIVE_ROWS];
 static int sub_estilo = 4;
 
@@ -2601,7 +2637,7 @@ static void ky_tick(void)
 /* yearsPass(): a tela escurece e um contador de quatro digitos gira sem nunca
    fechar num numero - anos passam, nao se sabe quantos. As faixas horizontais
    deslizam por tras. Vai nas duas telas, com paleta propria. */
-static void wk_anos(void)
+static void wk_anos(int f)
 {
     // Vai pelo mesmo caminho da conversa em modo duplo: o copiador do vblank
     // entrega pixels E paleta nas duas telas. Entregando por fora, a tela de
@@ -2620,7 +2656,7 @@ static void wk_anos(void)
         static const char ROLO[] = "0123456789??";
         char b[5];
         for (int i = 0; i < 4; i++)
-            b[i] = ROLO[((wk_t / (2 + i)) + i * 5) % 12];
+            b[i] = ROLO[((f / (2 + i)) + i * 5) % 12];
         b[4] = 0;
         int tw = 8 * FONT_W * 2;
         text_s(jn_buf, 128 - tw / 2, TL_TITLE_Y, "DAY ", 3, 2);
@@ -2628,13 +2664,13 @@ static void wk_anos(void)
     }
     {   // a regua correndo, com os numeros ilegiveis de tao rapidos
         static const char ROLO[] = "0123456789??";
-        int base = -((wk_t * 5) % TL_SPACING);
+        int base = -((f * 5) % TL_SPACING);
         for (int d = 0; d < 12; d++) {
             int cx = base + d * TL_SPACING;
             if (cx < -24 || cx > 280) continue;
             char b[3];
-            b[0] = ROLO[(wk_t / 2 + d * 3) % 12];
-            b[1] = ROLO[(wk_t / 3 + d * 7) % 12];
+            b[0] = ROLO[(f / 2 + d * 3) % 12];
+            b[1] = ROLO[(f / 3 + d * 7) % 12];
             b[2] = 0;
             text_s(jn_buf, cx - 2 * FONT_W, TL_NUM_Y, b, 3, 2);
             for (int k = 0; k < 3; k++)
@@ -2716,7 +2752,7 @@ static void wk_tick(void)
 
     case 1:                                   /* os anos passando */
         if (wk_t == 1) jn_duplo = 1;   /* o copiador entrega as duas telas */
-        wk_anos();
+        wk_anos(wk_t);
         if (wk_t >= WK_ANOS) {
             // CleanAll + a janela reabrindo em (0,0): aqui, as duas telas.
             wk_fase = 2; wk_t = 0;
@@ -2800,8 +2836,8 @@ static void nt_comeca(void)
     // Quem indexa o roteiro e o scr_live, nao o live_sel: este e so a ficha
     // escolhida. Setando so ele, a cena rodava a live do Dia 0.
     live_sel = scr_live = LIVE_NTR;
-    bgm_outra("bgm_kenjo.raw");  /* BGM_ending_kenjo */
     enter_live();
+    bgm_outra("bgm_kenjo.raw");  /* BGM_ending_kenjo, depois do enter_live */
 }
 
 // Ending_Ntr_AfterHaishin: acabada a live, o post sobe sozinho - sem passar
@@ -3141,6 +3177,119 @@ static void nm_tick(void)
     }
 }
 
+/* --- Ending_Yami (Painful Future) ---------------------------------------
+   Gatilho gemeo do Fallen Angel - o StartHaishin enfileira este final quando a
+   ficha e a Breakdown Stream 5 e da um return. So que aqui a live ACONTECE: ela
+   e o segundo ato, entre os seis posts e o epilogo. */
+#define YM_ESPERA 792            /* tres SLOW depois do ultimo post */
+#define YM_FIMLER  120           /* 2 s depois de chegar ao fim da thread */
+#define YM_LIVE   LIVE_OF(9, 5)  /* Breakdown Stream 5 */
+static int ym_on = 0, ym_fase = 0, ym_f = 0;
+static unsigned ym_vbl = 0;
+
+/* O novo entra em cima e o anterior desce, como no Utopian Parody: assim as
+   duas telas tem post, em vez de uma ficar com o que estivesse nela. */
+static void ym_posta(int n)
+{
+    tw_ov_k = TWP_YAMI0 + n;
+    tw_ov_a = n ? TWP_YAMI0 + n - 1 : TW_SO_URA;
+    tw_t = n ? TW_T_AME : 0;
+    tw_spin = 0;
+    tw_frame(1);
+}
+
+static void ym_comeca(void)
+{
+    rot_on = 0;
+    rot_atalhos = 0;             /* SetShortcutState(false) */
+    n_toast = 0;
+    fim_atual = FIM_YAMI;
+    fim_dlg = 0;
+    ym_on = 1; ym_fase = 0; ym_f = 0; ym_vbl = vbl_count;
+    preview = -1;
+    tw_visto = 1; tw_drag = 0; tw_page = 0; tw_out = 0;
+    dt_pal = pal_bottom;
+    state = ST_TWEET; t = 0;
+    ym_posta(0);
+}
+
+// Acabada a live vem o epilogo: os anos, e depois o forum anonimo.
+static void ym_pos_live(void)
+{
+    ym_fase = 3; ym_vbl = vbl_count;
+    clear_b(band_gfx, 0);
+    bgHide(2);
+    dt_pal = pal_bottom;         /* a paleta da live sai junto com ela */
+    // CleanAll + yearsPass: os mesmos anos do Labor is Evil, nas duas telas.
+    jn_duplo = 1;
+    state = ST_JINE; t = 0;
+}
+
+static void ym_tick(void)
+{
+    if (!ym_on || fim_dlg) return;
+    int dt = (int)(vbl_count - ym_vbl);
+
+    if (ym_fase == 0) {                   /* os seis posts */
+        tw_spin++; tw_t++; tw_frame(0);
+        if (dt < NM_PASSO) return;
+        ym_vbl = vbl_count;
+        if (ym_f < N_TWP_YAMI - 1) ym_posta(++ym_f);
+        else ym_fase = 1;
+        return;
+    }
+
+    if (ym_fase == 1) {                   /* as tres esperas, e a live */
+        tw_spin++; tw_t++; tw_frame(0);
+        if (dt < YM_ESPERA) return;
+        ym_fase = 2;
+        // Quem indexa o roteiro e o scr_live, nao o live_sel.
+        live_sel = scr_live = YM_LIVE;
+        enter_live();
+        // Netatip_Yamihaishin_Level5.StartScenario: esta live tem faixa propria.
+        bgm_outra("bgm_kincho.raw");      /* BGM_event_kincho */
+        return;
+    }
+
+    if (ym_fase == 3) {                   /* os anos passando */
+        wk_anos(dt);
+        if (dt < WK_ANOS) return;
+        ym_vbl = vbl_count;
+        ym_fase = 4;
+        jn_duplo = 0;
+        jn_pend = 0;
+        bgm_outra("bgm_dead.raw");        /* BGM_ending_dead */
+        // HideShortcut + a janela do forum, MAXIMIZADA como no original: ela
+        // toma as duas telas. Sem isto a de cima ficava com o ultimo quadro dos
+        // ANOS congelado, porque o ym_on corta o caso ST_NETAPP - e e ele quem
+        // normalmente desenharia a Ame no computador la em cima. Aqui ela nao
+        // esta mais: sao anos depois.
+        tr_pend = tw_top_pend = pend = 0;
+        st_duplo = 1;
+        st_tab = st_charisma;
+        st_ntab = N_ST_CARISMA;
+        st_titulo = st_tit_carisma;
+        enter_netapp(NA_ST);
+        dmaCopy(pal_bottom, BG_PALETTE, 256 * 2);
+        draw_netapp();
+        return;
+    }
+
+    if (ym_fase == 4) {                   /* o forum */
+        // A cartela nao vem por relogio: ela espera o jogador CHEGAR AO FIM da
+        // thread, e ainda segura dois segundos ali. Enquanto ele nao chegar, o
+        // relogio fica sendo zerado.
+        if (st_alt > st_vis() && st_scroll < st_alt - st_vis()) {
+            ym_vbl = vbl_count;
+            return;
+        }
+        if (dt < YM_FIMLER || fim_dlg) return;
+        fim_dlg = 1;
+        draw_fim_dlg(sub_gfx);
+        return;
+    }
+}
+
 // Ending_Av (Fallen Angel). O gatilho nao e do dia 30: o StartHaishin do
 // original enfileira este final e da um RETURN antes do Action_HaishinStart, ou
 // seja escolher o Sexy Stream 5 ja e o final - a live nem chega a comecar.
@@ -3287,9 +3436,9 @@ static void su_tick(void)
         // do Cucked, senao roda a live do Dia 0.
         live_sel = scr_live = LIVE_SUI;
         // AudioManager.StopAll() e entao o BGM_wind, em laco: o vento do
-        // terraco. O enter_live nao mexe na musica, entao ela atravessa a cena.
-        bgm_outra("bgm_wind.raw");
+        // terraco. Depois do enter_live, que agora poe o instrumental.
         enter_live();
+        bgm_outra("bgm_wind.raw");
         return;
     }
     if (dt >= SU_DLG && !fim_dlg) {      /* a cartela */
@@ -4643,9 +4792,12 @@ static void live_feed_push(int idx, int hot)
     for (int r = 0; r < LIVE_ROWS - 1; r++) {
         live_row[r] = live_row[r + 1];
         live_hot[r] = live_hot[r + 1];
+        live_cor[r] = live_cor[r + 1];
     }
     live_row[LIVE_ROWS - 1] = (int16_t)idx;
     live_hot[LIVE_ROWS - 1] = (uint8_t)hot;
+    // Random.Range(0, _superchats.Length): uniforme nos oito.
+    live_cor[LIVE_ROWS - 1] = (uint8_t)(rand() % SC_N);
 }
 
 static void enter_result(void)
@@ -6512,16 +6664,48 @@ static void draw_netapp(void)
         return;
     }
 
-    if (na_modo == NA_ST) {
+    if (na_modo == NA_ST && st_duplo) {
+        /* A janela maximizada: o mesmo desenho em duas passadas. Em cima o
+           cabecalho e o comeco da lista; embaixo a continuacao, a barrinha de
+           rolagem e a barra de baixo. */
+        text_b(sub_gfx, 4, 2, "/st/", C_BAR);
+        text_b(sub_gfx, 8, 16, st_titulo, C_SEL);
+        for (int x = 8; x < 248; x++) pxb(sub_gfx, x, 26, C_PANELED);
+        // Cada passada desenha DOZE pixels alem do seu recorte: assim a linha
+        // que cai bem na emenda entre as telas sai nas duas, cada uma com a sua
+        // metade, e o pxb corta o que sobra. Parando exatamente em 192 e em 0,
+        // ela nao saia em nenhuma - abria um buraco no meio da prancha.
+        st_y0 = ST_TOPO; st_y1 = 192 + 12; st_dy = 0;
+        st_alt = st_desenha(0);
+        dmaCopy(dt_buf, main_gfx, 256 * 192);
+
+        fill_b(sub_gfx, 0, 0, 256, 192, C_PANELBG);
+        st_y0 = -12; st_y1 = ST_FIM; st_dy = -192;
+        st_desenha(0);
+        st_y0 = ST_TOPO; st_y1 = ST_FIM; st_dy = 0;
+        {   // o trilho conta o que cabe nas DUAS telas
+            int vis = (192 - ST_TOPO) + ST_FIM;
+            if (st_alt > vis) {
+                int th = ST_FIM * vis / st_alt;
+                int ty = (ST_FIM - th) * st_scroll / (st_alt - vis);
+                for (int i = 0; i < th; i++) {
+                    px(250, ty + i, C_SEL);
+                    px(251, ty + i, C_SEL);
+                }
+            }
+        }
+        fill_b(sub_gfx, 0, 172, 256, 20, C_PANEL);
+        text_b(sub_gfx, 8, 178, "A  close", C_BAR);
+    } else if (na_modo == NA_ST) {
         text_b(sub_gfx, 4, 2, "/st/", C_BAR);
         botao_x(sub_gfx, XB_X, XB_Y, C_BAR);
-        text_b(sub_gfx, 8, 16, "Let's talk about KAngel", C_SEL);
+        text_b(sub_gfx, 8, 16, st_titulo, C_SEL);
         for (int x = 8; x < 248; x++) pxb(sub_gfx, x, 26, C_PANELED);
         st_alt = st_desenha(0);
         /* barrinha de rolagem, para ficar claro que da para arrastar */
-        if (st_alt > ST_FIM - ST_TOPO) {
+        if (st_alt > st_vis()) {
             int trilho = ST_FIM - ST_TOPO;
-            int th = trilho * trilho / st_alt;
+            int th = trilho * st_vis() / st_alt;
             int ty = ST_TOPO + (trilho - th) * st_scroll / (st_alt - trilho);
             for (int i = 0; i < th; i++) {
                 px(250, ty + i, C_SEL);
@@ -6613,32 +6797,40 @@ static void enter_netapp(int modo)
 static int st_desenha(int medir)
 {
     int rank = st_rank();
-    int y = ST_TOPO - st_scroll;
+    const st_post_t *tab = st_tab ? st_tab : st_post[rank];
+    int y = ST_TOPO - st_scroll + st_dy;
     int total = 0;
-    for (int i = 0; i <= ST_POSTS; i++) {
+    for (int i = 0; i <= st_ntab; i++) {
         const char *corpo;
         char cab[24];
-        if (i == ST_POSTS) {
-            if (na_n <= ST_POSTS) break;          /* ela ainda nao postou */
+        if (i == st_ntab) {
+            // Numa thread de fora a KAngel ja esta no meio dela (o post 12 do
+            // Charisma), entao nao ha o que acrescentar no fim.
+            if (st_tab || na_n <= st_ntab) break;
             st_jien_y = total;
             utoa_r((unsigned)na_num, cab);
             corpo = st_jien;
         } else {
-            utoa_r((unsigned)st_post[rank][i].num, cab);
-            corpo = st_post[rank][i].body;
+            utoa_r((unsigned)tab[i].num, cab);
+            corpo = tab[i].body;
         }
         int c = 0; while (cab[c]) c++;
         cab[c++] = ':'; cab[c] = 0;
         int linhas = tw_lines(corpo, 3);
         int alt = 10 + linhas * 9 + 4;
-        if (!medir && y + alt > ST_TOPO && y < ST_FIM) {
-            text_b(sub_gfx, 8, y, cab, C_SEL);
-            text_b(sub_gfx, 8 + 26, y, "Anonymous", C_GOOD_BLUE);
+        if (!medir && y + alt > st_y0 && y < st_y1) {
+            // O cabecalho tambem tem de respeitar o topo da janela: as
+            // linhas do corpo ja respeitavam, mas ele nao, e um post rolado
+            // para cima escrevia "Anonymous" por cima do titulo da thread.
+            if (y >= st_y0) {
+                text_b(sub_gfx, 8, y, cab, C_SEL);
+                text_b(sub_gfx, 8 + 26, y, "Anonymous", C_GOOD_BLUE);
+            }
             const char *m = corpo;
             for (int l = 0; l < linhas && *m; l++) {
                 int w = wrap_one(m, 39);
                 int ly = y + 10 + l * 9;
-                if (ly >= ST_TOPO && ly + 8 < ST_FIM)
+                if (ly >= st_y0 && ly + 8 < st_y1)
                     tw_str(sub_gfx, 12, ly, m, w, C_TEXT);
                 m += w; while (*m == ' ') m++;
             }
@@ -7479,7 +7671,8 @@ static void draw_live_bottom(void)
         for (int k = 0; k < 3; k++)
             for (int j = 0; j < 3; j++) pxb(sub_gfx, 6 + k, fy + 4 + j, C_SEL);
         if (live_off[r]) continue;
-        uint8_t bg = live_hot[r] == 1 ? C_BAR : (live_hot[r] == 2 ? C_TRACK : 0);
+        uint8_t bg = live_hot[r] == 1 ? (uint8_t)(C_SC0 + live_cor[r])
+                                      : (live_hot[r] == 2 ? C_TRACK : 0);
         if (bg) fill_b(sub_gfx, 4, fy, 248, h - 2, bg);
         for (int k = 0; k < 3; k++)
             for (int j = 0; j < 3; j++) pxb(sub_gfx, 6 + k, fy + 4 + j, C_SEL);
@@ -7510,7 +7703,10 @@ static void draw_live_bottom(void)
     text_b(sub_gfx, sx, LB_BAR_Y + 4, SUB_NOME[sub_estilo], C_TEXT);
     sub_gfx = vram;
     dt_pend = 1;
-    dt_pal = pal_bottom;
+    // A paleta da live, nao a de baixo: e ela que traz as cores de superchat.
+    // Era este dt_pal que desfazia o do enter_live - o vblank recopiava a
+    // pal_bottom e os destaques saiam com as cores da area de trabalho.
+    dt_pal = pal_live;
 }
 
 static void enter_live(void)
@@ -7524,17 +7720,22 @@ static void enter_live(void)
     live_watch = followers / 5;
     if (live_watch < 192) live_watch = 192;      // Live.Awake
     for (int r = 0; r < LIVE_ROWS; r++) {
-        live_row[r] = -1; live_hot[r] = 0; live_off[r] = 0;
+        live_row[r] = -1; live_hot[r] = 0; live_off[r] = 0; live_cor[r] = 0;
     }
     for (int i = 0; i < LIVE_SLOTS; i++) live_slot[i] = -1;
     live_open();
     // a camada da faixa so aparece durante a live
     clear_b(band_gfx, 0);
     bgShow(2);
-    dt_pal = pal_bottom;
-    dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
+    for (int i = 0; i < SC_N; i++) pal_live[C_SC0 + i] = sc_rgb[i];
+    dt_pal = pal_live;
+    dmaCopy(pal_live, BG_PALETTE_SUB, 256 * 2);
     live_advance();
     draw_live_bottom();
+    // O instrumental de Internet Overdose. Ele estava na ROM desde o comeco e
+    // NINGUEM o tocava - a live herdava a faixa da area de trabalho, ou a da
+    // transformacao. Quem quiser outra escolhe DEPOIS desta chamada.
+    bgm_outra("bgm_live.raw");
     state = ST_LIVE;
     t = 0;
 }
@@ -7549,7 +7750,12 @@ static void live_advance(void)
         live_set_clip(e->clip, e->loop);
     } else if (e->kind == SC_COMMENT) {
         // comentario com resposta e o que vale a pena escolher; bad e o anti
-        live_feed_push(live_step, e->bad ? 2 : (e->reply ? 1 : 0));
+        int h = e->bad ? 2 : (e->reply ? 1 : 0);
+        // LiveComment: com o _Live.isOiwai ligado, dois de cada tres ganham cor
+        // (Random.Range(0, 3) < 2). E o que enche de superchat as lives de
+        // nivel 5 e as do Internet Angel - faltava inteiro.
+        if (!h && live_oiwai[scr_live] && rand() % 3 < 2) h = 1;
+        live_feed_push(live_step, h);
     } else {
         // Live.ReadComment: ela avisa antes de comecar a ler os escolhidos, com
         // uma das nove falas do StartRead e a reacao daquele assunto - o macaco
@@ -8687,6 +8893,8 @@ int main(void)
     for (int i = 0; i < CAT_NCOL; i++) pal_bottom[C_CAT0 + i] = cat_rgb[i];
     for (int i = 0; i < ANON_NCOL; i++) pal_bottom[C_ANON0 + i] = anon_rgb[i];
     for (int i = 0; i < EMOJI_NCOL; i++) pal_bottom[C_EMOJI0 + i] = emoji_rgb[i];
+    memcpy(pal_live, pal_bottom, sizeof(pal_live));
+    for (int i = 0; i < SC_N; i++) pal_live[C_SC0 + i] = sc_rgb[i];
     dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
 
 
@@ -8843,6 +9051,7 @@ int main(void)
         av_tick();
         nm_tick();
         ll_tick();
+        ym_tick();
         if (hl_on && !fim_dlg && state == ST_TWEET && ++hl_t >= HL_PASSO) {
             // um post a cada HL_PASSO; depois do terceiro, a janela
             hl_t = 0;
@@ -8883,7 +9092,7 @@ int main(void)
                 memset(ev_visto, 0, sizeof ev_visto);
                 if (tilt) tilt_set(0);   /* a proxima run comeca reta */
                 bd_on = ov_on = hl_on = nd_on = ig_n = nt_on = wk_on = 0;
-                su_on = av_on = nm_on = 0;
+                su_on = av_on = nm_on = ym_on = 0;
                 ig_on = 0; bm_on = 0; stress_teto = 100;
                 lu_on = 0; lu_so_sexo = 0; vezes_amor = 0;
                 lu_vezes = 0; lu_saiu = 0;
@@ -9024,6 +9233,14 @@ int main(void)
                     // para o save cair na variacao COM pergunta; jogando de
                     // verdade quem escreve e o Event_LongLine.
                     nm_trauma = 2;            /* "When you were bullied at school" */
+                    break;
+                case 13:
+                    // Painful Future: basta transmitir a Breakdown Stream 5. As
+                    // mesmas duas condicoes do Fallen Angel - a NOITE, porque o
+                    // pode_stream exige daypart 2, e a ficha na mesa.
+                    affection = 40; stress = 60; darkness = 80;
+                    followers = 90000; daypart = 2;
+                    chip_lv[9] = 5; chip_used[9] = 0;
                     break;
                 case 11:
                     // Fallen Angel: basta transmitir o Sexy Stream 5. A ficha
@@ -9320,6 +9537,14 @@ int main(void)
                     sfx(SND_STREAM_END);
                     su_pos_live();
                 }
+                break;
+            }
+            if (ym_on && ym_fase == 2 && ((k & KEY_A) || live_fim)) {
+                // Painful Future: a live e jogavel como qualquer outra - o
+                // jogador escolhe comentario -, mas no fim nao ha resultado nem
+                // post: vem o epilogo.
+                sfx(SND_STREAM_END);
+                ym_pos_live();
                 break;
             }
             if ((k & KEY_A) || live_fim) {
@@ -10124,8 +10349,24 @@ int main(void)
         }
 
         case ST_NETAPP: {
+            if (ym_on && fim_dlg) {
+                // Com a cartela no ar o forum para: so o OK responde.
+                if (k & KEY_TOUCH) {
+                    touchPosition tp;
+                    touchRead(&tp);
+                    if (tp.px >= FDLG_BX && tp.px < FDLG_BX + FDLG_BW &&
+                        tp.py >= FDLG_BY && tp.py < FDLG_BY + 16) {
+                        sfx(SND_UI_CONFIRM);
+                        ym_on = 0; fim_dlg = 0;
+                        st_duplo = 0; st_tab = 0; st_ntab = ST_POSTS;
+                        st_titulo = "Let's talk about KAngel";
+                        enter_gameover(FIM_YAMI);
+                    }
+                }
+                break;
+            }
             // Ela fica no computador enquanto a janela esta aberta.
-            if (na_modo != NA_DIN) {
+            if (na_modo != NA_DIN && !ym_on) {
                 int nk = live_clip_nkeys(live_clip), want = -1, wf = 0;
                 for (int i = 0; i < nk; i++) {
                     int tk, fr;
@@ -10170,7 +10411,7 @@ int main(void)
                 touchRead(&tp);
                 if (tp.py > ST_TOPO && tp.py < ST_FIM) {
                     if (st_drag >= 0 && tp.py != st_drag) {
-                        int lim = st_alt - (ST_FIM - ST_TOPO);
+                        int lim = st_alt - st_vis();
                         if (lim < 0) lim = 0;
                         st_scroll += st_drag - tp.py;
                         if (st_scroll < 0) st_scroll = 0;
@@ -10185,7 +10426,7 @@ int main(void)
                 st_drag = -1;
             }
             if (na_modo == NA_ST && (k & (KEY_UP | KEY_DOWN))) {
-                int lim = st_alt - (ST_FIM - ST_TOPO);
+                int lim = st_alt - st_vis();
                 if (lim < 0) lim = 0;
                 st_scroll += (k & KEY_UP) ? -16 : 16;
                 if (st_scroll < 0) st_scroll = 0;
@@ -10219,6 +10460,7 @@ int main(void)
                 }
             }
             if (na_match && (int)(vbl_count - na_vbl0) > 90) { enter_netrun(); break; }
+            if (ym_on) break;   /* nem postar nem sair: o A e o B ficam mudos */
             if (k & KEY_A) {
                 if (na_modo == NA_ST && na_n == ST_POSTS) {
                     na_n = ST_POSTS + 1;
@@ -10226,7 +10468,7 @@ int main(void)
                     // Para no post dela: assim da para ler o "Hey, shitposters"
                     // e o comeco da arte, em vez de cair no fim, onde so ha risco.
                     st_alvo = st_jien_y;
-                    int lim = st_alt - (ST_FIM - ST_TOPO);
+                    int lim = st_alt - st_vis();
                     if (st_alvo > lim) st_alvo = lim;
                     if (st_alvo < 0) st_alvo = 0;
                     sfx(SND_STATUS_UP);
@@ -10426,6 +10668,12 @@ int main(void)
                 // Ending_Av e da um return - a live nem comeca.
                 if (live_topic[live_sel] == 6 && live_level[live_sel] == 5) {
                     av_comeca();
+                    break;
+                }
+                // E o gemeo: Yamihaishin nivel 5, a Breakdown Stream 5. Aqui a
+                // live acontece - mas depois dos seis posts, e nao agora.
+                if (live_topic[live_sel] == 9 && live_level[live_sel] == 5) {
+                    ym_comeca();
                     break;
                 }
                 enter_bank();
