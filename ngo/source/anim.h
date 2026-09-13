@@ -15,3 +15,6 @@ typedef struct {
 extern const anim_t ame_anims[N_ANIM];
 /* O quadro base do humor atual, lido de nitrofs/animbase.dat. */
 const uint8_t *anim_base(int i);
+/* A figura do Welcome To My Religion, de nitrofs/kyouso.img: 256x192 ja
+   deitada sobre o branco, com a paleta dela. Devolve 0 se o arquivo faltar. */
+int kyouso_img(uint8_t *dst, uint16_t *pal);

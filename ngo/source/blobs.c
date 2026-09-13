@@ -75,6 +75,29 @@ const uint16_t *tw_img_pal(int i)
     return s < 0 ? tw_pal_vazia : tw_pal[s];
 }
 
+// --- a figura do Welcome To My Religion ---------------------------------
+// O desenho a giz de cera que o Ending_kyouso_haishin abre no visualizador de
+// imagens, MAXIMIZADO. E uma tela inteira - 48 KB - para os ultimos quinze
+// segundos do final, entao nao fica em RAM: vai direto para o buffer de quem
+// pediu, que e a tela de cima.
+int kyouso_img(uint8_t *dst, uint16_t *pal)
+{
+    FILE *f = fs_mount() ? fopen("kyouso.img", "rb") : NULL;
+    if (!f) return 0;
+    uint8_t hdr[12];
+    int ok = 0;
+    if (fread(hdr, 1, 12, f) == 12 && hdr[0] == 'K' && hdr[1] == 'Y' &&
+        hdr[2] == 'I' && hdr[3] == 'M') {
+        int ncor = hdr[8] | (hdr[9] << 8);        /* u16 em 8..9 */
+        if (ncor > 256) ncor = 256;
+        for (int i = 0; i < 256; i++) pal[i] = 0;
+        ok = (fread(pal, 2, ncor, f) == (size_t)ncor &&
+              fread(dst, 1, 256 * 192, f) == 256 * 192);
+    }
+    fclose(f);
+    return ok;
+}
+
 // --- quadro base da webcam ----------------------------------------------
 // Duas fatias, e por causa do celular: cada mensagem do JINE troca o humor para
 // o ame_sumaho e devolve para o idle logo depois. Com uma fatia so, esse

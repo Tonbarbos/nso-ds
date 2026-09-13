@@ -356,6 +356,60 @@ static int st_vis(void)
 #define GL_FADE  960             /* 16 s do ResetShaderCalmly */
 #define DR_PSY  1200             /* Magic Paper: 20 s de alucinacao */
 #define T_ANGEL 11
+#define T_IMBOURON 3             /* AlphaType.Imbouron: o assunto da conspiracao */
+
+/* EventManager.isGedatsu: ligado pelo ChipGet_Imbouron_6. Dali em diante a
+   proxima transmissao e o Welcome To My Religion, os eventos do dia param e a
+   tela inteira fica lavada - o PostEffect Kakusei, que o jogo poe com peso 1 e
+   nunca mais tira. */
+static int gedatsu = 0;
+/* ResetShaderCalmly(Psyche): os 16 s em que o shader do Magic Paper desce ate
+   zero. O port nao desenha os aneis nesse rastro - a paleta deles deixa o
+   Poketter ilegivel -, so tinge. Sem ele o som mudava na hora e a tela ficava
+   igual, que foi o que se notou jogando. */
+#define PSY_GLOW 960
+static int psy_glow = 0;
+/* O shader e um estado a PARTE do isGedatsu: o EndScenario da live tira o
+   Kakusei - e com ele a lavagem - enquanto o final segue rodando. */
+static int kakusei = 0;
+static uint16_t kk_buf[256];
+
+/* O Kakusei: tudo desbota para o branco guardando o rosa.
+
+   As proporcoes vem de MEDIR a coluna de atalhos do video, que aparece igual
+   antes e depois: (199,198,227) vira (238,228,249) - 69% do caminho ate o branco
+   no vermelho, 52% no verde e 79% no azul. Com a mesma fracao nos tres a tela
+   ficaria cinza; e o verde ficar para tras que deixa o rosa.
+
+   A INTENSIDADE, porem, esta em dois tercos disso. O do jogo e um bloom, nao uma
+   lavagem: ele estoura o papel de parede e os icones, que sao claros, e quase
+   nao mexe no rosa saturado das janelas. Uma lavagem de paleta nao distingue os
+   dois - com os 69% medidos, a janela do JINE sumia junto com o fundo. */
+static const uint16_t *kk(const uint16_t *p)
+{
+    if ((!kakusei && !psy_glow) || !p) return p;
+    // O rastro do Magic Paper: puxa para o magenta - o verde cai, o vermelho e
+    // o azul sobem - com o peso descendo ao longo dos 16 s.
+    int w = psy_glow * 256 / PSY_GLOW;
+    for (int i = 0; i < 256; i++) {
+        uint16_t c = p[i];
+        int r = c & 31, g = (c >> 5) & 31, b = (c >> 10) & 31;
+        if (w) {
+            r += (31 - r) * w / 1024;
+            g -= g * w / 768;
+            b += (31 - b) * w / 1024;
+        }
+        if (kakusei) {
+            r += (31 - r) * 1 / 2;
+            g += (31 - g) * 3 / 8;
+            b += (31 - b) * 5 / 8;
+        }
+        if (r > 31) r = 31; if (g > 31) g = 31; if (b > 31) b = 31;
+        if (r < 0) r = 0; if (g < 0) g = 0; if (b < 0) b = 0;
+        kk_buf[i] = (uint16_t)(0x8000 | (b << 10) | (g << 5) | r);
+    }
+    return kk_buf;
+}
 #define DR_PSY_HOLD 180          /* dela so 3 s ficam no auge */
 #define N_SCRIPT (live_len[scr_live])
 #define PK_Y0   16
@@ -380,6 +434,7 @@ static int st_vis(void)
 #define PROG_H    2
 #define PG_GAP    8                 /* Constants.FAST/8 entre um pedaco e outro */
 #define FEED_Y0  64                 /* faixa do chat, de cima e de baixo */
+#define FEED_TRAVADO 36             /* sem as vagas, o chat sobe ate o cabecalho */
 #define FEED_Y1 160
 #define FEED_COLS 39
 /* As cores de superchat do LiveComment, na ordem do vetor dele. O vermelho
@@ -416,7 +471,17 @@ static const uint16_t sc_rgb[SC_N] = {
 #define TIP_W   214                 /* o gatinho fica ao lado, na direita */
 #define TIP_COLS ((TIP_W - 12) / FONT_W)
 #define C_BUBED 246                 /* roxo da borda */
-#define C_CAT0  237                 /* as cinco cores do gatinho */
+/* O gatinho da dica. Ele tinha cinco cores seguidas a partir do 237, o que
+   invadia o C_PANELBG (240) e o C_PANELED (241) - e como o laco dele roda
+   depois, todo painel da area de trabalho saia com a cor do gato. Os dois
+   cores mais claras dele - (255,255,255), (255,246,255) e (246,230,246) - nao
+   se distinguem num sprite de 26x26, entao viram uma so e ele cabe em tres
+   indices: o 237..239, que em pal_bottom nao tem outro dono (o C_CHIP_* mora na
+   paleta da mesa de fichas, que e outro buffer).
+
+   NAO adianta usar o 26: ele nao aparece no bottom_pix, mas aparece no
+   bottom_clean - o papel de parede limpo usa 20..41 - e a parede saia manchada. */
+static const uint8_t CAT_SLOT[5] = { 237, 237, 237, 238, 239 };
 #define ANIM_SUMAHO 2
 // WebCamManager.GetStatusFace: com Yami e Amor em 80+ o rosto dela e o da
 // crise. O Ending_Needy exige justamente esse estado, entao e o que ele usa.
@@ -1365,6 +1430,7 @@ static void enter_tweet(void);
 #define JK_NORM   21   /* Ending_Normal: jn_txt e o indice em fim_norm */
 #define JK_NOPC   22   /* a resposta dele: jn_txt e o indice em fim_norm_op */
 #define JK_CARTA  23   /* Event_LongLine: jn_txt e o indice em fim_carta */
+#define JK_GEDAT  24   /* ChipGet_Imbouron_6: jn_txt e o indice em fim_gedatsu */
 
 static const int TM_MAX[N_STATS] = { 0, 100, 120, 100 };
 /* O teto do estresse e 100 ate ela estourar; ai o jogo o sobe para 120
@@ -1564,7 +1630,7 @@ static void result_dim(void)
         tr_buf[i] = (lum >= 48) ? C_DIMBG : C_DIMTX;
     }
     dt_pal = pal_bottom;
-    dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
 }
 
 /* A dose passou da recomendada? */
@@ -1825,7 +1891,7 @@ static int lg_certo(void)
 
 static void draw_loginwin(void)
 {
-    dmaCopy(pal_jn, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
     memcpy(jn_buf, jine_bg, 256 * 192);
 
     // barra de titulo, igual a do JINE
@@ -1945,7 +2011,7 @@ static void enter_loginwin(void)
     state = ST_LOGINWIN; t = 0; dirty = 1;
     sfx(SND_UI_CLICK);
     jn_pal_load();
-    dmaCopy(pal_jn, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
 }
 
 // Que tecla o toque acertou? Devolve o caractere, 0 se nenhuma.
@@ -2003,6 +2069,11 @@ static void draw_fim_dlg(uint8_t *b)
             uso[v & 0xFF] = 1;
             uso[v >> 8] = 1;
         }
+        // A faixa 240..255 e da interface em toda paleta do port - o verde
+        // do jogador, o texto, a barra. Que nenhum pixel dela esteja na tela
+        // neste instante nao a torna livre: repintar um desses indices estraga
+        // a cor para o resto da partida.
+        for (int i = 240; i < 256; i++) uso[i] = 1;
         uint8_t esc[4] = { FD_BG, FD_ED, FD_SEL, FD_TX };
         int n = 0;
         for (int i = 255; i >= 1 && n < 4; i--)
@@ -2013,9 +2084,9 @@ static void draw_fim_dlg(uint8_t *b)
     pal[fd_ed]  = pal_bottom[C_PANELED];
     pal[fd_sel] = pal_bottom[C_SEL];
     pal[fd_tx]  = pal_bottom[C_TEXT];
-    dmaCopy(pal, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal), BG_PALETTE_SUB, 256 * 2);
     if (jn_duplo && (b == jn_buf || b == jn_buf2))
-        dmaCopy(pal, BG_PALETTE, 256 * 2);
+        dmaCopy(kk(pal), BG_PALETTE, 256 * 2);
 
     fill_b(b, FDLG_X, FDLG_Y, FDLG_W, FDLG_H, fd_bg);
     for (int i = 0; i < FDLG_W; i++) {
@@ -2190,7 +2261,7 @@ static void bd_comeca(void)
     anim_tick();
     state = ST_JINE; t = 0;
     jn_pal_load();
-    dmaCopy(pal_jn, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
     jn_scroll = 0;
     draw_jine();
 }
@@ -2283,8 +2354,8 @@ static void nd_mostra(void)
     dmaCopy(needy_cima, main_gfx, NEEDY_W * NEEDY_H);
     dmaCopy(needy_baixo, sub_gfx, NEEDY_W * NEEDY_H);
     memcpy(pal_needy, needy_pal, NEEDY_NCOR * 2);
-    dmaCopy(pal_needy, BG_PALETTE, 256 * 2);
-    dmaCopy(pal_needy, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal_needy), BG_PALETTE, 256 * 2);
+    dmaCopy(kk(pal_needy), BG_PALETTE_SUB, 256 * 2);
 }
 
 // O tranco: os dois planos saem do lugar por alguns quadros. E o DOPunchPosition
@@ -2345,7 +2416,7 @@ static void nd_vermelho(int g)
                           bb * (255 - g) / 255);
     }
     dmaCopy(nd_pa, BG_PALETTE, 256 * 2);
-    dmaCopy(nd_pb, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(nd_pb), BG_PALETTE_SUB, 256 * 2);
 }
 
 static void nd_treme(int forca)
@@ -2436,7 +2507,7 @@ static void nd_tick(void)
         glitch_pal(nd_pa, nd_pal0, 220);
         glitch_pal(nd_pb, nd_pal1, 220);
         dmaCopy(nd_pa, BG_PALETTE, 256 * 2);
-        dmaCopy(nd_pb, BG_PALETTE_SUB, 256 * 2);
+        dmaCopy(kk(nd_pb), BG_PALETTE_SUB, 256 * 2);
         if (nd_t >= ND_GLITCH) { nd_fase = 4; nd_t = 0; nd_mostra(); }
         return;
 
@@ -2501,7 +2572,7 @@ static void ky_toma_telas(void)
 // veu dos atalhos, cada uma com a sua mistura.
 static void ky_limpa(void)
 {
-    dmaCopy(pal_jn, BG_PALETTE, 256 * 2);
+    dmaCopy(kk(pal_jn), BG_PALETTE, 256 * 2);
     memset(ky_ov, 0, 256 * 192);
     dmaCopy(ky_ov, band_gfx, 256 * 192);
     dmaCopy(ky_ov, veu_gfx, 256 * 192);
@@ -2526,7 +2597,7 @@ static void ky_comeca(void)
     anim_tick();
     state = ST_JINE; t = 0;
     jn_pal_load();
-    dmaCopy(pal_jn, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
     jn_scroll = 0;
     draw_jine();
 }
@@ -2629,7 +2700,7 @@ static void ky_tick(void)
         memcpy(pal_jn, jine_pal, 256 * 2);
         jn_pal_load();
         state = ST_DESKTOP; t = 0; dirty = 1;
-        dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
+        dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
         return;
     }
 }
@@ -2699,7 +2770,7 @@ static void wk_comeca(void)
     anim_tick();
     state = ST_JINE; t = 0;
     jn_pal_load();
-    dmaCopy(pal_jn, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
     jn_scroll = 0;
     draw_jine();
 }
@@ -2759,7 +2830,7 @@ static void wk_tick(void)
             for (int r = 0; r < JN_ROWS; r++) jn_kind[r] = JK_EMPTY;
             memcpy(pal_jn, jine_pal, 256 * 2);   /* desfaz as cores da rampa */
             jn_pal_load();
-            dmaCopy(pal_jn, BG_PALETTE_SUB, 256 * 2);
+            dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
             jn_scroll = 0;
             draw_jine();
         }
@@ -2893,7 +2964,7 @@ static void ll_comeca(void)
     ll_vbl = vbl_count;
     state = ST_JINE; t = 0;
     jn_pal_load();
-    dmaCopy(pal_jn, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
     jn_scroll = 0;
     draw_jine();
 }
@@ -2913,6 +2984,164 @@ static void ll_tick(void)
     jn_scroll = 0;
     draw_jine();
     if (++ll_f >= ll_fim) ll_on = 0;
+}
+
+/* ChipGet_Imbouron_6: a iluminacao. Dez falas; na sexta o Kakusei sobe de 0.2
+   para 1 e a tela inteira desbota - dali em diante ela nao volta. No fim o post
+   da conta aberta e o isGedatsu, que arma o final. */
+#define GD_LAVA   5              /* a fala em que o Kakusei vai a peso 1 */
+static int gd_pend = 0, gd_on = 0, gd_f = 0;
+static unsigned gd_vbl = 0;
+
+static void gd_comeca(void)
+{
+    gd_on = 1; gd_f = 0; gd_vbl = vbl_count;
+    jn_add(0, JK_SEP, 6, 0, 0);      /* Jine_Label_Awake: "Wake up" */
+    state = ST_JINE; t = 0;
+    jn_pal_load();
+    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+    jn_scroll = 0;
+    draw_jine();
+}
+
+static void gd_tick(void)
+{
+    // Mesma espera de um quadro do Event_LongLine: o gancho vem de dentro do
+    // fim da acao, e abrir a conversa ali embaralhava a ordem das falas.
+    if (!gd_on) return;
+    if ((int)(vbl_count - gd_vbl) < jn_espera(fim_gedatsu[gd_f]) && !jn_pula)
+        return;
+    gd_vbl = vbl_count;
+    jn_add(0, JK_GEDAT, gd_f, 0, 0);
+    sfx(SND_JINE_RECEIVE);
+    jn_scroll = 0;
+    if (++gd_f == GD_LAVA) {
+        // PostEffectManager.SetShader(Kakusei) + SetShaderWeight(1f). No jogo
+        // ele entra em 0.2, espera um FAST e vai a 1; aqui a lavagem e uma so.
+        gedatsu = kakusei = 1;
+        jn_pal_load();
+        dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+        // A de CIMA tambem: ela so troca de paleta quando o humor muda, entao
+        // sem isto a webcam ficava com a cor de antes ate a proxima acao.
+        dmaCopy(kk(pal_top), BG_PALETTE, 256 * 2);
+        sfx(SND_TETEHEN);
+    }
+    draw_jine();
+    if (gd_f >= N_GEDATSU) {
+        gd_on = 0;
+        // AddQueueWithKusoreps(Scenario_gedatsu_Tweet001) e entao
+        // NewWindow(AppType.Result) + shootTweetAll: o post sobe na hora, nao
+        // na proxima virada de tempo. E o ultimo antes de a transmissao
+        // seguinte virar o final.
+        // So a conta aberta postou: no port o post solitario vai EMBAIXO e a
+        // tela de cima fica com a webcam. Deixando a dupla como esta na tabela,
+        // o lado de baixo ficava na rodinha de carregar para sempre - o
+        // tw_frame so sabe tratar o caso simetrico.
+        tw_ov_k = TW_SO_URA;
+        tw_ov_a = tw_pairs[TWP_GEDATSU].k;
+        tw_out = 0;
+        enter_tweet();
+        tw_t = 0; tw_spin = 0;
+        tw_frame(1);
+    }
+}
+
+/* --- Ending_Kyouso (Welcome To My Religion) -----------------------------
+   Com o isGedatsu ligado o atalho de transmissao deixa de abrir a escolha de
+   ficha e chama o Action_HaishinStart direto; a Live.SetScenario entao devolve
+   o Ending_kyouso_haishin, a maior live do jogo. */
+#define KG_ESPERA  132           /* Constants.MIDDLE antes da figura */
+#define KG_FIG     264           /* Constants.SLOW com ela na tela */
+#define KG_LER    1320           /* DelaySkippable(SLOW * 5) ate a cartela */
+#define KG_TOPO    12            /* a barra de titulo, na tela de cima */
+#define KG_C_BAR  201            /* a figura usa 1..200; estes tres sobram */
+#define KG_C_ED   202
+#define KG_C_TX   203
+static int kg_on = 0, kg_fase = 0;
+static unsigned kg_vbl = 0;
+static uint16_t pal_kg[256];
+
+static void kg_comeca(void)
+{
+    fim_atual = FIM_KYOUSO;
+    fim_dlg = 0;
+    kg_on = 1; kg_fase = 0; kg_vbl = vbl_count;
+    rot_on = 0;
+    rot_atalhos = 0;             /* SetShortcutState(false) */
+    n_toast = 0;
+    preview = -1;
+    // Quem indexa o roteiro e o scr_live, nao o live_sel.
+    live_sel = scr_live = LIVE_KYOUSO;
+    // O Action_HaishinStart e o mesmo de sempre: a transformacao vem antes da
+    // live tambem aqui. Quem poe a faixa do final e o fim dela - a
+    // BankAnimation toca a bank.raw por cima de qualquer coisa que se ponha
+    // agora.
+    enter_bank();
+}
+
+/* LiveScenario.EndScenario: ObiActive(true) e ResetShader(). E aqui que o
+   Kakusei sai - a area de trabalho volta a cor normal, o que da para ver no
+   video quando a figura aparece - e com ele some a banda estreita que o Magic
+   Paper tinha deixado na musica. */
+static void kg_pos_live(void)
+{
+    kg_fase = 1; kg_vbl = vbl_count;
+    clear_b(band_gfx, 0);
+    bgHide(2);
+    kakusei = 0;
+    bgm_band = 0;
+}
+
+// A janela de imagem, maximizada: a figura na tela de cima e o corpo da janela
+// na de baixo, que e onde a cartela cabe.
+static void kg_figura(void)
+{
+    if (!kyouso_img(mt_buf, pal_kg)) {
+        // Sem o arquivo a cena continua: branco no lugar da figura.
+        memset(mt_buf, 0, 256 * 192);
+        for (int i = 0; i < 256; i++) pal_kg[i] = ARGB16(1, 31, 31, 31);
+    }
+    // A barra de titulo vai na tela de CIMA, que e onde a figura esta - e ela
+    // cabe exatamente na tarja branca de cima do 16:9. A figura usa 1..200,
+    // entao a barra leva tres indices dos que sobram.
+    pal_kg[KG_C_BAR] = pal_bottom[C_PANELBG];
+    pal_kg[KG_C_ED]  = pal_bottom[C_PANELED];
+    pal_kg[KG_C_TX]  = pal_bottom[C_TEXT];
+    fill_b(mt_buf, 0, 0, 256, KG_TOPO, KG_C_BAR);
+    for (int x = 0; x < 256; x++) mt_buf[(KG_TOPO - 1) * 256 + x] = KG_C_ED;
+    text_b(mt_buf, 4, 2, "Picture", KG_C_TX);
+    mt_pend = 1;
+    dmaCopy(kk(pal_kg), BG_PALETTE, 256 * 2);
+
+    uint8_t *vram = sub_gfx;
+    sub_gfx = dt_buf;
+    fill_b(sub_gfx, 0, 0, 256, 192, C_PANEL);
+    sub_gfx = vram;
+    dt_pal = pal_bottom;
+    dt_pend = 1;
+}
+
+static void kg_tick(void)
+{
+    if (!kg_on || kg_fase == 0) return;
+    int dt = (int)(vbl_count - kg_vbl);
+
+    if (kg_fase == 1) {                   /* MIDDLE com o ultimo quadro */
+        if (dt < KG_ESPERA) return;
+        kg_vbl = vbl_count;
+        kg_fase = 2;
+        kg_figura();
+        sfx(SND_UI_CONFIRM);
+        return;
+    }
+
+    if (kg_fase == 2) {                   /* SLOW + SLOW*5 lendo a figura */
+        if (dt < KG_FIG + KG_LER || fim_dlg) return;
+        fim_dlg = 1;
+        draw_fim_dlg(dt_buf);
+        dt_pend = 1;
+        return;
+    }
 }
 
 /* --- Ending_Normal (Utopian Parody) ------------------------------------- */
@@ -3022,7 +3251,7 @@ static void nm_comeca(void)
     anim_tick();
     state = ST_JINE; t = 0;
     jn_pal_load();
-    dmaCopy(pal_jn, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
     // A conversa toma as DUAS telas, como no Ending_Needy. Sem isto a de cima
     // ficava com a webcam rodando por baixo da paleta do JINE - era aquela Ame
     // com as cores trocadas.
@@ -3087,7 +3316,7 @@ static void nm_tick(void)
             nm_fase = 2; nm_f = NORM_NOITE;
             state = ST_JINE; t = 0;
             jn_pal_load();
-            dmaCopy(pal_jn, BG_PALETTE_SUB, 256 * 2);
+            dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
             jn_duplo = 1;
             jn_scroll = 0;
             draw_jine();
@@ -3161,8 +3390,8 @@ static void nm_tick(void)
         // foto carregada - era isso que deixava o aviso e a cartela ilegiveis.
         // A da area de trabalho existe sempre.
         dt_pal = pal_bottom;
-        dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
-        dmaCopy(pal_bottom, BG_PALETTE, 256 * 2);
+        dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
+        dmaCopy(kk(pal_bottom), BG_PALETTE, 256 * 2);
         fill_b(sub_gfx, 0, 0, 256, 192, C_PANELBG);
         fill_b(main_gfx, 0, 0, 256, 192, C_PANELBG);
         text_b(sub_gfx, 128 - textw("@x_angelkawaii_x blocked you.") / 2, 88,
@@ -3270,7 +3499,7 @@ static void ym_tick(void)
         st_ntab = N_ST_CARISMA;
         st_titulo = st_tit_carisma;
         enter_netapp(NA_ST);
-        dmaCopy(pal_bottom, BG_PALETTE, 256 * 2);
+        dmaCopy(kk(pal_bottom), BG_PALETTE, 256 * 2);
         draw_netapp();
         return;
     }
@@ -3314,7 +3543,7 @@ static void av_comeca(void)
     live_af = 0; live_ak = -1;
     sfx(SND_ZAZAZA);
     dt_pal = pal_bottom;
-    dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
     state = ST_DESKTOP; t = 0;
     dirty = 1;
 }
@@ -3396,7 +3625,7 @@ static void su_comeca(void)
     anim_tick();
     state = ST_JINE; t = 0;
     jn_pal_load();
-    dmaCopy(pal_jn, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
     jn_scroll = 0;
     draw_jine();
     bgm_outra("bgm_dead.raw");   /* BGM_ending_dead */
@@ -3680,7 +3909,7 @@ static void lu_comeca(void)
     // A conversa abre sozinha: e por ela que ele fica sabendo.
     state = ST_JINE; t = 0;
     jn_pal_load();
-    dmaCopy(pal_jn, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
     draw_jine();
 }
 
@@ -3770,7 +3999,7 @@ static void lu_tick(void)
         // ficava desenhado inteiro fora da tela.
         preview = 1; hg_sel = 2; slide = PV_SLIDE;
         dt_pal = pal_bottom;
-        dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
+        dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
         dirty = 1;
         return;
     }
@@ -3861,7 +4090,7 @@ static void ov_comeca(void)
     n_toast = 0;
     state = ST_JINE; t = 0;
     jn_pal_load();
-    dmaCopy(pal_jn, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
     jn_scroll = 0;
     jn_add(0, JK_SEP, 4, 0, 0);
     draw_jine();
@@ -3895,13 +4124,15 @@ static void draw_gameover(void)
 
     text_b(sub_gfx, 8, 150, "Thank You for Dosing!", 1);
     text_b(sub_gfx, 8, 162, "Press Anywhere to Proceed", 1);
-    dmaCopy(pal_go, BG_PALETTE, 256 * 2);
-    dmaCopy(pal_go, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal_go), BG_PALETTE, 256 * 2);
+    dmaCopy(kk(pal_go), BG_PALETTE_SUB, 256 * 2);
 }
 
 static void enter_gameover(int qual)
 {
     fim_atual = qual;
+    bgm_band = 0;
+    gedatsu = kakusei = 0;
     endings |= (1 << qual);
     for (int i = 0; i < 256; i++) pal_go[i] = ARGB16(1, 0, 1, 31);
     pal_go[1] = ARGB16(1, 31, 31, 31);
@@ -3994,7 +4225,7 @@ static void mail_abre(void)
     pal_mail[C_MW_TIT] = ARGB16(1, 31, 31, 31);
     sfx(SND_MAIL);
     draw_mail();
-    dmaCopy(pal_mail, BG_PALETTE, 256 * 2);
+    dmaCopy(kk(pal_mail), BG_PALETTE, 256 * 2);
     // a tela de baixo apaga e para de responder ate a conversa abrir
     escurecer_desktop();
 }
@@ -4006,7 +4237,7 @@ static void mail_fecha(void)
     anim_set(anim_i);
     state = ST_DESKTOP; t = 0; dirty = 1;
     dt_pal = pal_bottom;
-    dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
     sfx(SND_UI_CANCEL);
 }
 
@@ -4146,7 +4377,7 @@ static void rot_inicia(const rpasso_t *p)
         n_toast = 0;
         state = ST_JINE; t = 0;
         jn_pal_load();
-        dmaCopy(pal_jn, BG_PALETTE_SUB, 256 * 2);
+        dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
         jn_scroll = 0;
         draw_jine();
         break;
@@ -4438,6 +4669,7 @@ static const char *jn_text(int r)
     if (jn_kind[r] == JK_NORM)   return fim_norm[jn_txt[r]];
     if (jn_kind[r] == JK_NOPC)   return fim_norm_op[jn_txt[r]];
     if (jn_kind[r] == JK_CARTA)  return fim_carta[jn_txt[r]];
+    if (jn_kind[r] == JK_GEDAT)  return fim_gedatsu[jn_txt[r]];
     if (jn_kind[r] == JK_QUIZ) {
         int p = jn_txt[r] >> 5, v = jn_txt[r] & 31;
         if (p == 0) return places[v].nome;
@@ -4753,7 +4985,8 @@ static void anim_tick(void)
 static void anim_randomize(void)
 {
     // So os dois idles entram no sorteio: o terceiro e ela no celular, que so
-    // aparece quando o JINE pede.
+    // aparece quando o JINE pede. Quem decide se o sorteio vale e o anim_set -
+    // com a escuridao no teto ele entrega o rosto de crise no lugar.
     anim_set(rand() % 2);
 }
 
@@ -4766,8 +4999,24 @@ static void utoa_r(unsigned v, char *out)
     out[n] = 0;
 }
 
+/* WebCamManager.GetStatusFace: o rosto do idle sai de Estresse/Escuridao/Amor,
+   e vale SEMPRE - nao so quando o humor e sorteado. Quem pede "o idle" (0 ou 1)
+   leva o que os numeros mandam; quem pede um humor especifico - o celular, o
+   esmalte, os penteados, o surto do Ending_Needy - passa direto.
+
+   O port tem UM rosto de crise, o stream_ame_idle_anxiety_g, que e o conjunto
+   de escuridao E amor em 80+. Ele cobre tambem o de escuridao sozinha em 80+
+   (o conjunto _c), que os outros ~90 KB de RAM por humor nao deixam ter. */
+static int anim_humor(int i)
+{
+    if (i != 0 && i != 1) return i;
+    if (darkness >= 80 && (affection >= 80 || affection < darkness)) return 3;
+    return i;
+}
+
 static void anim_set(int i)
 {
+    i = anim_humor(i);
     if (i < 0 || i >= N_ANIM) i = 0;
     anim_i = i;
     anim_f = 0;
@@ -4784,7 +5033,7 @@ static void set_top_pal(const uint16_t *art)
     pal_top[C_TRACK]   = ARGB16(1, 17, 15, 21);
     pal_top[C_SEL]     = ARGB16(1, 31, 14, 24);
     pal_top[C_TEXT]    = ARGB16(1, 7, 5, 14);
-    dmaCopy(pal_top, BG_PALETTE, 256 * 2);
+    dmaCopy(kk(pal_top), BG_PALETTE, 256 * 2);
 }
 
 static void live_feed_push(int idx, int hot)
@@ -5070,6 +5319,8 @@ static void draw_jine(void)
                 t = "Goal";              /* Jine_Label_Aim */
             } else if (jn_txt[r] == 5) {
                 t = fim_bad_sep;         /* Ending_Work_Last: "Ame not found." */
+            } else if (jn_txt[r] == 6) {
+                t = "Wake up";           /* Jine_Label_Awake */
             } else {
                 t = DAYPART[jn_txt[r] - 1];
             }
@@ -5842,7 +6093,7 @@ static void escurecer_desktop(void)
     // Sem isto o vblank seguinte trocava a paleta de volta pela do desktop e a
     // tela voltava acesa no meio da transicao.
     dt_pal = pal_dim;
-    dmaCopy(pal_dim, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal_dim), BG_PALETTE_SUB, 256 * 2);
 }
 
 // uma segunda copia maior de cada foto so para isso - sao 39 KB por imagem.
@@ -6065,7 +6316,7 @@ static void end_game(void)
     anim_randomize();
     dirty = 1;
     dt_pal = bottom_pal;
-    dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
     // O post do Amechan_game so existe na conta privada: as tres paginas do
     // fim da tabela sao dele, sorteadas a cada sessao.
     tw_out = tw_grupo(TWP_GAME, TWP_GAME_N);
@@ -6186,13 +6437,18 @@ static void end_drug(void)
     anim_randomize();
     dirty = 1;
     dt_pal = bottom_pal;
-    dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
     tw_out = dr_od ? tw_grupo(DR_PAGE[dr_pill], DR_PAGE_N[dr_pill])
                    : tw_grupo(TWP_MED, TWP_MED_N);
     // Os aneis do Magic Paper acabam e pronto: nada dele fica tremendo por cima
     // do Poketter, e a paleta dele deixaria o Tweeter ilegivel. Os outros
     // seguem, que e o ResetShaderCalmly do jogo.
     gl_t = (dr_od && dr_fx != FX_PSY) ? GL_FADE : 0;
+    // O Magic Paper e o unico que deixa marca na MUSICA. O ramo Psyche do
+    // ShaderAudioFader nao volta ao neutro com o peso em zero: o passa-baixa
+    // fica em 2 kHz e o passa-alta em 1 kHz, fixos. So o ResetShader - a virada
+    // do periodo do dia, ou o fim da live de um final - devolve o som.
+    if (dr_fx == FX_PSY) { bgm_band = 1; psy_glow = PSY_GLOW; }
     enter_tweet();
 }
 
@@ -6465,7 +6721,7 @@ static void fx_quadro(int g)
     fx_pal(pal_gl_a, pal_top, g);
     fx_pal(pal_gl_b, pal_bottom, g);
     dt_pal = pal_gl_b;
-    dmaCopy(pal_gl_a, BG_PALETTE, 256 * 2);
+    dmaCopy(kk(pal_gl_a), BG_PALETTE, 256 * 2);
 }
 
 // A cortina: as duas telas descem juntas ate quase o preto e voltam.
@@ -6482,8 +6738,8 @@ static void sl_cortina(int g)
         pal_gl_b[i] = (uint16_t)(0x8000 | (b << 10) | (gg << 5) | r);
     }
     dt_pal = pal_gl_b;
-    dmaCopy(pal_gl_a, BG_PALETTE, 256 * 2);
-    dmaCopy(pal_gl_b, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal_gl_a), BG_PALETTE, 256 * 2);
+    dmaCopy(kk(pal_gl_b), BG_PALETTE_SUB, 256 * 2);
 }
 
 static void enter_sleep(void)
@@ -6505,6 +6761,18 @@ static void end_sleep(void)
 {
     if (sl_fim) return;
     sl_fim = 1;
+    // Action_SleepToTwilight/Night/Tomorrow: todas chamam ResetShader(). E
+    // DORMIR que devolve o som, nao a virada do periodo - o Magic Paper custa
+    // dois blocos de tempo e, no video, a banda atravessa essa virada inteira.
+    //
+    // E o ResetShader apaga TODOS os Volumes, nao so o audio: o Kakusei sai
+    // junto. Sem isto, quem tomava Magic Paper, recebia a iluminacao e ia
+    // dormir voltava com a tela lavada para sempre. O isGedatsu fica: o final
+    // segue armado, so o shader e que caiu.
+    bgm_band = 0;
+    kakusei = 0;
+    psy_glow = 0;
+    dmaCopy(kk(pal_top), BG_PALETTE, 256 * 2);
     const int8_t *e = SL_EF[sl_dest][sl_de];
     stress   += e[1];
     darkness += e[2];
@@ -6520,7 +6788,7 @@ static void end_sleep(void)
     // volta e que faz ela falar, nao o fim da acao.
     dirty = 1;
     dt_pal = pal_bottom;
-    dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
     state = ST_DESKTOP; t = 0;
 }
 
@@ -6571,7 +6839,7 @@ static void nr_dim(int amt)
         r -= r * amt * 2 / 768; g -= g * amt * 2 / 768; b -= b * amt * 2 / 768;
         pal_dim[i] = (uint16_t)(0x8000 | (b << 10) | (g << 5) | r);
     }
-    dmaCopy(pal_dim, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal_dim), BG_PALETTE_SUB, 256 * 2);
 }
 
 // Uma lista que sobe: desenha as ultimas entradas que couberem.
@@ -6901,9 +7169,9 @@ static void enter_map(void)
     state = ST_MAP; t = 0;
     mp_sel = 0;
     trip_palette();
-    dmaCopy(pal_trip, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal_trip), BG_PALETTE_SUB, 256 * 2);
     sfx(SND_UI_CLICK);
-    dmaCopy(pal_trip, BG_PALETTE, 256 * 2);
+    dmaCopy(kk(pal_trip), BG_PALETTE, 256 * 2);
     draw_map();
     draw_map_top();
 }
@@ -7047,10 +7315,6 @@ static void go_avancar(void)
         if (day == 15 && nm_trauma < 0 && !rot_on &&
             affection >= 60 && darkness >= 60)
             ll_pend = 1;
-        // FetchDayEvent, dia 15: com amor e escuridao ambos em 60 ou mais ela
-        // conta um dos cinco traumas. E esse que a pergunta do Utopian Parody
-        // cobra no dia 30 - sem ele o final sai na variacao curta.
-
     }
     // Ela volta ao quarto com o tempo passando: quem saiu (dormir, Go Out)
     // fica fora ate aqui.
@@ -7074,7 +7338,7 @@ static void go_avancar(void)
     if (day != tl_from) {          // virou o dia: a regua aparece
         tl_to = day;
         state = ST_TIMELINE; t = 0;
-        dmaCopy(pal_tl, BG_PALETTE, 256 * 2);
+        dmaCopy(kk(pal_tl), BG_PALETTE, 256 * 2);
     }
     // EventManager.FetchNightEvent: o final da overdose de amor e checado ao
     // ANOITECER, e a condicao e exata - amor no maximo, sem sorteio. Tem de
@@ -7150,7 +7414,7 @@ static void pg_dim(int amt)
         r -= r * amt * 2 / 768; g -= g * amt * 2 / 768; b -= b * amt * 2 / 768;
         pal_dim[i] = (uint16_t)(0x8000 | (b << 10) | (g << 5) | r);
     }
-    dmaCopy(pal_dim, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal_dim), BG_PALETTE_SUB, 256 * 2);
 }
 
 static void enter_game(void)
@@ -7210,7 +7474,7 @@ static void end_netrun(void)
     anim_randomize();
     dirty = 1;
     dt_pal = pal_bottom;
-    dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
     tw_out = tw_grupo(NET_PAGE[nr_i], NET_PAGE_N[nr_i]);
     enter_tweet();
 }
@@ -7371,6 +7635,14 @@ static void chip_hint(int jk, const char *lugar)
 {
     for (int t = 0; t < N_TOPIC; t++) {
         int prox = chip_used[t] + 1;
+        // A SEXTA ficha da conspiracao. No AlphaTypeToDataAsset ela existe sem
+        // nome, sem titulo e sem roteiro, presa ao mesmo OkusuriPsyche das duas
+        // anteriores: e ela que entrega a iluminacao, nao uma live.
+        if (t == T_IMBOURON && prox == N_LEVEL + 1 && jk == JK_PSYCHE &&
+            !gedatsu && !gd_on && chip_lv[t] >= N_LEVEL) {
+            gd_pend = 1;
+            return;
+        }
         if (prox > N_LEVEL || chip_lv[t] >= prox) continue;
         if (followers < chip_piso(prox)) continue;
         int L = LIVE_OF(t, prox);
@@ -7620,8 +7892,10 @@ static void draw_live_bottom(void)
     utoa_r((unsigned)day, b);
     text_b(sub_gfx, 8 + w + 21 * FONT_W, 25, b, C_TEXT);
 
-    // As duas vagas de comentario escolhido, que antes ficavam por cima da arte
-    for (int i = 0; i < LIVE_SLOTS; i++) {
+    // As duas vagas de comentario escolhido, que antes ficavam por cima da arte.
+    // Na live travada (_Live.isUncontrollable) nao ha o que escolher: as caixas
+    // so tomariam 30 px que rendem mais tres comentarios no feed.
+    for (int i = 0; i < LIVE_SLOTS && !live_uncontrol[scr_live]; i++) {
         int x = 2 + i * (BOX_W + 4);
         fill_b(sub_gfx, x, BOX_Y, BOX_W, BOX_H, C_PANEL);
         for (int k = 0; k < BOX_W; k++) {
@@ -7662,7 +7936,7 @@ static void draw_live_bottom(void)
             nl++;
         }
         int h = nl * 9 + 4;
-        if (fy - h < FEED_Y0) break;
+        if (fy - h < (live_uncontrol[scr_live] ? FEED_TRAVADO : FEED_Y0)) break;
         fy -= h;
         live_ry[r] = fy;
         live_rh[r] = h;
@@ -7687,8 +7961,12 @@ static void draw_live_bottom(void)
         }
     }
 
+    // _Live.isUncontrollable: nas lives que sao cena de final nao ha o que
+    // escolher, entao prometer "pick / delete" so engana.
     text_b(sub_gfx, 4, 164,
-           live_reading ? "reading the picked comments" : "touch  pick / delete",
+           live_uncontrol[scr_live] ? "she's not taking comments"
+           : live_reading ? "reading the picked comments"
+                          : "touch  pick / delete",
            C_TEXT);
     text_b(sub_gfx, 196, 164, "A  skip", C_TEXT);
     fill_b(sub_gfx, 0, LB_BAR_Y, 256, 16, C_PANEL);
@@ -7729,7 +8007,7 @@ static void enter_live(void)
     bgShow(2);
     for (int i = 0; i < SC_N; i++) pal_live[C_SC0 + i] = sc_rgb[i];
     dt_pal = pal_live;
-    dmaCopy(pal_live, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal_live), BG_PALETTE_SUB, 256 * 2);
     live_advance();
     draw_live_bottom();
     // O instrumental de Internet Overdose. Ele estava na ROM desde o comeco e
@@ -8019,7 +8297,7 @@ static void draw_tip(void)
         for (int cy = 0; cy < CAT_SZ; cy++)
             for (int cx = 0; cx < CAT_SZ; cx++) {
                 uint8_t v = cat_pix[cy * CAT_SZ + cx];
-                if (v) pxb(sub_gfx, gx + cx, gy + cy, (uint8_t)(C_CAT0 + v - 1));
+                if (v) pxb(sub_gfx, gx + cx, gy + cy, CAT_SLOT[v - 1]);
             }
     }
     int ty = y + 4;
@@ -8429,9 +8707,13 @@ static void enter_epi(void)
 
 static void enter_pick(void)
 {
+    // Shortcut: com o isGedatsu ligado o atalho nao abre mais a escolha de
+    // ficha - ele chama o Action_HaishinStart direto, e a Live.SetScenario
+    // devolve o Ending_kyouso_haishin.
+    if (gedatsu && !kg_on) { kg_comeca(); return; }
     state = ST_PICK; t = 0;
     trip_palette();
-    dmaCopy(pal_trip, BG_PALETTE, 256 * 2);
+    dmaCopy(kk(pal_trip), BG_PALETTE, 256 * 2);
     memcpy(pal_pick, chip_pal, 256 * 2);
     for (int i = 240; i < 256; i++) pal_pick[i] = pal_bottom[i];
     pal_pick[C_PANELBG]   = ARGB16(1, 2, 2, 6);      /* o miolo e quase preto */
@@ -8497,8 +8779,8 @@ static void love_dim(int amt)
         pal_love[i] = (uint16_t)(0x8000 | (b << 10) | (g << 5) | r);
     }
     pal_love[C_HEART] = ARGB16(1, 26, 6, 14);   /* os coracoes nao apagam */
-    dmaCopy(pal_dim, BG_PALETTE_SUB, 256 * 2);
-    dmaCopy(pal_love, BG_PALETTE, 256 * 2);
+    dmaCopy(kk(pal_dim), BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal_love), BG_PALETTE, 256 * 2);
     pend_pal = pal_love;         /* os quadros do clipe seguem a mesma paleta */
 }
 
@@ -8769,7 +9051,7 @@ static void enter_cuddle(void)
     anim_set(0);
     dim_pal();
     draw_cuddle_side();
-    dmaCopy(pal_dim, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal_dim), BG_PALETTE_SUB, 256 * 2);
     state = ST_CUDDLE;
     t = 0;
 }
@@ -8870,8 +9152,12 @@ int main(void)
 
     // NAO pode ser local: o DMA do DS nao le a DTCM, onde ficam os locais.
     memcpy(pal_bottom, bottom_pal, sizeof(pal_bottom));
-    pal_bottom[C_PANELBG] = ARGB16(1, 21, 26, 30);   // azul claro do painel
-    pal_bottom[C_PANELED] = ARGB16(1, 13, 19, 26);
+    // Lavanda, nao o azul do JINE. Estas duas cores vinham do laco do gatinho,
+    // que sobrescrevia o 240 e o 241 - o azul escrito aqui antes nunca chegou a
+    // aparecer. Como o port foi desenhado e conferido com a lavanda nos atalhos,
+    // no chat da live e no balao da dica, ela fica; agora de proposito.
+    pal_bottom[C_PANELBG] = ARGB16(1, 26, 23, 27);   // lavanda clara do painel
+    pal_bottom[C_PANELED] = ARGB16(1, 15, 13, 19);   // a moldura
     pal_bottom[C_DOWN]    = ARGB16(1, 30, 7, 9);
     pal_bottom[C_UP]      = ARGB16(1, 6, 12, 30);
     pal_bottom[C_BAR]   = ARGB16(1, 12, 26, 28);
@@ -8890,12 +9176,12 @@ int main(void)
     // para clicar.
     pal_bottom[C_VEU]   = ARGB16(1, 4, 3, 6);       /* veu do atalho apagado */
     pal_bottom[C_PRETO] = ARGB16(1, 0, 0, 0);
-    for (int i = 0; i < CAT_NCOL; i++) pal_bottom[C_CAT0 + i] = cat_rgb[i];
+    for (int i = 0; i < CAT_NCOL; i++) pal_bottom[CAT_SLOT[i]] = cat_rgb[i];
     for (int i = 0; i < ANON_NCOL; i++) pal_bottom[C_ANON0 + i] = anon_rgb[i];
     for (int i = 0; i < EMOJI_NCOL; i++) pal_bottom[C_EMOJI0 + i] = emoji_rgb[i];
     memcpy(pal_live, pal_bottom, sizeof(pal_live));
     for (int i = 0; i < SC_N; i++) pal_live[C_SC0 + i] = sc_rgb[i];
-    dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
 
 
     memset(pal_boot, 0, sizeof(pal_boot));
@@ -8903,7 +9189,7 @@ int main(void)
     pal_boot[C_TEXT]  = ARGB16(1, 16, 31, 29);
     pal_boot[C_PANEL] = ARGB16(1, 10, 24, 24);
     pal_boot[C_SEL]   = ARGB16(1, 31, 12, 22);   // rosa da logo Angel
-    dmaCopy(pal_boot, BG_PALETTE, 256 * 2);
+    dmaCopy(kk(pal_boot), BG_PALETTE, 256 * 2);
 
     memset(pal_tl, 0, sizeof(pal_tl));
     pal_tl[1]       = ARGB16(1, 3, 2, 4);     // roxo quase preto do fundo
@@ -8938,11 +9224,11 @@ int main(void)
             if (jn_duplo) {               // Ending_Needy: a conversa e a tela toda
                 dmaCopy(jn_buf, main_gfx, 256 * 192);
                 dmaCopy(jn_buf2, sub_gfx, 256 * 192);
-                dmaCopy(pal_jn, BG_PALETTE, 256 * 2);
-                dmaCopy(pal_jn, BG_PALETTE_SUB, 256 * 2);
+                dmaCopy(kk(pal_jn), BG_PALETTE, 256 * 2);
+                dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
             } else if (jn_topo) {         // na fase de login ele mora em cima
                 dmaCopy(jn_buf, main_gfx, 256 * 192);
-                dmaCopy(pal_jn, BG_PALETTE, 256 * 2);
+                dmaCopy(kk(pal_jn), BG_PALETTE, 256 * 2);
             } else {
                 dmaCopy(jn_buf, sub_gfx, 256 * 192);
             }
@@ -8952,7 +9238,7 @@ int main(void)
             dmaCopy(dt_buf, sub_gfx, 256 * 192);
             // a paleta viaja junto: senao a do Tweeter ficava no ar e o
             // desktop voltava com as cores trocadas
-            if (dt_pal) dmaCopy(dt_pal, BG_PALETTE_SUB, 256 * 2);
+            if (dt_pal) dmaCopy(kk(dt_pal), BG_PALETTE_SUB, 256 * 2);
             dt_pend = 0;
         }
         if (mt_pend) {
@@ -8970,12 +9256,12 @@ int main(void)
         if (tw_pend) {
             dmaCopy(tw_buf, sub_gfx, 256 * 192);
             // a paleta vai junto: cada tela leva o bloco de cores da SUA foto
-            dmaCopy(pal_tw, BG_PALETTE_SUB, 256 * 2);
+            dmaCopy(kk(pal_tw), BG_PALETTE_SUB, 256 * 2);
             tw_pend = 0;
         }
         if (tw_top_pend) {
             dmaCopy(tw_top, main_gfx, 256 * 192);
-            dmaCopy(pal_tw_top, BG_PALETTE, 256 * 2);
+            dmaCopy(kk(pal_tw_top), BG_PALETTE, 256 * 2);
             tw_top_pend = 0;
         }
         if (pend && jn_duplo) {
@@ -8986,7 +9272,7 @@ int main(void)
         }
         if (pend) {                       // cabe no vblank: ~0,8 ms de DMA
             dmaCopy(frame_ram(), main_gfx, 256 * 192);
-            if (pend_pal) dmaCopy(pend_pal, BG_PALETTE, 256 * 2);
+            if (pend_pal) dmaCopy(kk(pend_pal), BG_PALETTE, 256 * 2);
             pend = 0;
             // O quadro da webcam acabou de cobrir a tela: os "love you" de cima
             // precisam voltar, como os de baixo ja fazem no draw_jine.
@@ -9052,6 +9338,22 @@ int main(void)
         nm_tick();
         ll_tick();
         ym_tick();
+        gd_tick();
+        kg_tick();
+        if (psy_glow > 0) {
+            psy_glow--;
+            // A tela de baixo sempre sabe qual e a paleta dela; a de cima so
+            // quando e a webcam - na janela de imagem e na live quem manda e
+            // outro buffer.
+            // So na area de trabalho: e a unica tela que nao recopia a paleta
+            // sozinha a cada quadro. No Poketter o dt_pal nem sempre e o que
+            // esta no ar - o tw_frame o troca conforme o post e a foto -, e
+            // forcar a copia ali punha faixas pretas no post.
+            if (state == ST_DESKTOP) {
+                dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
+                dmaCopy(kk(pal_top), BG_PALETTE, 256 * 2);
+            }
+        }
         if (hl_on && !fim_dlg && state == ST_TWEET && ++hl_t >= HL_PASSO) {
             // um post a cada HL_PASSO; depois do terceiro, a janela
             hl_t = 0;
@@ -9078,8 +9380,8 @@ int main(void)
                 // As duas: voltando de um GAME OVER, a de cima ficava com o
                 // azul dele. No boot normal isso nao aparecia porque a paleta
                 // de cima e posta uma unica vez na inicializacao.
-                dmaCopy(pal_boot, BG_PALETTE, 256 * 2);
-                dmaCopy(pal_boot, BG_PALETTE_SUB, 256 * 2);
+                dmaCopy(kk(pal_boot), BG_PALETTE, 256 * 2);
+                dmaCopy(kk(pal_boot), BG_PALETTE_SUB, 256 * 2);
                 clear_b(main_gfx, 1);
                 clear_b(sub_gfx, 1);
                 bgHide(veu_bg);
@@ -9092,7 +9394,8 @@ int main(void)
                 memset(ev_visto, 0, sizeof ev_visto);
                 if (tilt) tilt_set(0);   /* a proxima run comeca reta */
                 bd_on = ov_on = hl_on = nd_on = ig_n = nt_on = wk_on = 0;
-                su_on = av_on = nm_on = ym_on = 0;
+                su_on = av_on = nm_on = ym_on = kg_on = 0;
+                gedatsu = kakusei = gd_on = 0;
                 ig_on = 0; bm_on = 0; stress_teto = 100;
                 lu_on = 0; lu_so_sexo = 0; vezes_amor = 0;
                 lu_vezes = 0; lu_saiu = 0;
@@ -9114,7 +9417,7 @@ int main(void)
                 // mostrava a splash inteira por um quadro e so depois comecava
                 // o fade - era a piscada.
                 memset(pal_fade, 0, sizeof(pal_fade));
-                dmaCopy(pal_fade, BG_PALETTE, 256 * 2);
+                dmaCopy(kk(pal_fade), BG_PALETTE, 256 * 2);
                 dmaCopy(splash_pix, main_gfx, 256 * 192);
                 clear_b(sub_gfx, 1);          // a logo Angel sai com a splash
                 sfx(SND_BOOT_JINGLE);         // SE_Boot: musiquinha do Windose 20
@@ -9132,12 +9435,12 @@ int main(void)
                     int b = ((c >> 10) & 31) * a / 31;
                     pal_fade[i] = (uint16_t)(0x8000 | (b << 10) | (g << 5) | r);
                 }
-                dmaCopy(pal_fade, BG_PALETTE, 256 * 2);
+                dmaCopy(kk(pal_fade), BG_PALETTE, 256 * 2);
             }
             if (t > SPLASH_IN + SPLASH_HOLD || (k & KEY_A)) {
                 state = ST_CAUTION; t = 0;
-                dmaCopy(pal_login, BG_PALETTE, 256 * 2);
-                dmaCopy(pal_login, BG_PALETTE_SUB, 256 * 2);
+                dmaCopy(kk(pal_login), BG_PALETTE, 256 * 2);
+                dmaCopy(kk(pal_login), BG_PALETTE_SUB, 256 * 2);
                 slot_sel = 0; day_sel = 0; day_top = 0; day_open = 0;
                 draw_caution();
                 draw_caution_bottom();
@@ -9234,6 +9537,19 @@ int main(void)
                     // verdade quem escreve e o Event_LongLine.
                     nm_trauma = 2;            /* "When you were bullied at school" */
                     break;
+                case 14:
+                    // Welcome To My Religion: a quinta live de conspiracao ja
+                    // foi (chip_used = 5), e a escuridao esta no teto - que e o
+                    // que libera o Magic Paper (pill_yami[4] = 80). Basta tomar
+                    // um para a iluminacao chegar, e a transmissao seguinte ja
+                    // e o final.
+                    // De MANHA: o Magic Paper custa dois blocos de tempo, e
+                    // sao eles que trazem a noite - que e quando o pode_stream
+                    // libera a transmissao.
+                    affection = 87; stress = 2; darkness = 100;
+                    followers = 263903; daypart = 0;
+                    chip_lv[T_IMBOURON] = 5; chip_used[T_IMBOURON] = 5;
+                    break;
                 case 13:
                     // Painful Future: basta transmitir a Breakdown Stream 5. As
                     // mesmas duas condicoes do Fallen Angel - a NOITE, porque o
@@ -9285,8 +9601,8 @@ int main(void)
                 // o day_start nao entra aqui no jogo original.
                 sfx(SND_PIYO);
                 state = ST_TIMELINE; t = 0;
-                dmaCopy(pal_tl, BG_PALETTE, 256 * 2);
-                dmaCopy(pal_tl, BG_PALETTE_SUB, 256 * 2);
+                dmaCopy(kk(pal_tl), BG_PALETTE, 256 * 2);
+                dmaCopy(kk(pal_tl), BG_PALETTE_SUB, 256 * 2);
                 clear_b(sub_gfx, 1);
             }
             break;
@@ -9335,7 +9651,7 @@ int main(void)
 
         case ST_TIMELINE:
             if (t == 1) {           /* a tela de baixo desliga de vez */
-                dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
+                dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
                 dt_pal = pal_bottom;
                 clear_b(sub_gfx, C_PRETO);
             }
@@ -9345,7 +9661,7 @@ int main(void)
                 state = ST_DESKTOP; t = 0;
                 anim_set(anim_i);
                 bgm_desktop();
-                dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
+                dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
                 // A conversa e da run inteira: virar o dia nao apaga nada,
                 // so a abertura do save comeca com o historico vazio.
                 if (jn_boot) {
@@ -9380,6 +9696,8 @@ int main(void)
                 // Event_CheckBGM: a live nao tem musica propria.
                 bgm_desktop();
                 enter_live();
+                // Ending_kyouso_haishin.StartScenario: esta tem.
+                if (kg_on) bgm_outra("bgm_emo.raw");   /* BGM_event_emo */
                 break;
             }
             /* O relogio manda: se um quadro custou mais que 5 vblanks (leitura
@@ -9392,6 +9710,7 @@ int main(void)
                 if (bank_f >= bank_count()) {
                     bgm_desktop();   // a mesma faixa da area de trabalho
                     enter_live();
+                    if (kg_on) bgm_outra("bgm_emo.raw");   /* BGM_event_emo */
                 } else {
                     bank_prepare(bank_f);          // pesado: fica no quadro
                     pend_pal = bank_pal(bank_f);
@@ -9405,6 +9724,24 @@ int main(void)
             // no ceu com a antena e quem manda e o su_tick. Deixando o resto do
             // caso correr, o draw_live_bottom repintava por cima da cartela -
             // mas sair antes do tratamento do toque deixava o OK dela morto.
+            if (kg_on && kg_fase >= 1) {
+                // DelaySkippable: o original deixa pular a espera da figura. Sao
+                // 26,4 s (SLOW + SLOW*5) se ninguem tocar.
+                if (!fim_dlg && kg_fase == 2 && (k & (KEY_A | KEY_TOUCH)))
+                    kg_vbl = vbl_count - (KG_FIG + KG_LER);
+                if (fim_dlg && (k & KEY_TOUCH)) {
+                    touchPosition tp;
+                    touchRead(&tp);
+                    if (tp.px >= FDLG_BX && tp.px < FDLG_BX + FDLG_BW &&
+                        tp.py >= FDLG_BY && tp.py < FDLG_BY + 16) {
+                        sfx(SND_UI_CONFIRM);
+                        kg_on = 0; fim_dlg = 0;
+                        gedatsu = kakusei = 0;
+                        enter_gameover(FIM_KYOUSO);
+                    }
+                }
+                break;
+            }
             if (su_on && su_fase >= 3) {
                 if (fim_dlg && (k & KEY_TOUCH)) {
                     touchPosition tp;
@@ -9497,7 +9834,10 @@ int main(void)
                 sfx(SND_UI_SELECT);
                 draw_live_bottom();
             }
-            if (k & KEY_TOUCH) {
+            // _Live.isUncontrollable: nas lives que sao cena de final o jogador
+            // nao escolhe nem apaga comentario. Sem isto um toque no feed do
+            // Welcome To My Religion riscava as falas dos fieis.
+            if ((k & KEY_TOUCH) && !live_uncontrol[scr_live]) {
                 touchPosition tp;
                 touchRead(&tp);
                 int r = -1;
@@ -9537,6 +9877,13 @@ int main(void)
                     sfx(SND_STREAM_END);
                     su_pos_live();
                 }
+                break;
+            }
+            if (kg_on && kg_fase == 0 && ((k & KEY_A) || live_fim)) {
+                // A pregacao acabou (ou o jogador pulou): nao ha resultado nem
+                // post - vem o EndScenario e a figura.
+                sfx(SND_STREAM_END);
+                kg_pos_live();
                 break;
             }
             if (ym_on && ym_fase == 2 && ((k & KEY_A) || live_fim)) {
@@ -9641,9 +9988,9 @@ int main(void)
                 if (rot_opc >= 0 || wk_opc >= 0 || ky_perg >= 0 || ev_opc >= 0)
                     f = 24 + (sinLerp((int16_t)((vbl_count % 128) * 512)) * 22) / 4096;
                 pal_jn[C_OPCB] = ARGB16(1, 4 + f / 8, 20 + f / 4, 8 + f / 8);
-                dmaCopy(pal_jn, BG_PALETTE_SUB, 256 * 2);
+                dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
                 // No modo duplo a conversa e as DUAS telas.
-                if (jn_duplo) dmaCopy(pal_jn, BG_PALETTE, 256 * 2);
+                if (jn_duplo) dmaCopy(kk(pal_jn), BG_PALETTE, 256 * 2);
             }
             if (k & KEY_UP)   { jn_scroll += 12; draw_jine(); }
             if (k & KEY_DOWN) { jn_scroll -= 12; draw_jine(); }
@@ -9846,7 +10193,7 @@ int main(void)
                 // do jogo, que vem no fim do papo e nao no lugar dele.
                 if (epi_pend >= 0) { enter_epi(); break; }
                 state = ST_DESKTOP; t = 0; dirty = 1;
-                dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
+                dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
             }
             break;
 
@@ -9971,7 +10318,7 @@ int main(void)
                 int T = (int)vbl_count;
                 bgm_warp = g;
                 fx_pal(pal_gl_a, pal_tw_top, g);
-                dmaCopy(pal_gl_a, BG_PALETTE, 256 * 2);
+                dmaCopy(kk(pal_gl_a), BG_PALETTE, 256 * 2);
                 fx_pal(pal_gl_b, pal_tw, g);
                 fx_warp(mt_buf, tw_top, g, T);
                 fx_blocos(mt_buf, g, T);
@@ -9983,8 +10330,8 @@ int main(void)
                 tw_pend = tw_top_pend = 0;   /* os limpos nao vao para a tela */
                 if (--gl_t == 0) {
                     bgm_warp = 0;
-                    dmaCopy(pal_tw_top, BG_PALETTE, 256 * 2);
-                    dmaCopy(pal_tw, BG_PALETTE_SUB, 256 * 2);
+                    dmaCopy(kk(pal_tw_top), BG_PALETTE, 256 * 2);
+                    dmaCopy(kk(pal_tw), BG_PALETTE_SUB, 256 * 2);
                     tw_frame(1);
                 }
             }
@@ -10041,7 +10388,11 @@ int main(void)
                 tw_pend = tw_top_pend = 0;   /* nada do Tweeter no vblank */
                 dt_pal = pal_bottom;
                 anim_set(anim_i);
-                dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
+                dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
+                // ChipGet_Imbouron_6: a iluminacao vem DEPOIS do post do
+                // remedio, como o getHintedChip vem depois da acao.
+                if (gd_pend) { gd_pend = 0; gd_comeca(); }
+                else if (gedatsu) tw_ov_k = tw_ov_a = -1;
             }
             break;
 
@@ -10079,7 +10430,7 @@ int main(void)
                 tw_pend = tw_top_pend = 0;   /* nada do Tweeter no vblank */
                 dt_pal = pal_bottom;
                 anim_set(anim_i);
-                dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
+                dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
             }
             break;
 
@@ -10116,7 +10467,7 @@ int main(void)
                 pal_trip[C_PANEL] = ARGB16(1, 18, 14, 28);
                 pal_trip[C_BAR]   = ARGB16(1, 31, 31, 31);
                 pal_trip[C_PANELED] = ARGB16(1, 8, 8, 10);
-                dmaCopy(pal_trip, BG_PALETTE, 256 * 2);
+                dmaCopy(kk(pal_trip), BG_PALETTE, 256 * 2);
             }
             draw_trip();
             // clicar pula o resto da viagem, como o cover do jogo
@@ -10236,7 +10587,7 @@ int main(void)
                 state = ST_DESKTOP; t = 0; dirty = 1;
                 dt_pal = pal_bottom;
                 anim_set(anim_i);
-                dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
+                dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
             }
             break;
         }
@@ -10343,7 +10694,7 @@ int main(void)
                 state = ST_DESKTOP; t = 0; dirty = 1;
                 dt_pal = pal_bottom;
                 anim_set(anim_i);
-                dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
+                dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
             }
             break;
         }
@@ -10533,7 +10884,7 @@ int main(void)
             if (k & KEY_B) {          // da para voltar e reler a senha no JINE
                 sfx(SND_UI_CANCEL);
                 state = ST_DESKTOP; t = 0; dirty = 1;
-                dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
+                dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
                 break;
             }
             if (k & KEY_TOUCH) {
@@ -10550,7 +10901,7 @@ int main(void)
                         anim_set(anim_i);         // e a webcam para cima
                         bgm_desktop();            // e so agora a musica entra
                         state = ST_DESKTOP; t = 0; dirty = 1;
-                        dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
+                        dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
                     } else {
                         sfx(SND_UI_CANCEL);       // sem "!", nao resolve nada
                     }
@@ -10623,7 +10974,7 @@ int main(void)
                 state = ST_DESKTOP; t = 0; dirty = 1;
                 dt_pal = pal_bottom;
                 anim_set(anim_i);
-                dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
+                dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
             }
             break;
 
@@ -10633,9 +10984,21 @@ int main(void)
             if (k & KEY_DOWN)  { if (pk_sel % PK_ROWS < PK_ROWS - 1) pk_sel++; }
             if (k & KEY_LEFT)  { if (pk_sel >= PK_ROWS) pk_sel -= PK_ROWS; }
             if (k & KEY_RIGHT) { if (pk_sel < N_TOPIC - PK_ROWS) pk_sel += PK_ROWS; }
-            // DEBUG: sobe e desce o nivel da ficha marcada
-            if (k & KEY_R) { if (chip_lv[pk_sel] < N_LEVEL) chip_lv[pk_sel]++; }
-            if (k & KEY_L) { if (chip_lv[pk_sel] > 1) chip_lv[pk_sel]--; }
+            // DEBUG: R BAIXA o nivel da ficha marcada e da a volta
+            // (5 -> 4 -> 3 -> 2 -> 1 -> 5); L sobe. O chip_used vai junto,
+            // senao o pk_usada marcaria a ficha como ja transmitida e ela nao
+            // deixaria entrar. E o que permite testar a Conspiracy Theories 3
+            // ou 4 sem jogar ate elas.
+            if (k & KEY_R) {
+                int lv = chip_lv[pk_sel];
+                chip_lv[pk_sel] = (uint8_t)(lv <= 1 ? N_LEVEL : lv - 1);
+                chip_used[pk_sel] = (uint8_t)(chip_lv[pk_sel] - 1);
+            }
+            if (k & KEY_L) {
+                int lv = chip_lv[pk_sel];
+                chip_lv[pk_sel] = (uint8_t)(lv >= N_LEVEL ? 1 : lv + 1);
+                chip_used[pk_sel] = (uint8_t)(chip_lv[pk_sel] - 1);
+            }
             int vai = (k & KEY_A) != 0;
             if (k & KEY_TOUCH) {
                 touchPosition tp;
@@ -10657,7 +11020,7 @@ int main(void)
                 // sistema: sem trocar a paleta ela herdava as cores das
                 // molduras das fichas.
                 dt_pal = pal_bottom;
-                dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
+                dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
                 // Live.SetScenario: o roteiro do Day 0 so entra no primeiro
                 // dia da primeira volta, com a ficha que o jogador escolheu.
                 // Nos outros dias vale o roteiro da propria ficha.
@@ -10687,7 +11050,7 @@ int main(void)
                 state = ST_DESKTOP; t = 0; dirty = 1;
                 dt_pal = pal_bottom;
                 anim_set(anim_i);
-                dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
+                dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
             }
             break;
         }
@@ -10710,14 +11073,14 @@ int main(void)
                         pet_swap = 0;
                         run_action(1);          /* PlayIchatukuIchatuku */
                         state = ST_DESKTOP; t = 0; dirty = 1;
-                        dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
+                        dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
                     }
                 }
             }
             if (k & KEY_B) {
                 if (pet_swap) { lcdSwap(); pet_swap = 0; }
                 state = ST_DESKTOP; t = 0; dirty = 1;
-                dmaCopy(pal_bottom, BG_PALETTE_SUB, 256 * 2);
+                dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
             }
             break;
 
@@ -10852,17 +11215,13 @@ int main(void)
                         break;
                     }
                     state = ST_JINE; t = 0;
-                    memcpy(pal_jn, jine_pal, 256 * 2);
-                    pal_jn[C_PANELBG] = ARGB16(1, 21, 26, 30);
-                    pal_jn[C_PANELED] = ARGB16(1, 13, 19, 26);
-                    pal_jn[C_TRACK]   = ARGB16(1, 27, 24, 29);
-                    pal_jn[C_SEL]     = ARGB16(1, 30, 12, 22);
-                    pal_jn[C_TEXT]    = ARGB16(1, 6, 4, 12);
-                    pal_jn[C_PANEL]   = ARGB16(1, 29, 12, 21);   // barra rosa
-                    pal_jn[C_BAR]     = ARGB16(1, 31, 31, 31);   // texto da barra
-                    for (int e = 0; e < EMOJI_NCOL; e++)
-                        pal_jn[C_EMOJI0 + e] = emoji_rgb[e];
-                    dmaCopy(pal_jn, BG_PALETTE_SUB, 256 * 2);
+                    // Era uma copia a mao do jn_pal_load - e a copia esquecia o
+                    // C_OPCV e o C_OPCB, que no jine_pal sao ZERO. Resultado: a
+                    // resposta do jogador saia num balao PRETO toda vez que a
+                    // conversa fosse aberta pelo atalho, e continuava preta ate
+                    // alguma cena chamar o jn_pal_load de verdade.
+                    jn_pal_load();
+                    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
                     draw_jine();
                     break;
                 }

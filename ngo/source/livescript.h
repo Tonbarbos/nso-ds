@@ -1,9 +1,11 @@
 #pragma once
 #include <stdint.h>
-#define N_LIVE 63
+#define N_LIVE 64
 #define LIVE_NTR 61   /* Ending_Ntr_Haishin: a live do final Cucked */
 #define LIVE_SUI 62   /* Ending_Sucide_haishin: a live de despedida */
+#define LIVE_KYOUSO 63   /* Ending_kyouso_haishin: a pregacao */
 extern const uint8_t live_oiwai[N_LIVE];  /* _Live.isOiwai: chove superchat */
+extern const uint8_t live_uncontrol[N_LIVE];  /* _Live.isUncontrollable */
 #define N_READLINE 9
 #define N_TOPIC 12
 #define N_LEVEL 5

@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
-#define N_TWEET   299
-#define N_TWPAIR  180
+#define N_TWEET   300
+#define N_TWPAIR  181
 /* Ending_Healthy: os tres posts de despedida */
 #define TWP_KENJO1 161
 #define TWP_KENJO2 162
@@ -20,7 +20,9 @@
 /* Painful Future: os seis da conta aberta, antes da live. */
 #define TWP_YAMI0 173
 #define N_TWP_YAMI 6   /* sao seguidos a partir do TWP_YAMI0 */
-#define TWP_LIVE 120
+/* ChipGet_Imbouron_6: o post da iluminacao */
+#define TWP_GEDATSU 120
+#define TWP_LIVE 121
 /* Ending_Jine: um post por recado ignorado */
 #define TWP_MIDOKU 95
 /* Ending_Stressful: os tres posts de despedida */

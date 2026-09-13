@@ -234,5 +234,10 @@
 #define CLIP_SAYONARA1                231
 #define CLIP_SAYONARA2                232
 #define CLIP_SAYONARA3                233
-#define CLIP_END                      234
-#define N_CLIPS 235
+#define CLIP_KYOUSO1                  234
+#define CLIP_KYOUSO2                  235
+#define CLIP_KYOUSO3                  236
+#define CLIP_KYOUSO4                  237
+#define CLIP_KYOUSO5                  238
+#define CLIP_END                      239
+#define N_CLIPS 240

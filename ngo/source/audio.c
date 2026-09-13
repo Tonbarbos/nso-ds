@@ -35,6 +35,40 @@ static int      ok;
 volatile int bgm_warp = 0;   /* lido dentro da interrupcao do maxmod */
 static unsigned warp_ph = 0;
 
+/* A banda estreita que o Magic Paper DEIXA.
+ *
+ * No ShaderAudioFader o ramo EffectType.Psyche nao volta ao neutro quando o
+ * peso cai a zero: o Lowpass_Cutoff fica em 2000 Hz, o Highpass_Cutoff em 1000
+ * e a Lowpass_Resonance em 5, independentes do peso. Ou seja, acabada a
+ * alucinacao a musica CONTINUA passando por uma banda de 1 a 2 kHz - e so um
+ * ResetShader a desfaz, que e o que o Action_Sleep* faz ao virar o periodo do
+ * dia (e o EndScenario, ao fim da live de um final).
+ *
+ * Medido no video do Welcome To My Religion: em 33:05, ja depois dos 16 s do
+ * ResetShaderCalmly, a energia esta 98% entre 1 e 4 kHz e praticamente nada
+ * abaixo de 500 Hz; antes do remedio, em 32:10, 99,7% dela esta abaixo de 500.
+ *
+ * Aqui sao dois polos simples em cascata sobre o PCM de 8 bits, com o estado em
+ * 1/256 de amostra para o passa-baixa nao escadear.
+ */
+volatile int bgm_band = 0;
+static int bp_lp, bp_hp;
+
+static void band_block(uint8_t *p, unsigned n)
+{
+    int lp = bp_lp, hp = bp_hp;
+    for (unsigned i = 0; i < n; i++) {
+        int x = (int)(int8_t)p[i] << 8;
+        lp += (x - lp) >> 1;          /* passa-baixa em ~2 kHz a 22 kHz */
+        hp += (lp - hp) >> 2;         /* o que sobra abaixo de ~1 kHz */
+        int y = ((lp - hp) * 3) >> 8; /* x3: o ganho que a ressonancia daria */
+        if (y > 127) y = 127;
+        else if (y < -128) y = -128;
+        p[i] = (uint8_t)(int8_t)y;
+    }
+    bp_lp = lp; bp_hp = hp;
+}
+
 static void warp_block(uint8_t *p, unsigned n)
 {
     int w = bgm_warp;
@@ -77,6 +111,7 @@ static mm_word on_stream(mm_word len, mm_addr dest, mm_stream_formats fmt)
     // guarda quase 3 s de musica, entao estragar os bytes na hora de ler do
     // cartao so chegava no alto-falante tres segundos depois do glitch visual.
     if (bgm_warp) warp_block(out, len);
+    if (bgm_band) band_block(out, len);
     return len;
 }
 
