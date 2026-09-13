@@ -1391,6 +1391,26 @@ static void tw_palette(uint16_t *pal, int img);
 static void tw_px(int x, int y, uint8_t c);
 static unsigned tw_ramp(unsigned alvo, int idade);
 static void tw_sprite(uint8_t *d, int x0, int y0, int sx, int w, int h);
+/* --- a vista de linha do tempo -----------------------------------------
+   Ela e desenhada la embaixo, junto do Nerdy Girl, mas as cenas que a usam vem
+   antes dela no arquivo - dai o estado e os prototipos morarem aqui. */
+#define NG_COL_X   56            /* a coluna do Nerdy Girl, entre as serras */
+#define NG_COL_W  144
+#define NG_COLS    22            /* (NG_COL_W - 8) / FONT_W */
+/* Onde a coluna mora e de quem sao os posts. O Nerdy Girl a aperta entre as
+   motosserras (56..199); os outros finais usam a tela inteira, e ai cabem 41
+   colunas de texto em vez de 22. */
+static int tl_x = NG_COL_X, tl_w = NG_COL_W, tl_cols = NG_COLS;
+static const uint16_t *tl_src = 0;
+/* 1 enquanto a linha do tempo esta no ar. O tw_frame respeita isto: sem ele o
+   Poketter redesenharia a dupla por cima da lista no quadro seguinte. */
+static int tl_on = 0;
+/* 1 quando quem apresenta o quadro e o ng_quadro - ou seja, quando ha
+   motosserra para carimbar por cima da lista. */
+static int tl_serra = 0;
+
+static void ng_lista(int n);
+static void tl_abre(const uint16_t *src, int x, int w, int serra);
 static void tw_str(uint8_t *d, int x, int y, const char *t, int n, uint8_t c);
 /* O X que fecha a janela, na ponta da barra de titulo. */
 #define XB_SZ 9
@@ -2182,24 +2202,14 @@ static void nome_2x(uint8_t *b, int y, const char *t)
     }
 }
 
-// Ending_Healthy. Os tres posts vao rolando entre as telas: o novo entra em
-// cima e empurra o anterior para baixo.
+// Ending_Healthy. Os tres posts de despedida, na linha do tempo: eles
+// EMPILHAM, do mais velho embaixo para o mais novo em cima. Antes iam pela
+// dupla do Poketter - uma tela inteira para cada frase de uma linha.
+static const uint16_t HL_POST[3] = { TWP_KENJO1, TWP_KENJO2, TWP_KENJO3 };
 static void hl_posta(int n)
 {
-    static const uint8_t POST[3] = { TWP_KENJO1, TWP_KENJO2, TWP_KENJO3 };
-    if (n == 0) {
-        tw_ov_a = POST[0];
-        tw_ov_k = TW_SO_URA;      /* o primeiro sai sozinho, embaixo */
-    } else {
-        tw_ov_a = POST[n - 1];    /* o anterior desce */
-        tw_ov_k = POST[n];        /* e o novo entra em cima */
-    }
-    // O primeiro post entra com a rodinha, do zero. Nos seguintes o de baixo
-    // ja esta assentado (idade 0) e so o de cima carrega - zerar o tw_t fazia
-    // os dois voltarem para "loading" e comia 3 dos 5 segundos do passo.
-    tw_t = n ? TW_T_AME : 0;
-    tw_spin = 0;
-    tw_frame(1);
+    if (!tl_on) tl_abre(HL_POST, 0, 256, 0);
+    ng_lista(n + 1);
 }
 
 static void hl_comeca(void)
@@ -2329,7 +2339,8 @@ static void bd_tick(void)
         if (bd_t < BD_FIMT) return;
         bd_fase = 3; bd_t = 0;
         // a conta privada desabafa primeiro, a publica depois: e a ordem que o
-        // Tweeter do port ja da sozinho (o de baixo entra antes)
+        // Tweeter do port ja da sozinho (o de baixo entra antes). Sao dois
+        // posts so - a linha do tempo nao pagaria por si aqui.
         tw_ov_a = TWP_BAD_A;
         tw_ov_k = TWP_BAD_K;
         tw_visto = 1; tw_drag = 0; tw_page = 0; tw_out = 0;
@@ -3175,18 +3186,26 @@ static void kg_tick(void)
 
    A coluna e estreita de proposito: as bordas sao das motosserras. 144 px dao
    22 colunas de texto, medido com a fonte do port antes de escrever isto. */
-#define NG_COL_X   56
-#define NG_COL_W  144
-#define NG_COLS    22            /* (NG_COL_W - 8) / FONT_W */
-#define NG_CAB     14            /* altura do cabecalho: cabe o avatar de 12 */
+/* A altura do cabecalho ate a primeira linha de texto: 2 de folga, a faixa de
+   12 com o avatar, e mais 2. */
+#define NG_CAB     16
+/* A moldura da janela do Poketter, medida no tweet_bg: 3 px de roxo, agua e
+   roxo em volta de um corpo quase branco. Sao indices do tweet_pal, e por isso
+   a paleta da vista e a do Poketter. */
+#define TL_ROXO    77
+#define TL_AGUA    11
+#define TL_CORPO    2
+#define TL_BORDA    3            /* espessura da moldura */
+#define TL_TXT      (TL_BORDA + 6)   /* margem do texto dentro da janela */
 static uint16_t pal_ng[256];
+
 
 /* Quantas linhas o corpo do post ocupa. */
 static int ng_linhas(const char *m)
 {
     int n = 0;
     while (*m) {
-        int w = wrap_one(m, NG_COLS);
+        int w = wrap_one(m, tl_cols);
         m += w;
         while (*m == ' ') m++;
         n++;
@@ -3200,23 +3219,44 @@ static int ng_post(uint8_t *b, int dy, int y, int i)
 {
     const tweet_t *p = &tweets[i];
     int lin = ng_linhas(p->body);
-    // O cabecalho tem 14 px agora: o avatar e de 12 e nao cabia nos 9 da linha
-    // de texto.
-    int alt = NG_CAB + lin * 9 + 11;
-    // a foto de perfil, a mesma tira do Poketter
-    tw_sprite(b, NG_COL_X + 3, y - dy + 1, TWO_AV(p->who), TW_AV, TW_AV);
-    // o nome da conta: rosa para a aberta, azul para a privada. So o nome cabe
-    // ao lado do avatar - sao 20 colunas ate a borda -, entao a arroba da conta
-    // aberta fica de fora, como ja ficava.
-    text_b(b, NG_COL_X + 18, y - dy + 3, p->who ? "Ame @raincandy_U"
-                                                : "OMGkawaii Angel-chan",
-           p->who ? C_GOOD_BLUE : C_SEL);
+    // Depois do texto vem a linha de icones (10 px) e o risco, com dois pixels
+    // de folga em cada junta e tres antes do post seguinte.
+    int alt = NG_CAB + lin * 9 + 15;
+    // A faixa da conta, igual a do Poketter: fundo roxo, avatar, nome em
+    // branco e arroba em cinza-claro. O que nao couber na largura da coluna e
+    // cortado - na do Nerdy Girl, entre as motosserras, a arroba nao entra.
+    {
+        int fy = y - dy + 2;
+        fill_b(b, tl_x + TL_BORDA, fy, tl_w - 2 * TL_BORDA, TW_HEAD, C_PANEL);
+        tw_sprite(b, tl_x + TL_BORDA + 3, fy, TWO_AV(p->who), TW_AV, TW_AV);
+        int cabe = (tl_w - 2 * TL_BORDA - 22) / FONT_W;
+        int tx = tl_x + TL_BORDA + 19;
+        const char *nome = TW_NAME[p->who], *arr = TW_HANDLE[p->who];
+        int n = 0; while (nome[n]) n++;
+        int a = 0; while (arr[a]) a++;
+        // Cortar no meio da palavra ficava feio ("OMGkawaii Angel-cha"), entao
+        // o cabecalho escolhe o que cabe inteiro. Na coluna estreita do Nerdy
+        // Girl so a arroba entra - e ela identifica a conta do mesmo jeito.
+        if (n + 1 + a <= cabe) {
+            for (int i = 0; i < n; i++)
+                draw_char_b(b, tx + i * FONT_W, fy + 2, nome[i], C_BAR);
+            for (int i = 0; i < a; i++)
+                draw_char_b(b, tx + (n + 1 + i) * FONT_W, fy + 2, arr[i],
+                            C_PANELBG);
+        } else if (n <= cabe) {
+            for (int i = 0; i < n; i++)
+                draw_char_b(b, tx + i * FONT_W, fy + 2, nome[i], C_BAR);
+        } else {
+            for (int i = 0; i < a && i < cabe; i++)
+                draw_char_b(b, tx + i * FONT_W, fy + 2, arr[i], C_BAR);
+        }
+    }
     const char *m = p->body;
     for (int l = 0; l < lin && *m; l++) {
-        int w = wrap_one(m, NG_COLS);
+        int w = wrap_one(m, tl_cols);
         for (int j = 0; j < w; j++)
-            draw_char_b(b, NG_COL_X + 4 + j * FONT_W, y - dy + NG_CAB + l * 9,
-                        m[j], C_TEXT);
+            draw_char_b(b, tl_x + TL_TXT + j * FONT_W,
+                        y - dy + NG_CAB + l * 9, m[j], C_TEXT);
         m += w;
         while (*m == ' ') m++;
     }
@@ -3226,19 +3266,24 @@ static int ng_post(uint8_t *b, int dy, int y, int i)
     // passos de 31 da cor do painel, ou seja, invisivel.
     {
         char nb[12];
-        int yy = y - dy + NG_CAB + lin * 9;
+        int yy = y - dy + NG_CAB + lin * 9 + 2;
+        // Os icones de retweet e coracao da propria tira do Poketter, com a
+        // contagem ao lado - a conta trancada mostra um traco no lugar.
+        int rx = tl_x + TL_TXT, fx = tl_x + TL_TXT + 60;
+        tw_sprite(b, rx, yy - 1, TWO_IC(0), TW_IC, TW_IC);
+        tw_sprite(b, fx, yy - 1, TWO_IC(1), TW_IC, TW_IC);
         if (p->who) {
-            text_b(b, NG_COL_X + 4, yy, "-", C_GOOD_BLUE);
-            text_b(b, NG_COL_X + 4 + 9 * FONT_W, yy, "-", C_HEART);
+            text_b(b, rx + 12, yy, "-", C_GOOD_BLUE);
+            text_b(b, fx + 12, yy, "-", C_HEART);
         } else {
             utoa_r((unsigned)p->rt, nb);
-            text_b(b, NG_COL_X + 4, yy, nb, C_GOOD_BLUE);
+            text_b(b, rx + 12, yy, nb, C_GOOD_BLUE);
             utoa_r((unsigned)p->fav, nb);
-            text_b(b, NG_COL_X + 4 + 9 * FONT_W, yy, nb, C_HEART);
+            text_b(b, fx + 12, yy, nb, C_HEART);
         }
     }
     // o risco que separa um post do outro
-    for (int x = NG_COL_X + 2; x < NG_COL_X + NG_COL_W - 2; x++)
+    for (int x = tl_x + TL_BORDA + 2; x < tl_x + tl_w - TL_BORDA - 2; x++)
         pxb(b, x, y - dy + alt - 2, C_PANELED);
     return alt;
 }
@@ -3295,18 +3340,64 @@ static void ng_lista(int n)
         int dy = tela ? 192 : 0;
         clear_b(b, C_PRETO);
         // o corpo da janela, so na coluna
-        fill_b(b, NG_COL_X, 0, NG_COL_W, 192, C_PANELBG);
-        for (int y = 0; y < 192; y++) {
-            pxb(b, NG_COL_X, y, C_PANELED);
-            pxb(b, NG_COL_X + NG_COL_W - 1, y, C_PANELED);
+        // O corpo da janela e a moldura de 3 px. Ela e alta de DUAS telas,
+        // entao a borda de cima so sai na tela de cima e a de baixo so na de
+        // baixo: na dobra a janela segue reta.
+        fill_b(b, tl_x, 0, tl_w, 192, TL_CORPO);
+        for (int a = 0; a < TL_BORDA; a++) {
+            uint8_t c = (a == 1) ? TL_AGUA : TL_ROXO;
+            for (int yy2 = 0; yy2 < 192; yy2++) {
+                pxb(b, tl_x + a, yy2, c);
+                pxb(b, tl_x + tl_w - 1 - a, yy2, c);
+            }
+            for (int x = tl_x; x < tl_x + tl_w; x++) {
+                if (!tela) pxb(b, x, a, c);
+                else       pxb(b, x, 191 - a, c);
+            }
         }
-        int y = 3;
+        // A barra de titulo so e DESENHADA na tela de cima - e uma janela so -,
+        // mas a altura dela conta para as DUAS: o `y` e a coordenada dentro da
+        // janela inteira, nao dentro da tela. Comecar a lista mais abaixo so em
+        // cima punha as duas metades dez pixels fora de registro, e na dobra os
+        // pedacos de cada linha de texto nao se encontravam.
+        if (!tela) {
+            fill_b(b, tl_x + TL_BORDA, TL_BORDA, tl_w - 2 * TL_BORDA,
+                   TW_TITLE, C_PANEL);
+            for (int x = tl_x + TL_BORDA; x < tl_x + tl_w - TL_BORDA; x++)
+                pxb(b, x, TL_BORDA + TW_TITLE - 1, C_SEL);
+            text_b(b, tl_x + TL_BORDA + 4, TL_BORDA, "Tweeter", C_BAR);
+            botao_x(b, tl_x + tl_w - TL_BORDA - 13, TL_BORDA, C_BAR);
+        }
+        int y = TL_BORDA + TW_TITLE + 1;
         for (int i = n - 1; i >= 0 && y - dy < 192; i--) {
-            int alt = ng_post(b, dy, y, yari_post[i]);
+            int alt = ng_post(b, dy, y, tl_src[i]);
             y += alt;
         }
     }
-    ng_quadro();
+    if (tl_serra) {
+        ng_quadro();              /* la a motosserra carimba por cima */
+        return;
+    }
+    // Sem motosserra a lista vai direto pelo caminho do Poketter: os buffers
+    // ja sao os dele.
+    memcpy(pal_tw, pal_ng, 256 * 2);
+    memcpy(pal_tw_top, pal_ng, 256 * 2);
+    tw_pend = tw_top_pend = 1;
+}
+
+/* Abre a linha do tempo: escolhe a coluna, a lista e a paleta. */
+static void tl_abre(const uint16_t *src, int x, int w, int serra)
+{
+    tl_on = 1;
+    tl_serra = serra;
+    tl_src = src;
+    tl_x = x;
+    tl_w = w;
+    tl_cols = (w - 2 * TL_BORDA - 12) / FONT_W;
+    // A paleta do proprio Poketter: ela ja traz a moldura (2, 11, 77), os
+    // avatares (1..70), os icones e as cores de interface. Sem foto, o bloco
+    // 80..226 fica livre - e dali que a motosserra tira os 100..139 dela.
+    tw_palette(pal_ng, -1);
 }
 
 /* --- Ending_Yarisute (Nerdy Girl Overload) ------------------------------
@@ -3462,16 +3553,9 @@ static void ng_tick(void)
         // Se o vblank ainda tivesse copia pendente deles, ela iria para a tela
         // no meio da montagem.
         tw_pend = tw_top_pend = pend = jn_pend = 0;
-        memcpy(pal_ng, pal_bottom, 256 * 2);
-        // O vermelho do favorito: a paleta de baixo nunca preenche o C_HEART
-        // (so a do Poketter e a do JINE o fazem), entao ele vinha do que
-        // estivesse no indice 249. E o mesmo valor do Poketter.
-        pal_ng[C_HEART] = ARGB16(1, 28, 6, 15);
-        // Os avatares do Poketter escrevem indices CRUS, e os dois usam
-        // 1..70 da paleta dele. Nesta cena nada mais mora nessa faixa, entao
-        // ela entra inteira e o sprite e desenhado sem remapear nada.
-        memcpy(pal_ng + 1, tweet_pal + 1, 70 * 2);
-        // E a motosserra se muda para 100..139, fora do caminho deles. O -1
+        // A coluna estreita, porque aqui as bordas sao das motosserras.
+        tl_abre(yari_post, NG_COL_X, NG_COL_W, 1);
+        // A motosserra mora em 100..139, fora do caminho dos avatares. O -1
         // e porque a cor 0 do arquivo e o transparente.
         chainsaw_pal(pal_ng + NG_CS_COR - 1);
         ng_cs = -1; ng_fever = 0; ng_cs_t = 0;
@@ -3787,15 +3871,18 @@ static void nm_tick(void)
 static int ym_on = 0, ym_fase = 0, ym_f = 0;
 static unsigned ym_vbl = 0;
 
-/* O novo entra em cima e o anterior desce, como no Utopian Parody: assim as
-   duas telas tem post, em vez de uma ficar com o que estivesse nela. */
+/* Os seis posts empilham na linha do tempo. Sao seis frases de uma linha: na
+   dupla do Poketter cada uma comia uma tela e so duas ficavam visiveis, o que
+   e o oposto do muro de posts que o original mostra. */
+static uint16_t YM_POST[N_TWP_YAMI];
 static void ym_posta(int n)
 {
-    tw_ov_k = TWP_YAMI0 + n;
-    tw_ov_a = n ? TWP_YAMI0 + n - 1 : TW_SO_URA;
-    tw_t = n ? TW_T_AME : 0;
-    tw_spin = 0;
-    tw_frame(1);
+    if (!tl_on) {
+        for (int i = 0; i < N_TWP_YAMI; i++)
+            YM_POST[i] = (uint16_t)(TWP_YAMI0 + i);
+        tl_abre(YM_POST, 0, 256, 0);
+    }
+    ng_lista(n + 1);
 }
 
 static void ym_comeca(void)
@@ -3816,6 +3903,7 @@ static void ym_comeca(void)
 // Acabada a live vem o epilogo: os anos, e depois o forum anonimo.
 static void ym_pos_live(void)
 {
+    tl_on = 0;                   /* a linha do tempo ja saiu de cena */
     ym_fase = 3; ym_vbl = vbl_count;
     clear_b(band_gfx, 0);
     bgHide(2);
@@ -4502,6 +4590,7 @@ static void draw_gameover(void)
 static void enter_gameover(int qual)
 {
     fim_atual = qual;
+    tl_on = tl_serra = 0;
     bleed = 0;
     bgm_band = 0;
     gedatsu = kakusei = 0;
@@ -5059,6 +5148,10 @@ static const char *jn_text(int r)
 // "vivo" (entrando, ou com comentario novo), para nao piscar a tela toda.
 static void tw_frame(int forca)
 {
+    // Com a linha do tempo no ar quem manda nas telas e ela: as cenas que a
+    // usam continuam chamando o tw_frame no tique, e sem esta saida o Poketter
+    // redesenhava a dupla por cima da lista no quadro seguinte.
+    if (tl_on) return;
     const twpair_t *pr = &tw_pairs[tw_page];
     int p_k = (tw_ov_k >= 0) ? tw_ov_k : pr->k;
     int p_a = (tw_ov_a >= 0) ? tw_ov_a : pr->a;
@@ -5114,6 +5207,10 @@ static void tw_frame(int forca)
 
 static void enter_tweet(void)
 {
+    // O Poketter de verdade nunca abre com a linha do tempo no ar: se a
+    // bandeira ficasse presa de um final, a janela subiria em branco - o
+    // tw_frame sai cedo quando ela esta ligada.
+    tl_on = tl_serra = 0;
     int novo = tw_out;            /* tem post novo para buscar? */
     state = ST_TWEET; t = 0;
     // A rodinha so faz sentido quando ha coisa nova chegando: reabrir a janela
@@ -5603,6 +5700,17 @@ static void draw_caution_bottom(void)
 
 static void fill_b(uint8_t *b, int x, int y, int w, int h, uint8_t c)
 {
+    // RECORTA antes de escrever. O caminho rapido escreve por DMA direto no
+    // ponteiro, sem passar pelo pxb, entao um y negativo ia para ANTES do
+    // buffer - e no arranjo da RAM isso caiu no FIM do buffer da outra tela.
+    // Foi assim que a faixa de conta de um post que comecava acima da dobra
+    // apagou as ultimas linhas da tela de cima, comendo a metade de cima da
+    // linha de texto que atravessava a juncao.
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > 256) w = 256 - x;
+    if (y + h > 192) h = 192 - y;
+    if (w <= 0 || h <= 0) return;
     if (!((x | w) & 1)) {          // x e largura pares: da para usar DMA
         uint16_t v = (uint16_t)((c << 8) | c);
         for (int j = 0; j < h; j++)
@@ -9781,7 +9889,7 @@ int main(void)
                 if (tilt) tilt_set(0);   /* a proxima run comeca reta */
                 bd_on = ov_on = hl_on = nd_on = ig_n = nt_on = wk_on = 0;
                 su_on = av_on = nm_on = ym_on = kg_on = ng_on = 0;
-                ng_opc = -1; bleed = 0;
+                ng_opc = -1; bleed = 0; tl_on = tl_serra = 0;
                 gedatsu = kakusei = gd_on = 0;
                 ig_on = 0; bm_on = 0; stress_teto = 100;
                 lu_on = 0; lu_so_sexo = 0; vezes_amor = 0;
