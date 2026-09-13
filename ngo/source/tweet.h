@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
-#define N_TWEET   300
-#define N_TWPAIR  181
+#define N_TWEET   319
+#define N_TWPAIR  200
 /* Ending_Healthy: os tres posts de despedida */
 #define TWP_KENJO1 161
 #define TWP_KENJO2 162
@@ -22,7 +22,13 @@
 #define N_TWP_YAMI 6   /* sao seguidos a partir do TWP_YAMI0 */
 /* ChipGet_Imbouron_6: o post da iluminacao */
 #define TWP_GEDATSU 120
-#define TWP_LIVE 121
+/* Ending_Yarisute: os dezenove posts da linha do tempo, em ordem.
+   Os doze primeiros sao da conta privada; do YARI_PUB em diante, da
+   aberta. O indice e de POST, nao de dupla. */
+#define N_YARI_POST 19
+#define YARI_PUB 12
+extern const uint16_t yari_post[N_YARI_POST];
+#define TWP_LIVE 140
 /* Ending_Jine: um post por recado ignorado */
 #define TWP_MIDOKU 95
 /* Ending_Stressful: os tres posts de despedida */
@@ -55,7 +61,7 @@
 #define TWP_NET4_N   6
 #define TWP_BAD_K 159
 #define TWP_BAD_A 160
-#define N_TWIMG   34
+#define N_TWIMG   35
 #define N_TWCOM   5
 #define TW_COM_AV 16
 #define TW_IMG_W  184

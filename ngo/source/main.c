@@ -72,6 +72,9 @@ typedef enum { ST_BIOS, ST_SPLASH, ST_CAUTION, ST_USER, ST_WELCOME,
                ST_DESKTOP, ST_BANK, ST_LIVE, ST_RESULT, ST_JINE, ST_TWEET,
                ST_MAP, ST_TRIP, ST_LOVE, ST_GAME, ST_PILL, ST_DRUG, ST_SLEEP,
                ST_NET, ST_NETAPP, ST_NETRUN, ST_PICK, ST_EPI,
+               /* Nerdy Girl Overload, do fim dos anos em diante: a linha
+                  do tempo e a motosserra tomam as duas telas. */
+               ST_NGFIM,
                ST_CUDDLE, ST_LOGINWIN, ST_GAMEOVER, ST_FIMJINE,
                ST_FIMBAD, ST_FIMNEEDY } state_t;
 /* tempo, seguidores, stress, yami, amor */
@@ -369,6 +372,9 @@ static int gedatsu = 0;
    igual, que foi o que se notou jogando. */
 #define PSY_GLOW 960
 static int psy_glow = 0;
+/* EffectType.Bleeding, do Nerdy Girl Overload: a tela sangra. O original o poe
+   em 0.02 e depois em 0.3; aqui o peso e 0..256 e vale a mesma proporcao. */
+static int bleed = 0;
 /* O shader e um estado a PARTE do isGedatsu: o EndScenario da live tira o
    Kakusei - e com ele a lavagem - enquanto o final segue rodando. */
 static int kakusei = 0;
@@ -387,7 +393,7 @@ static uint16_t kk_buf[256];
    dois - com os 69% medidos, a janela do JINE sumia junto com o fundo. */
 static const uint16_t *kk(const uint16_t *p)
 {
-    if ((!kakusei && !psy_glow) || !p) return p;
+    if ((!kakusei && !psy_glow && !bleed) || !p) return p;
     // O rastro do Magic Paper: puxa para o magenta - o verde cai, o vermelho e
     // o azul sobem - com o peso descendo ao longo dos 16 s.
     int w = psy_glow * 256 / PSY_GLOW;
@@ -403,6 +409,13 @@ static const uint16_t *kk(const uint16_t *p)
             r += (31 - r) * 1 / 2;
             g += (31 - g) * 3 / 8;
             b += (31 - b) * 5 / 8;
+        }
+        if (bleed) {
+            // O vermelho sobe e os outros dois descem: a tela vai para o
+            // por-do-sol, que e o que se ve no video quando o peso vai a 0,3.
+            r += (31 - r) * bleed / 320;
+            g -= g * bleed / 400;
+            b -= b * bleed / 300;
         }
         if (r > 31) r = 31; if (g > 31) g = 31; if (b > 31) b = 31;
         if (r < 0) r = 0; if (g < 0) g = 0; if (b < 0) b = 0;
@@ -953,6 +966,10 @@ static const char *ky_opc_txt(int i)
 
 // Monta as quatro opcoes com a certa numa posicao que varia com a resposta, para
 // nao ficar sempre no mesmo lugar.
+/* Ending_Yarisute: qual resposta esta no ar. 0 e 1 sao as duas falas do
+   p-chan; 2 e a notificacao "..." que adianta o periodo do dia. */
+static int ng_opc = -1;
+
 /* Ficam aqui em cima, e nao junto do resto da cena, porque o cena_opc - que e
    quem monta a faixa de respostas - mora antes dela no arquivo. E o nm_trauma
    porque quem o ESCREVE e o Event_LongLine, no dia 15, que vem antes. */
@@ -974,6 +991,12 @@ static int cena_opc(const char **out)
         if (n > KY_NOPC) n = KY_NOPC;
         for (int i = 0; i < n; i++) out[i] = ev_opc_txt(i);
         return n;
+    }
+    // Ending_Yarisute: uma resposta so de cada vez. O indice 2 e o
+    // AddMaturoNotifier - a notificacao "..." que leva a noite.
+    if (ng_opc >= 0) {
+        out[0] = ng_opc == 2 ? "..." : fim_yari_op[ng_opc];
+        return 1;
     }
     // Ending_Normal: as cinco respostas da pergunta do trauma.
     if (nm_on && nm_fase == 3) {
@@ -1431,6 +1454,8 @@ static void enter_tweet(void);
 #define JK_NOPC   22   /* a resposta dele: jn_txt e o indice em fim_norm_op */
 #define JK_CARTA  23   /* Event_LongLine: jn_txt e o indice em fim_carta */
 #define JK_GEDAT  24   /* ChipGet_Imbouron_6: jn_txt e o indice em fim_gedatsu */
+#define JK_YARI   25   /* Ending_Yarisute: jn_txt e o indice em fim_yari */
+#define JK_YOPC   26   /* a resposta dele: jn_txt e o indice em fim_yari_op */
 
 static const int TM_MAX[N_STATS] = { 0, 100, 120, 100 };
 /* O teto do estresse e 100 ate ela estourar; ai o jogo o sobe para 120
@@ -3144,6 +3169,352 @@ static void kg_tick(void)
     }
 }
 
+/* A linha do tempo do Nerdy Girl Overload: uma coluna so atravessando as duas
+   telas, o post mais novo no topo, o mais velho caindo fora embaixo. Nao ha
+   rolagem porque o original tambem nao rola - ele segura a vista no topo.
+
+   A coluna e estreita de proposito: as bordas sao das motosserras. 144 px dao
+   22 colunas de texto, medido com a fonte do port antes de escrever isto. */
+#define NG_COL_X   56
+#define NG_COL_W  144
+#define NG_COLS    22            /* (NG_COL_W - 8) / FONT_W */
+#define NG_CAB     14            /* altura do cabecalho: cabe o avatar de 12 */
+static uint16_t pal_ng[256];
+
+/* Quantas linhas o corpo do post ocupa. */
+static int ng_linhas(const char *m)
+{
+    int n = 0;
+    while (*m) {
+        int w = wrap_one(m, NG_COLS);
+        m += w;
+        while (*m == ' ') m++;
+        n++;
+    }
+    return n ? n : 1;
+}
+
+/* Desenha um post na coluna. Devolve a altura que ele ocupou. `y` pode ser
+   negativo ou passar do fim: quem recorta e o pxb de cada tela. */
+static int ng_post(uint8_t *b, int dy, int y, int i)
+{
+    const tweet_t *p = &tweets[i];
+    int lin = ng_linhas(p->body);
+    // O cabecalho tem 14 px agora: o avatar e de 12 e nao cabia nos 9 da linha
+    // de texto.
+    int alt = NG_CAB + lin * 9 + 11;
+    // a foto de perfil, a mesma tira do Poketter
+    tw_sprite(b, NG_COL_X + 3, y - dy + 1, TWO_AV(p->who), TW_AV, TW_AV);
+    // o nome da conta: rosa para a aberta, azul para a privada. So o nome cabe
+    // ao lado do avatar - sao 20 colunas ate a borda -, entao a arroba da conta
+    // aberta fica de fora, como ja ficava.
+    text_b(b, NG_COL_X + 18, y - dy + 3, p->who ? "Ame @raincandy_U"
+                                                : "OMGkawaii Angel-chan",
+           p->who ? C_GOOD_BLUE : C_SEL);
+    const char *m = p->body;
+    for (int l = 0; l < lin && *m; l++) {
+        int w = wrap_one(m, NG_COLS);
+        for (int j = 0; j < w; j++)
+            draw_char_b(b, NG_COL_X + 4 + j * FONT_W, y - dy + NG_CAB + l * 9,
+                        m[j], C_TEXT);
+        m += w;
+        while (*m == ' ') m++;
+    }
+    // A linha de retweet e favorito, nas cores do proprio Poketter: o retweet
+    // azul e o favorito vermelho (tw_draw_post faz assim). Estava em C_TRACK,
+    // que na paleta de baixo e o trilho vazio da barra de progresso - a dois
+    // passos de 31 da cor do painel, ou seja, invisivel.
+    {
+        char nb[12];
+        int yy = y - dy + NG_CAB + lin * 9;
+        if (p->who) {
+            text_b(b, NG_COL_X + 4, yy, "-", C_GOOD_BLUE);
+            text_b(b, NG_COL_X + 4 + 9 * FONT_W, yy, "-", C_HEART);
+        } else {
+            utoa_r((unsigned)p->rt, nb);
+            text_b(b, NG_COL_X + 4, yy, nb, C_GOOD_BLUE);
+            utoa_r((unsigned)p->fav, nb);
+            text_b(b, NG_COL_X + 4 + 9 * FONT_W, yy, nb, C_HEART);
+        }
+    }
+    // o risco que separa um post do outro
+    for (int x = NG_COL_X + 2; x < NG_COL_X + NG_COL_W - 2; x++)
+        pxb(b, x, y - dy + alt - 2, C_PANELED);
+    return alt;
+}
+
+/* A motosserra: qual quadro esta no ar, e se ja e o fever. As cores dela moram
+   nos indices BAIXOS do pal_ng - nesta cena a coluna de posts so usa a faixa
+   240+ da interface, entao 1..41 estao livres. */
+#define NG_CS_X    0             /* onde a de baixo encosta na borda */
+#define NG_CS_Y    0             /* ela cobre as duas telas inteiras */
+#define NG_CS_COR 100            /* primeira cor dela no pal_ng: 100..139.
+                                    Morava em 1, mas 1..70 e dos avatares. */
+#define NG_CS_PASSO 6            /* seis vblanks por quadro: dez por segundo */
+static int ng_cs = -1;           /* -1 = ainda nao subiu */
+static int ng_fever = 0, ng_cs_t = 0;
+
+/* Carimba a motosserra nas duas telas, espelhada na direita. */
+static void ng_serra(void)
+{
+    if (ng_cs < 0) return;
+    const uint8_t *p = chainsaw_img(ng_cs);
+    for (int y = 0; y < CHAINSAW_H; y++) {
+        int ys = NG_CS_Y + y;
+        uint8_t *b = ys < 192 ? mt_buf : dt_buf;
+        int yy = ys < 192 ? ys : ys - 192;
+        if (ys < 0 || ys >= 384) continue;
+        const uint8_t *l = p + y * CHAINSAW_W;
+        for (int x = 0; x < CHAINSAW_W; x++) {
+            uint8_t v = l[x];
+            if (!v) continue;
+            uint8_t c = (uint8_t)(NG_CS_COR + v - 1);
+            pxb(b, NG_CS_X + x, yy, c);
+            pxb(b, 255 - NG_CS_X - x, yy, c);
+        }
+    }
+}
+
+/* Monta o quadro: a lista limpa por baixo, a motosserra por cima. */
+static void ng_quadro(void)
+{
+    memcpy(mt_buf, tw_top, 256 * 192);
+    memcpy(dt_buf, tw_buf, 256 * 192);
+    ng_serra();
+    mt_pend = 1;
+    dt_pend = 1;
+    dt_pal = pal_ng;
+    dmaCopy(kk(pal_ng), BG_PALETTE, 256 * 2);
+}
+
+/* Redesenha as duas telas com os `n` primeiros posts ja publicados. */
+static void ng_lista(int n)
+{
+    for (int tela = 0; tela < 2; tela++) {
+        uint8_t *b = tela ? tw_buf : tw_top;
+        int dy = tela ? 192 : 0;
+        clear_b(b, C_PRETO);
+        // o corpo da janela, so na coluna
+        fill_b(b, NG_COL_X, 0, NG_COL_W, 192, C_PANELBG);
+        for (int y = 0; y < 192; y++) {
+            pxb(b, NG_COL_X, y, C_PANELED);
+            pxb(b, NG_COL_X + NG_COL_W - 1, y, C_PANELED);
+        }
+        int y = 3;
+        for (int i = n - 1; i >= 0 && y - dy < 192; i--) {
+            int alt = ng_post(b, dy, y, yari_post[i]);
+            y += alt;
+        }
+    }
+    ng_quadro();
+}
+
+/* --- Ending_Yarisute (Nerdy Girl Overload) ------------------------------
+   Dia 30 com meio milhao de seguidores e o amor abaixo de 80. A agencia MUUU
+   leva a KAngel, e o que sobra do p-chan e ver pela linha do tempo o namorado
+   streamer que veio depois usa-la e sumir.
+
+   Atos 1 a 3 aqui: a conversa, as duas respostas e os anos. */
+#define NG_RESP   150            /* 2500 ms entre a resposta dele e a fala dela */
+#define NG_SLOW   264            /* Constants.SLOW */
+static int ng_on = 0, ng_fase = 0, ng_f = 0, ng_t = 0;
+
+static void ng_fala(int i)
+{
+    jn_add(0, JK_YARI, i, 0, 0);
+    sfx(SND_JINE_RECEIVE);
+    jn_scroll = 0;
+    draw_jine();
+}
+
+static void ng_comeca(void)
+{
+    rot_on = 0;
+    rot_atalhos = 0;             /* SetShortcutState(false) */
+    n_toast = 0;
+    fim_atual = FIM_YARISUTE;
+    fim_dlg = 0;
+    ng_on = 1; ng_fase = 0; ng_f = 0; ng_t = 0; ng_opc = -1;
+    jn_duplo = 0; jn_resv = 0;
+    bgm_outra("bgm_endnorm.raw");    /* BGM_endng_normal */
+    anim_set(anim_i);
+    anim_tick();
+    state = ST_JINE; t = 0;
+    jn_pal_load();
+    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+    jn_scroll = 0;
+    draw_jine();
+}
+
+// O toque na pilula: ou o "..." que leva a noite, ou uma das duas respostas.
+static void ng_escolhe(void)
+{
+    if (ng_opc == 2) {
+        // AddMaturoNotifier: a notificacao poe o DayPart em 3. Aqui ela tambem
+        // marca o separador de periodo, como qualquer anoitecer do port.
+        ng_opc = -1; jn_resv = 0;
+        daypart = 2;
+        jn_add(0, JK_SEP, 1 + (daypart % 3), 0, 0);
+        bgm_outra("bgm_happy.raw");  /* BGM_event_happy */
+        ng_fase = 2; ng_t = 0;
+        jn_scroll = 0;
+        draw_jine();
+        return;
+    }
+    jn_add(1, JK_YOPC, ng_opc, 0, 0);
+    sfx(SND_JINE_SEND);
+    ng_fase = (ng_opc == 0) ? 4 : 6;
+    ng_opc = -1; jn_resv = 0; ng_t = 0;
+    jn_scroll = 0;
+    draw_jine();
+}
+
+static void ng_tick(void)
+{
+    if (!ng_on) return;
+    ng_t++;
+    // A motosserra gira por conta propria, sem obrigar a lista a ser
+    // redesenhada: o quadro limpo dela esta guardado.
+    if (ng_cs >= 0 && !fim_dlg && ++ng_cs_t >= NG_CS_PASSO) {
+        ng_cs_t = 0;
+        if (ng_fever)
+            ng_cs = CHAINSAW_FEVER + (ng_cs - CHAINSAW_FEVER + 1) %
+                    (CHAINSAW_N - CHAINSAW_FEVER);
+        else
+            ng_cs = (ng_cs + 1) % CHAINSAW_FEVER;
+        ng_quadro();
+    }
+    switch (ng_fase) {
+    case 0: {                                 /* as tres falas do mes que passou */
+        // `espera = ng_t + 1` deixava `ng_t < espera` verdadeiro para sempre:
+        // segurar o dedo CONGELAVA a fala em vez de adianta-la. O resto do port
+        // usa esta forma.
+        int espera = jn_espera(fim_yari[ng_f]);
+        if (ng_t < espera && !jn_pula) return;
+        ng_t = 0;
+        ng_fala(ng_f);
+        if (++ng_f >= YARI_NOITE) {
+            ng_fase = 1;
+            ng_opc = 2;                       /* a notificacao "..." */
+            jn_resv = jn_resv_opc(1);
+            draw_jine();
+        }
+        return;
+    }
+
+    case 1:                                   /* esperando o toque no "..." */
+        return;
+
+    case 2: {                                 /* a proposta, ate a primeira parada */
+        int espera = jn_espera(fim_yari[ng_f]);
+        if (ng_t < espera && !jn_pula) return;
+        ng_t = 0;
+        ng_fala(ng_f);
+        if (ng_f++ == YARI_OP1) {
+            ng_fase = 3;
+            ng_opc = 0;
+            jn_resv = jn_resv_opc(1);
+            draw_jine();
+        }
+        return;
+    }
+
+    case 3:                                   /* esperando "Of course..." */
+    case 5:                                   /* esperando "I love you." */
+        return;
+
+    case 4:                                   /* 2500 ms, a fala, e a segunda parada */
+        if (ng_t < NG_RESP) return;
+        ng_t = 0;
+        ng_fala(YARI_OP2);
+        ng_f = YARI_OP2 + 1;
+        ng_fase = 5;
+        ng_opc = 1;
+        jn_resv = jn_resv_opc(1);
+        draw_jine();
+        return;
+
+    case 6:                                   /* 2500 ms, a ultima fala, e os anos */
+        if (ng_t < NG_RESP) return;
+        ng_t = 0;
+        ng_fala(N_YARI - 1);
+        ng_fase = 7;
+        return;
+
+    case 7:                                   /* SLOW com a fala no ar */
+        if (ng_t < NG_SLOW) return;
+        ng_t = 0; ng_fase = 8;
+        // CleanAll + HideShortcut + yearsPass: os mesmos anos do Labor is Evil,
+        // nas duas telas.
+        jn_duplo = 1;
+        for (int r = 0; r < JN_ROWS; r++) jn_kind[r] = JK_EMPTY;
+        return;
+
+    case 8:                                   /* os anos passando */
+        wk_anos(ng_t);
+        if (ng_t < WK_ANOS) return;
+        ng_t = 0; ng_fase = 9; ng_f = 0;
+        jn_duplo = 0;
+        // O Poketter abre MAXIMIZADO e sem fechar. A paleta e a de baixo, nas
+        // duas telas: a coluna atravessa a dobra.
+        state = ST_NGFIM; t = 0;
+        // A lista mora nos buffers do Poketter, que nesta cena estao livres.
+        // Se o vblank ainda tivesse copia pendente deles, ela iria para a tela
+        // no meio da montagem.
+        tw_pend = tw_top_pend = pend = jn_pend = 0;
+        memcpy(pal_ng, pal_bottom, 256 * 2);
+        // O vermelho do favorito: a paleta de baixo nunca preenche o C_HEART
+        // (so a do Poketter e a do JINE o fazem), entao ele vinha do que
+        // estivesse no indice 249. E o mesmo valor do Poketter.
+        pal_ng[C_HEART] = ARGB16(1, 28, 6, 15);
+        // Os avatares do Poketter escrevem indices CRUS, e os dois usam
+        // 1..70 da paleta dele. Nesta cena nada mais mora nessa faixa, entao
+        // ela entra inteira e o sprite e desenhado sem remapear nada.
+        memcpy(pal_ng + 1, tweet_pal + 1, 70 * 2);
+        // E a motosserra se muda para 100..139, fora do caminho deles. O -1
+        // e porque a cor 0 do arquivo e o transparente.
+        chainsaw_pal(pal_ng + NG_CS_COR - 1);
+        ng_cs = -1; ng_fever = 0; ng_cs_t = 0;
+        bgm_outra("bgm_kenjo.raw");           /* BGM_ending_kenjo */
+        ng_lista(0);
+        return;
+
+    case 9:                                   /* os dezenove posts */
+        if (ng_t < NG_SLOW) return;
+        ng_t = 0;
+        ng_f++;
+        // Os pesos do Bleeding e as trocas de faixa, nos mesmos postos do
+        // original: o segundo post, o nono e o decimo quarto.
+        if (ng_f == 2)  bleed = 5;            /* SetShaderWeight(0.02f) */
+        if (ng_f == 9)  { bleed = 77;         /* 0.3f */
+                          bgm_outra("bgm_yami.raw"); }
+        if (ng_f == 14) {
+            // ResetShaderCalmly + OnReach(Chainsaw): a tela para de sangrar e a
+            // motosserra sobe.
+            bleed = 0;
+            bgm_outra("bgm_kincho.raw");      /* BGM_event_kincho */
+            ng_cs = 0; ng_cs_t = 0;
+            sfx(SND_ZUGYAAN);
+        }
+        // Yarisutend: o OnFever vem ANTES do ultimo post.
+        if (ng_f == N_YARI_POST - 1 && !ng_fever) {
+            ng_fever = 1; ng_cs = CHAINSAW_FEVER; ng_cs_t = 0;
+        }
+        ng_lista(ng_f);
+        sfx(SND_NOTIFICATION);
+        if (ng_f >= N_YARI_POST) { ng_fase = 10; ng_t = 0; }
+        return;
+
+    default:                                  /* a cartela */
+        if (ng_t >= NG_SLOW * 2 && !fim_dlg) {
+            fim_dlg = 1;
+            draw_fim_dlg(dt_buf);
+            dt_pend = 1;
+        }
+        return;
+    }
+}
+
 /* --- Ending_Normal (Utopian Parody) ------------------------------------- */
 
 /* EffectType.Noisy, o glitch do BlockedByeBye. Medido no video: a tela rasgada
@@ -4131,6 +4502,7 @@ static void draw_gameover(void)
 static void enter_gameover(int qual)
 {
     fim_atual = qual;
+    bleed = 0;
     bgm_band = 0;
     gedatsu = kakusei = 0;
     endings |= (1 << qual);
@@ -4670,6 +5042,8 @@ static const char *jn_text(int r)
     if (jn_kind[r] == JK_NOPC)   return fim_norm_op[jn_txt[r]];
     if (jn_kind[r] == JK_CARTA)  return fim_carta[jn_txt[r]];
     if (jn_kind[r] == JK_GEDAT)  return fim_gedatsu[jn_txt[r]];
+    if (jn_kind[r] == JK_YARI)   return fim_yari[jn_txt[r]];
+    if (jn_kind[r] == JK_YOPC)   return fim_yari_op[jn_txt[r]];
     if (jn_kind[r] == JK_QUIZ) {
         int p = jn_txt[r] >> 5, v = jn_txt[r] & 31;
         if (p == 0) return places[v].nome;
@@ -5455,9 +5829,15 @@ static void draw_jine(void)
                 jn_px(OPC_X, y + j, C_PANELED);
                 jn_px(OPC_X + OPC_W - 1, y + j, C_PANELED);
             }
+            // O balaozinho verde, IGUAL ao do caminho do roteiro: sem o
+            // rabinho embaixo ele nao le como balao, le como um quadrado de
+            // cor solta no meio da pilula.
             for (int j = 0; j < 10; j++)
                 for (int i = 0; i < 12; i++)
                     jn_px(OPC_X + 6 + i, y + 5 + j, C_OPCB);
+            for (int j = 0; j < 3; j++)
+                for (int i = 0; i < 3 - j; i++)
+                    jn_px(OPC_X + 9 + i, y + 15 + j, C_OPCB);
             {
                 char cut[OPC_COLS + 1];
                 const char *m = cop[b];
@@ -7355,6 +7735,10 @@ static void go_avancar(void)
         // seguidores ainda nao existem, e como vem ANTES deste, quem chegar la
         // em cima cai no Utopian Parody por enquanto.
         if (followers >= 500000 && affection >= 80) fim_pend = FIM_NORMAL;
+        // Meio milhao de seguidores e amor ABAIXO de 80: o Nerdy Girl Overload.
+        // Sem este ramo quem chegava ao dia 30 assim caia no Needy ou no
+        // Catastrophe - o ramo faltava de verdade, nao e so o final.
+        else if (followers >= 500000)          fim_pend = FIM_YARISUTE;
         else if (darkness >= 60 && affection >= 60) fim_pend = FIM_NEEDY;
         else if (darkness >= 60)               fim_pend = FIM_SUCIDE;
         else if (affection >= 60)              fim_pend = FIM_WORK;
@@ -9314,6 +9698,7 @@ int main(void)
             else if (q == FIM_LUST)      lu_comeca();
             else if (q == FIM_SUCIDE)    su_comeca();
             else if (q == FIM_NORMAL)    nm_comeca();
+            else if (q == FIM_YARISUTE)  ng_comeca();
         }
         // DelaySkippable: o toque MANTIDO adianta a espera da fala, em qualquer
         // cena de fala corrida. Sem ele a conta do original - 7,2 quadros por
@@ -9340,6 +9725,7 @@ int main(void)
         ym_tick();
         gd_tick();
         kg_tick();
+        ng_tick();
         if (psy_glow > 0) {
             psy_glow--;
             // A tela de baixo sempre sabe qual e a paleta dela; a de cima so
@@ -9394,7 +9780,8 @@ int main(void)
                 memset(ev_visto, 0, sizeof ev_visto);
                 if (tilt) tilt_set(0);   /* a proxima run comeca reta */
                 bd_on = ov_on = hl_on = nd_on = ig_n = nt_on = wk_on = 0;
-                su_on = av_on = nm_on = ym_on = kg_on = 0;
+                su_on = av_on = nm_on = ym_on = kg_on = ng_on = 0;
+                ng_opc = -1; bleed = 0;
                 gedatsu = kakusei = gd_on = 0;
                 ig_on = 0; bm_on = 0; stress_teto = 100;
                 lu_on = 0; lu_so_sexo = 0; vezes_amor = 0;
@@ -9536,6 +9923,13 @@ int main(void)
                     // para o save cair na variacao COM pergunta; jogando de
                     // verdade quem escreve e o Event_LongLine.
                     nm_trauma = 2;            /* "When you were bullied at school" */
+                    break;
+                case 15:
+                    // Nerdy Girl Overload: dia 30 com meio milhao de seguidores
+                    // e o amor abaixo de 80. O save entra no dia 29 a noite - a
+                    // virada do dia e que dispara a escada do chooseMaturo.
+                    affection = 62; stress = 35; darkness = 30;
+                    followers = 500166; daypart = 2; time_pend = 1;
                     break;
                 case 14:
                     // Welcome To My Religion: a quinta live de conspiracao ja
@@ -10032,6 +10426,29 @@ int main(void)
                     jn_scroll = 0;
                     draw_jine();
                     break;
+                }
+                break;
+            }
+            if (ng_on) {
+                if (fim_dlg && (k & KEY_TOUCH)) {
+                    touchPosition tp;
+                    touchRead(&tp);
+                    if (tp.px >= FDLG_BX && tp.px < FDLG_BX + FDLG_BW &&
+                        tp.py >= FDLG_BY && tp.py < FDLG_BY + 16) {
+                        sfx(SND_UI_CONFIRM);
+                        ng_on = 0; fim_dlg = 0; jn_duplo = 0;
+                        bleed = 0; ng_cs = -1; ng_fever = 0;
+                        enter_gameover(FIM_YARISUTE);
+                    }
+                    break;
+                }
+                if (ng_opc >= 0 && (k & KEY_TOUCH)) {
+                    touchPosition tp;
+                    touchRead(&tp);
+                    int y0 = jn_opc_y0(1) - (jn_duplo ? 192 : 0);
+                    if (tp.py >= y0 && tp.py < y0 + OPC_H &&
+                        tp.px >= OPC_X && tp.px < OPC_X + OPC_W)
+                        ng_escolhe();
                 }
                 break;
             }
@@ -10964,6 +11381,22 @@ int main(void)
             if (k & (KEY_A | KEY_TOUCH)) {
                 sfx(SND_UI_CONFIRM);
                 state = ST_BIOS; t = 0;
+            }
+            break;
+
+        case ST_NGFIM:
+            // Nerdy Girl Overload, do fim dos anos em diante: quem desenha e o
+            // ng_tick, e a tela so responde ao OK da cartela.
+            if (fim_dlg && (k & KEY_TOUCH)) {
+                touchPosition tp;
+                touchRead(&tp);
+                if (tp.px >= FDLG_BX && tp.px < FDLG_BX + FDLG_BW &&
+                    tp.py >= FDLG_BY && tp.py < FDLG_BY + 16) {
+                    sfx(SND_UI_CONFIRM);
+                    ng_on = 0; fim_dlg = 0; jn_duplo = 0;
+                    bleed = 0; ng_cs = -1; ng_fever = 0;
+                    enter_gameover(FIM_YARISUTE);
+                }
             }
             break;
 

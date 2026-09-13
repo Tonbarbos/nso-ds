@@ -75,6 +75,50 @@ const uint16_t *tw_img_pal(int i)
     return s < 0 ? tw_pal_vazia : tw_pal[s];
 }
 
+// --- a motosserra do Nerdy Girl Overload --------------------------------
+// Dezessete quadros de 56x384 com uma paleta so, em nitrofs/chainsaw.dat: os
+// cinco primeiros sao o "idle" e os doze seguintes o "win" do OnFever. Um
+// quadro tem 21 KB; a dez quadros por segundo isso e menos do que a animacao da
+// live ja le do cartao, entao ele vem de la a cada troca em vez de morar na RAM.
+#define CS_HDR  12
+static uint8_t cs_pix[CHAINSAW_W * CHAINSAW_H] __attribute__((aligned(4)));
+static int cs_qual = -1;
+
+int chainsaw_pal(uint16_t *pal)
+{
+    FILE *f = fs_mount() ? fopen("chainsaw.dat", "rb") : NULL;
+    if (!f) return 0;
+    uint8_t h[CS_HDR];
+    int ok = 0;
+    if (fread(h, 1, CS_HDR, f) == CS_HDR && h[0] == 'C' && h[1] == 'H' &&
+        h[2] == 'S' && h[3] == 'W') {
+        int nc = h[10] | (h[11] << 8);
+        if (nc > 64) nc = 64;
+        ok = (fread(pal, 2, nc, f) == (size_t)nc);
+    }
+    fclose(f);
+    return ok;
+}
+
+const uint8_t *chainsaw_img(int i)
+{
+    if (i < 0 || i >= CHAINSAW_N) i = 0;
+    if (cs_qual == i) return cs_pix;
+    FILE *f = fs_mount() ? fopen("chainsaw.dat", "rb") : NULL;
+    if (!f) return cs_pix;
+    uint8_t h[CS_HDR];
+    if (fread(h, 1, CS_HDR, f) == CS_HDR) {
+        long nc = h[10] | (h[11] << 8);
+        long off = CS_HDR + nc * 2 + (long)i * (CHAINSAW_W * CHAINSAW_H);
+        if (fseek(f, off, SEEK_SET) == 0 &&
+            fread(cs_pix, 1, CHAINSAW_W * CHAINSAW_H, f) ==
+                CHAINSAW_W * CHAINSAW_H)
+            cs_qual = i;
+    }
+    fclose(f);
+    return cs_pix;
+}
+
 // --- a figura do Welcome To My Religion ---------------------------------
 // O desenho a giz de cera que o Ending_kyouso_haishin abre no visualizador de
 // imagens, MAXIMIZADO. E uma tela inteira - 48 KB - para os ultimos quinze

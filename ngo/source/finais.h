@@ -8,6 +8,10 @@
 #define N_INRAN 2   /* Ending_Lust: as duas falas dela */
 #define N_SUI 10     /* There Are No Angels: 6 de manha, 4 a noite */
 #define N_GEDATSU 10  /* ChipGet_Imbouron_6: a conversa da iluminacao */
+#define N_YARI 10    /* Nerdy Girl Overload: 3 antes da noite, 7 depois */
+#define YARI_NOITE 3 /* dali em diante e a despedida */
+#define YARI_OP1   7 /* a fala que pede a primeira resposta */
+#define YARI_OP2   8 /* e a segunda */
 #define N_NORM 11    /* Utopian Parody: 3 de manha, 8 a noite */
 #define NORM_NOITE 3 /* dali em diante e a cena da noite */
 #define NORM_PERG  6 /* a fala que faz a pergunta do trauma */
@@ -53,6 +57,8 @@ extern const char *const fim_midoku[N_MIDOKU];
 extern const char *const fim_inran[N_INRAN];
 extern const char *const fim_sui[N_SUI];
 extern const char *const fim_gedatsu[N_GEDATSU];
+extern const char *const fim_yari[N_YARI];
+extern const char *const fim_yari_op[2];
 extern const char *const fim_norm[N_NORM];
 extern const char *const fim_norm_op[N_NORM_OP];
 extern const char *const fim_carta[N_CARTA];

@@ -15,6 +15,15 @@ typedef struct {
 extern const anim_t ame_anims[N_ANIM];
 /* O quadro base do humor atual, lido de nitrofs/animbase.dat. */
 const uint8_t *anim_base(int i);
+/* A motosserra do Nerdy Girl Overload, de nitrofs/chainsaw.dat. Dezessete
+   quadros de 53x324 com UMA paleta: 0..4 o idle, 5..16 o fever. O ponteiro vale
+   ate a proxima chamada. */
+#define CHAINSAW_W   56
+#define CHAINSAW_H  384
+#define CHAINSAW_N   17
+#define CHAINSAW_FEVER 5          /* dali em diante e a animacao do OnFever */
+int chainsaw_pal(uint16_t *pal);
+const uint8_t *chainsaw_img(int i);
 /* A figura do Welcome To My Religion, de nitrofs/kyouso.img: 256x192 ja
    deitada sobre o branco, com a paleta dela. Devolve 0 se o arquivo faltar. */
 int kyouso_img(uint8_t *dst, uint16_t *pal);
