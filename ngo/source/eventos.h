@@ -1,6 +1,9 @@
 #pragma once
 #include <stdint.h>
 #define N_EVENTO 31
+/* Event_Jisatumisui: a terceira resposta dele e o Blazing Hell. */
+#define EV_JISATU 24
+#define EV_JISATU_OK 2   /* qual das tres respostas chama o final */
 #define EV_N_FALA 130
 #define EV_N_OPC 84
 

@@ -938,6 +938,10 @@ static int ev_t = 0;
 static int ev_opc = -1;          /* primeira opcao no ar, -1 = nenhuma */
 static int ev_pend = -1;         /* a fala dela depois da escolha */
 static uint8_t ev_visto[(N_EVENTO + 7) / 8];   /* nao repete na mesma partida */
+/* Qual conversa avulsa sai na proxima virada de periodo, sem passar pelo
+   sorteio. E o que arma o save de teste do Blazing Hell: o evento dele depende
+   de sorte, e a wiki o chama de um dos dois feitos que dependem disso. */
+static int ev_forcado = -1;
 static int ky_perg = -1;         /* qual pergunta esta no ar: 0, 1, 2 */
 static int ky_q = 0;             /* quantas ja foram feitas */
 static int ky_certo = 0;         /* qual das opcoes e a correta */
@@ -1476,6 +1480,8 @@ static void enter_tweet(void);
 #define JK_GEDAT  24   /* ChipGet_Imbouron_6: jn_txt e o indice em fim_gedatsu */
 #define JK_YARI   25   /* Ending_Yarisute: jn_txt e o indice em fim_yari */
 #define JK_YOPC   26   /* a resposta dele: jn_txt e o indice em fim_yari_op */
+#define JK_JIKKA  27   /* Ending_Jikka: jn_txt e o indice em fim_jikka */
+#define JK_JISATU 28   /* Blazing Hell: jn_txt e o indice em fim_jisatu */
 
 static const int TM_MAX[N_STATS] = { 0, 100, 120, 100 };
 /* O teto do estresse e 100 ate ela estourar; ai o jogo o sobe para 120
@@ -3400,6 +3406,220 @@ static void tl_abre(const uint16_t *src, int x, int w, int serra)
     tw_palette(pal_ng, -1);
 }
 
+/* --- Ending_Jisatu (Blazing Hell) --------------------------------------
+   O unico final que NAO termina. Ele nasce de uma conversa avulsa - o
+   Event_Jisatumisui, que ja estava no port, sorteado com a escuridao acima de
+   60 - e so a TERCEIRA resposta ("Okay.") o dispara; as outras duas sao saidas
+   inofensivas que ate tiram um ponto de estresse.
+
+   A tela azul aparece de verdade e conta como conquista, mas o clique devolve o
+   jogador a mesma partida: no original isso e uma excecao dentro do
+   EndingManager, aqui e uma segunda saida do ST_GAMEOVER. Depois vem a volta,
+   com a webcam MAXIMIZADA, nove falas e o dia sendo pulado. */
+#define BZ_FALA   66             /* Constants.FAST entre as duas despedidas */
+#define BZ_ANTES  90             /* 1,5 s da volta ate a primeira fala */
+#define BZ_FIM   132             /* Constants.MIDDLE: da ultima fala a tela azul */
+static int bz_on = 0, bz_fase = 0, bz_f = 0, bz_t = 0;
+/* A webcam maximizada. Ela fica MAIOR, e so: nada dela pode sair do quadro.
+   Medido no proprio quadro do port, o cabelo vai de y=23 a y=191 - ou seja, ja
+   encosta na borda de baixo - e de x=73 a x=185. O maior recorte 4:3 que
+   preserva isso e 224x168 com a base rente, o que da 1,14x. A primeira versao
+   usava 1,6x e cortava o topo da cabeca e as pontas das maria-chiquinhas.
+   Com 224/256 e 168/192 a conta ainda e exata (7/8), entao nao ha distorcao. */
+static int bz_zoom = 0;
+#define BZ_CW 224
+#define BZ_CH 168
+#define BZ_CX ((256 - BZ_CW) / 2)
+#define BZ_CY (192 - BZ_CH)
+static int bz_af = 0, bz_ak = -1;
+
+/* Compoe o quadro da webcam num buffer livre e amplia dali para a tela de cima.
+   O buffer e o do Poketter, que nesta cena nao esta no ar. */
+static void bz_tela(void)
+{
+    const anim_t *a = &ame_anims[anim_i];
+    int want = -1;
+    for (int i = 0; i < a->n_keys; i++) {
+        if (a->keys[i].frame > bz_af) break;
+        want = i;
+    }
+    if (++bz_af >= a->len) { bz_af = 0; bz_ak = -1; }
+    if (want < 0 || want == bz_ak) return;
+    bz_ak = want;
+    memcpy(tw_top, anim_base(anim_i), 256 * 192);
+    uint8_t p = a->keys[want].patch;
+    if (p != ANIM_BASE && p < a->n_patches) {
+        const patch_t *q = &a->patches[p];
+        for (int r = 0; r < q->h; r++)
+            memcpy(tw_top + (q->y + r) * 256 + q->x, q->pix + r * q->w, q->w);
+    }
+    for (int y = 0; y < 192; y++) {
+        const uint8_t *l = tw_top + (BZ_CY + y * BZ_CH / 192) * 256 + BZ_CX;
+        uint8_t *d = mt_buf + y * 256;
+        for (int x = 0; x < 256; x++) d[x] = l[x * BZ_CW / 256];
+    }
+    mt_pend = 1;
+}
+
+/* A terceira resposta foi escolhida: faltam duas falas e entao a tela azul. */
+static void bz_comeca(void)
+{
+    bz_on = 1; bz_fase = 0; bz_f = 0; bz_t = 0;
+    bz_zoom = 0; bz_af = 0; bz_ak = -1;
+}
+
+/* O clique na tela azul: o jogo VOLTA. */
+static void bz_volta(void)
+{
+    fim_atual = -1;              /* a partida continua */
+    bz_fase = 2; bz_f = JISATU_VOLTA; bz_t = 0;
+    bz_zoom = 1; bz_af = 0; bz_ak = -1;
+    rot_atalhos = 0;             /* SetShortcutState(false) */
+    // PlayAnim("stream_ame_smile"): o idle feliz, e a janela da webcam
+    // MAXIMIZADA - que no port e a tela de cima ampliada.
+    anim_set(1);
+    set_top_pal(ame_anims[anim_i].pal);
+    bz_tela();
+    dt_pal = pal_bottom;
+    dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
+    state = ST_DESKTOP; t = 0;
+    dirty = 1;
+}
+
+static void bz_tick(void)
+{
+    if (!bz_on) return;
+    if (bz_zoom) bz_tela();
+    bz_t++;
+    if (bz_fase == 0) {
+        // A primeira resposta dela e postada pelo proprio ev_tick; estas duas
+        // sao as que faltavam.
+        if (ev_on) { bz_t = 0; return; }
+        if (bz_t < BZ_FALA && !jn_pula) return;
+        bz_t = 0;
+        jn_add(0, JK_JISATU, bz_f, 0, 0);
+        sfx(SND_JINE_RECEIVE);
+        jn_scroll = 0;
+        if (state == ST_JINE) draw_jine();
+        else { jn_sumaho(); dirty = 1; }
+        // A ultima fala precisa de um respiro: chamar a tela azul no MESMO
+        // quadro em que ela e postada nao deixa ninguem le-la.
+        if (++bz_f >= JISATU_VOLTA) { bz_fase = 4; bz_t = 0; }
+        return;
+    }
+    if (bz_fase == 4) {
+        if (bz_t < BZ_FIM) return;
+        bz_fase = 1;
+        // AchievementStatsUpdater + CallEnding: a tela azul, com o nome e o som
+        // de sempre. O bz_on e que diz ao ST_GAMEOVER que este final tem uma
+        // segunda saida.
+        enter_gameover(FIM_JISATU);
+        return;
+    }
+    if (bz_fase == 1) return;    /* esperando o clique na tela azul */
+    if (bz_fase == 2) {
+        if (bz_f == JISATU_VOLTA && bz_t < BZ_ANTES) return;
+        const char *t2 = fim_jisatu[bz_f];
+        if (bz_t < jn_espera(t2) && !jn_pula) return;
+        bz_t = 0;
+        jn_add(0, JK_JISATU, bz_f, 0, 0);
+        sfx(SND_JINE_RECEIVE);
+        jn_scroll = 0;
+        // Com a conversa fechada cada fala vira notificacao no canto, como
+        // qualquer mensagem dela. Sao NOVE e a bandeja guarda quatro, entao a
+        // mais velha cai fora - no original elas tambem vao se empilhando
+        // enquanto a webcam fica maximizada.
+        if (state != ST_JINE && !jn_topo) {
+            if (n_toast >= 4) {
+                for (int i = 1; i < 4; i++) {
+                    toast_chip[i - 1] = toast_chip[i];
+                    toast_txt[i - 1] = toast_txt[i];
+                }
+                n_toast = 3;
+            }
+            toast_chip[n_toast] = 0;
+            toast_txt[n_toast++] = t2;
+        }
+        if (state == ST_JINE) draw_jine();
+        else dirty = 1;
+        if (++bz_f >= N_JISATU) {
+            // AddTimePassingNotifier(3): o periodo vai para o fim do dia, entao
+            // o que aparece e o "Go to Tomorrow" - o dia corrente e pulado.
+            time_pend = 3 - daypart;
+            if (time_pend < 1) time_pend = 3;
+            bz_fase = 3; bz_on = 0;
+        }
+        return;
+    }
+}
+
+/* --- Ending_Jikka (So Close Yet So Far) --------------------------------
+   A noite do dia 10 com menos de dez mil seguidores: a monetizacao nao saiu, o
+   aluguel nao fecha e ela volta para a casa dos pais. E o final mais curto do
+   jogo - duas falas, a cadeira vazia e a cartela -, e no original dura seis
+   segundos. O jogo avisa dois dias antes, no dia 8, com o susto do aluguel. */
+#define JIK_SAIDA 240            /* ela se levanta e sai do quarto */
+#define JIK_SAIU  132            /* Constants.MIDDLE, da saida ate a cartela */
+static int jk_on = 0, jk_f = 0, jk_t = 0, jk_fase = 0;
+
+static void jk_comeca(void)
+{
+    rot_on = 0;
+    rot_atalhos = 0;             /* SetShortcutState(false) */
+    n_toast = 0;
+    fim_atual = FIM_JIKKA;
+    fim_dlg = 0;
+    jk_on = 1; jk_f = 0; jk_t = 0; jk_fase = 0;
+    // Se alguma conversa avulsa ainda estiver no ar, ela sai: a cena e
+    // exclusiva, e as opcoes dela roubariam o toque da cartela.
+    ev_on = 0; ev_opc = -1; ev_pend = -1; ev_i = -1; jn_resv = 0;
+    bgm_outra("bgm_kenjo.raw");  /* BGM_ending_kenjo */
+    state = ST_JINE; t = 0;
+    jn_pal_load();
+    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+    jn_scroll = 0;
+    draw_jine();
+}
+
+static void jk_tick(void)
+{
+    if (!jk_on) return;
+    jk_t++;
+    if (jk_f < N_JIKKA) {
+        int espera = jn_espera(fim_jikka[jk_f]);
+        if (jk_t < espera && !jn_pula) return;
+        jk_t = 0;
+        jn_add(0, JK_JIKKA, jk_f, 0, 0);
+        sfx(SND_JINE_RECEIVE);
+        jn_scroll = 0;
+        draw_jine();
+        if (++jk_f >= N_JIKKA) {
+            // SetBaseAnim("stream_ame_out_a"): ela se levanta e sai. O clipe
+            // TEM de ser tocado quadro a quadro - chamar o live_cadeira_vazia
+            // direto aqui so abria a vista e deixava ela sentada, porque o
+            // live_open ainda nao tinha assentado quando o unico passo rodou.
+            live_open();
+            live_set_clip(CLIP_STREAM_AME_OUT_A, 0);
+            live_af = 0; live_ak = -1;
+            jk_fase = 1; jk_t = 0;
+        }
+        return;
+    }
+    if (jk_fase == 1) {
+        live_clip_passo();
+        if (jk_t < JIK_SAIDA) return;
+        // Passada a saida, a cadeira fica vazia e assim continua.
+        live_cadeira_vazia();
+        jk_fase = 2; jk_t = 0;
+        return;
+    }
+    if (jk_t >= JIK_SAIU && !fim_dlg) {
+        fim_dlg = 1;
+        draw_fim_dlg(jn_buf);
+        jn_pend = 1;
+    }
+}
+
 /* --- Ending_Yarisute (Nerdy Girl Overload) ------------------------------
    Dia 30 com meio milhao de seguidores e o amor abaixo de 80. A agencia MUUU
    leva a KAngel, e o que sobra do p-chan e ver pela linha do tempo o namorado
@@ -4162,6 +4382,12 @@ static void ev_talvez(void)
     // depois. Sem isto a conversa avulsa caia dentro do final.
     if (ev_on || rot_on || fim_atual >= 0 || fim_pend >= 0 || fim_a_vista())
         return;
+    if (ev_forcado >= 0) {
+        ev_i = ev_forcado; ev_forcado = -1;
+        ev_visto[ev_i >> 3] |= (uint8_t)(1 << (ev_i & 7));
+        ev_on = 1; ev_f = 0; ev_t = 0; ev_opc = -1; ev_pend = -1;
+        return;
+    }
     if (rand() % EV_CHANCE) return;
     int cand[N_EVENTO], n = 0;
     for (int i = 0; i < N_EVENTO; i++)
@@ -5133,6 +5359,8 @@ static const char *jn_text(int r)
     if (jn_kind[r] == JK_GEDAT)  return fim_gedatsu[jn_txt[r]];
     if (jn_kind[r] == JK_YARI)   return fim_yari[jn_txt[r]];
     if (jn_kind[r] == JK_YOPC)   return fim_yari_op[jn_txt[r]];
+    if (jn_kind[r] == JK_JIKKA)  return fim_jikka[jn_txt[r]];
+    if (jn_kind[r] == JK_JISATU) return fim_jisatu[jn_txt[r]];
     if (jn_kind[r] == JK_QUIZ) {
         int p = jn_txt[r] >> 5, v = jn_txt[r] & 31;
         if (p == 0) return places[v].nome;
@@ -7781,6 +8009,9 @@ static int go_icone(void)
 static void go_avancar(void)
 {
     if (time_pend <= 0) return;
+    // Passado o dia, a webcam volta ao tamanho normal: a maximizacao valia so
+    // para a volta do Blazing Hell.
+    if (bz_zoom) { bz_zoom = 0; anim_k = -1; }
     sfx(SND_UI_CONFIRM);
     tl_from = day;
     daypart += time_pend;
@@ -7835,6 +8066,14 @@ static void go_avancar(void)
     // chooseMaturo: no dia 30 o jogo escolhe um final por uma escada de
     // condicoes. So dois ramos existem por enquanto - o Needy e o Catastrophe,
     // que e o "else" dela; os outros sete caem no Catastrophe junto.
+    // FetchScenarioEvent, case 10: a noite do dia 10 com menos de dez mil
+    // seguidores e o So Close Yet So Far. Tem de vir ANTES da escada do dia 30,
+    // e do anoitecer, porque e um final de dia fixo.
+    if (day == 10 && daypart == 2 && followers < 10000 &&
+        fim_atual < 0 && fim_pend < 0) {
+        fim_pend = FIM_JIKKA;
+        return;
+    }
     if (day >= 30 && fim_atual < 0 && fim_pend < 0) {
         // A ordem do chooseMaturo, nos ramos que existem: 500 mil seguidores
         // com o amor em 80 e o Utopian Parody; depois os dois status altos e o
@@ -8922,6 +9161,10 @@ static int fim_a_vista(void)
     int d = day, dp = daypart + time_pend;
     while (dp >= 3) { dp -= 3; d++; }
     if (d >= 30) return 1;
+    // So Close Yet So Far: a noite do dia 10 sem os dez mil seguidores. Sem
+    // esta linha o sorteio de conversa avulsa entrava JUNTO com o final - as
+    // opcoes dele ficavam por cima da cena e comiam o toque na cartela.
+    if (d == 10 && dp == 2 && followers < 10000) return 1;
     return dp == 2 && (affection >= 120 || darkness == 0);
 }
 
@@ -9807,6 +10050,7 @@ int main(void)
             else if (q == FIM_SUCIDE)    su_comeca();
             else if (q == FIM_NORMAL)    nm_comeca();
             else if (q == FIM_YARISUTE)  ng_comeca();
+            else if (q == FIM_JIKKA)     jk_comeca();
         }
         // DelaySkippable: o toque MANTIDO adianta a espera da fala, em qualquer
         // cena de fala corrida. Sem ele a conta do original - 7,2 quadros por
@@ -9834,6 +10078,8 @@ int main(void)
         gd_tick();
         kg_tick();
         ng_tick();
+        jk_tick();
+        bz_tick();
         if (psy_glow > 0) {
             psy_glow--;
             // A tela de baixo sempre sabe qual e a paleta dela; a de cima so
@@ -9888,7 +10134,8 @@ int main(void)
                 memset(ev_visto, 0, sizeof ev_visto);
                 if (tilt) tilt_set(0);   /* a proxima run comeca reta */
                 bd_on = ov_on = hl_on = nd_on = ig_n = nt_on = wk_on = 0;
-                su_on = av_on = nm_on = ym_on = kg_on = ng_on = 0;
+                su_on = av_on = nm_on = ym_on = kg_on = ng_on = jk_on = 0;
+                bz_on = 0; bz_zoom = 0;
                 ng_opc = -1; bleed = 0; tl_on = tl_serra = 0;
                 gedatsu = kakusei = gd_on = 0;
                 ig_on = 0; bm_on = 0; stress_teto = 100;
@@ -10031,6 +10278,21 @@ int main(void)
                     // para o save cair na variacao COM pergunta; jogando de
                     // verdade quem escreve e o Event_LongLine.
                     nm_trauma = 2;            /* "When you were bullied at school" */
+                    break;
+                case 17:
+                    // Blazing Hell: a escuridao alta poe o Event_Jisatumisui na
+                    // roda, e o ev_forcado garante que seja ELE a sair - senao
+                    // o teste dependeria do mesmo sorteio que o jogador enfrenta.
+                    affection = 60; stress = 70; darkness = 100;
+                    followers = 120000; daypart = 1; time_pend = 1;
+                    ev_forcado = EV_JISATU;
+                    break;
+                case 16:
+                    // So Close Yet So Far: o dia 10 sem ter chegado aos dez mil
+                    // seguidores. O save entra no dia 10 de TARDE - quem dispara
+                    // e o anoitecer, e por isso o time_pend fica valendo um.
+                    affection = 45; stress = 30; darkness = 20;
+                    followers = 4200; daypart = 1; time_pend = 1;
                     break;
                 case 15:
                     // Nerdy Girl Overload: dia 30 com meio milhao de seguidores
@@ -10477,7 +10739,15 @@ int main(void)
             // quadro DIRETO na tela de cima, todo quadro. No Ending_Needy a
             // conversa e a tela de cima, e a webcam por cima dela era o
             // flicker - o draw_jine so repunha a conversa a cada 4 quadros.
-            if (!mail_fase && !ov_on && !bd_on && !jn_duplo) anim_tick();
+            // O jk_on entra pelo mesmo motivo do bd_on: no So Close Yet So Far
+            // quem manda na tela de cima e o clipe da saida dela, e o anim_tick
+            // escrevia a webcam por cima - a cadeira nunca ficava vazia.
+            // O bz_zoom pelo mesmo motivo: com a webcam ampliada os dois
+            // desenhavam alternado e ela piscava entre os dois tamanhos assim
+            // que o jogador abria o JINE.
+            if (!mail_fase && !ov_on && !bd_on && !jk_on && !bz_zoom &&
+                !jn_duplo)
+                anim_tick();
             {
                 // O verde do jogador. Enquanto ha resposta a escolher ele
                 // respira: mexe so na entrada da paleta, que o DS troca de
@@ -10531,9 +10801,27 @@ int main(void)
                     ev_opc = -1; jn_resv = 0; ev_t = 0;
                     ev_pend = (ev_pos[esc] != 65535) ? (int)ev_pos[esc] : -1;
                     if (ev_pend < 0) ev_on = 0;
+                    // Event_Jisatumisui: a terceira resposta ("Okay.") e o
+                    // Blazing Hell. As outras duas seguem como conversa
+                    // qualquer - no original elas ate tiram estresse.
+                    if (ev_i == EV_JISATU && b == EV_JISATU_OK) bz_comeca();
                     jn_scroll = 0;
                     draw_jine();
                     break;
+                }
+                break;
+            }
+            if (jk_on) {
+                // A cena inteira e automatica: a tela so responde ao OK.
+                if (fim_dlg && (k & KEY_TOUCH)) {
+                    touchPosition tp;
+                    touchRead(&tp);
+                    if (tp.px >= FDLG_BX && tp.px < FDLG_BX + FDLG_BW &&
+                        tp.py >= FDLG_BY && tp.py < FDLG_BY + 16) {
+                        sfx(SND_UI_CONFIRM);
+                        jk_on = 0; fim_dlg = 0;
+                        enter_gameover(FIM_JIKKA);
+                    }
                 }
                 break;
             }
@@ -11488,6 +11776,10 @@ int main(void)
             // "Press Anywhere to Proceed" do original.
             if (k & (KEY_A | KEY_TOUCH)) {
                 sfx(SND_UI_CONFIRM);
+                // Blazing Hell: o unico que NAO termina. O EndingManager do
+                // original abre a excecao aqui - nem chega a pre-carregar a
+                // volta ao titulo - e o clique devolve o jogador a partida.
+                if (bz_on) { bz_volta(); break; }
                 state = ST_BIOS; t = 0;
             }
             break;
@@ -11871,7 +12163,11 @@ int main(void)
             // clipe todo quadro - as duas animacoes brigando pela mesma tela.
             // Os outros finais escapavam disso por fazerem a saida dentro do
             // JINE, que ja exclui o anim_tick.
-            if (!jn_topo && !mail_fase && !ov_on && !av_on) anim_tick();
+            // Com a webcam maximizada quem desenha a tela de cima e o
+            // bz_tela: o anim_tick escreve os retalhos DIRETO nela e o quadro
+            // ampliado durava um frame.
+            if (!jn_topo && !mail_fase && !ov_on && !av_on && !bz_zoom)
+                anim_tick();
             if (k & KEY_START) { go_avancar(); break; }
             bgm_desktop();   // Event_CheckBGM: a faixa acompanha dia e seguidores
             tm_flush();      // chegou no desktop: pode revelar

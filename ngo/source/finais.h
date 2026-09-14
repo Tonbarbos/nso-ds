@@ -8,6 +8,9 @@
 #define N_INRAN 2   /* Ending_Lust: as duas falas dela */
 #define N_SUI 10     /* There Are No Angels: 6 de manha, 4 a noite */
 #define N_GEDATSU 10  /* ChipGet_Imbouron_6: a conversa da iluminacao */
+#define N_JIKKA 2   /* So Close Yet So Far: so isto */
+#define N_JISATU 11  /* Blazing Hell: 2 de despedida + 9 da volta */
+#define JISATU_VOLTA 2 /* dali em diante e o Event_Rentan_Comeback */
 #define N_YARI 10    /* Nerdy Girl Overload: 3 antes da noite, 7 depois */
 #define YARI_NOITE 3 /* dali em diante e a despedida */
 #define YARI_OP1   7 /* a fala que pede a primeira resposta */
@@ -57,6 +60,8 @@ extern const char *const fim_midoku[N_MIDOKU];
 extern const char *const fim_inran[N_INRAN];
 extern const char *const fim_sui[N_SUI];
 extern const char *const fim_gedatsu[N_GEDATSU];
+extern const char *const fim_jikka[N_JIKKA];
+extern const char *const fim_jisatu[N_JISATU];
 extern const char *const fim_yari[N_YARI];
 extern const char *const fim_yari_op[2];
 extern const char *const fim_norm[N_NORM];
