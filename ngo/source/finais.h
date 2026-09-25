@@ -8,6 +8,12 @@
 #define N_INRAN 2   /* Ending_Lust: as duas falas dela */
 #define N_SUI 10     /* There Are No Angels: 6 de manha, 4 a noite */
 #define N_GEDATSU 10  /* ChipGet_Imbouron_6: a conversa da iluminacao */
+#define N_MVJINE 3  /* Event_MV_koukai: o lancamento do clipe */
+#define N_META 13    /* Rainbow Girl: as falas, em ordem */
+#define META_OP1   3 /* depois desta fala vem o primeiro botao */
+#define META_OP2   7 /* e o segundo */
+#define META_OP3   9 /* e os DOIS ultimos, que dao no mesmo */
+#define META_MAO  11 /* daqui em diante quem esta na tela e a MAO */
 #define N_JIKKA 2   /* So Close Yet So Far: so isto */
 #define N_JISATU 11  /* Blazing Hell: 2 de despedida + 9 da volta */
 #define JISATU_VOLTA 2 /* dali em diante e o Event_Rentan_Comeback */
@@ -59,7 +65,22 @@ extern const char *const fim_bad_sep;
 extern const char *const fim_midoku[N_MIDOKU];
 extern const char *const fim_inran[N_INRAN];
 extern const char *const fim_sui[N_SUI];
+#define N_HAPPY 7   /* (Un)Happy End World: 6 antes da noite e 1 depois */
+#define HAPPY_NOITE 6
+extern const char *const fim_happy[N_HAPPY];
+#define N_GRAND 4   /* Do You Love Me?: as falas antes da noite */
+extern const char *const fim_grand[N_GRAND];
+extern const char *const hp_ura_seg[3];
+extern const char *const hp_ura_tw[5];
+extern const char *const hp_ura_novo;
+extern const char *const hp_ura_seguir;
+extern const char *const hp_ura_pedido;
+extern const char *const hp_ura_bloq;
 extern const char *const fim_gedatsu[N_GEDATSU];
+extern const char *const mv_jine[N_MVJINE];
+extern const char *const fim_meta[N_META];
+extern const char *const fim_meta_op[4];
+extern const char *const fim_meta_tit;
 extern const char *const fim_jikka[N_JIKKA];
 extern const char *const fim_jisatu[N_JISATU];
 extern const char *const fim_yari[N_YARI];

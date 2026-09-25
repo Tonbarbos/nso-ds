@@ -23,6 +23,29 @@ static int pal_cur = -1;
 static uint8_t  *buf;        /* maior blob comprimido */
 static uint32_t  bufsz;
 
+/* O buffer onde um quadro comprimido e lido do cartao, DIVIDIDO entre a
+ * transformacao (bank.dat) e a live (live.dat). Os dois leem e descomprimem
+ * na hora para o frame_buf - nada fica guardado nele entre um quadro e outro -
+ * e nunca rodam ao mesmo tempo. Separados, eram 34 KB + 45 KB de heap; e a
+ * heap do DS tinha 60 KB livres quando a primeira live da partida abria, que
+ * pedia 63 KB: a live abria pela metade e o jogo travava (2026-09-23).
+ *
+ * Quem cresce e o que pede mais: devolve o antigo e pede o maior. Por isso
+ * quem usa pede de novo a cada quadro (scratch_para), em vez de guardar o
+ * ponteiro. */
+static uint8_t  *scratch;
+static uint32_t  scratch_sz;
+
+static uint8_t *scratch_para(uint32_t need)
+{
+    need = (need + 3) & ~3u;
+    if (need <= scratch_sz) return scratch;
+    free(scratch);
+    scratch = (uint8_t *)malloc(need);
+    scratch_sz = scratch ? need : 0;
+    return scratch;
+}
+
 int bank_open(void)
 {
     uint32_t hdr[4];
@@ -45,7 +68,7 @@ int bank_open(void)
     bufsz = 0;
     for (uint32_t i = 0; i < n_frames; i++)
         if (blob_idx[i * 2 + 1] > bufsz) bufsz = blob_idx[i * 2 + 1];
-    buf = (uint8_t *)malloc((bufsz + 3) & ~3u);
+    buf = scratch_para(bufsz);
     if (!buf) { bank_close(); return 0; }
     return 1;
 }
@@ -62,6 +85,8 @@ static uint8_t frame_buf[256 * 192] __attribute__((aligned(4)));
 void bank_prepare(int frame)
 {
     if (!fh || frame < 0 || (uint32_t)frame >= n_frames) return;
+    buf = scratch_para(bufsz);          /* a live pode te-lo trocado */
+    if (!buf) return;
     fseek(fh, (long)blob_idx[frame * 2], SEEK_SET);
     fread(buf, 1, blob_idx[frame * 2 + 1], fh);
     decompress(buf, frame_buf, RLE);
@@ -84,7 +109,7 @@ void bank_close(void)
 {
     if (fh) { fclose(fh); fh = NULL; }
     free(blob_idx); blob_idx = NULL;
-    free(buf);   buf   = NULL;
+    buf = NULL;                          /* o scratch e dividido: fica */
     pal_cur = -1;
 }
 
@@ -97,7 +122,7 @@ static FILE *lfh;
 static uint32_t l_frames, l_clips, l_pal_off;
 static uint32_t *l_idx;
 static uint16_t *l_clip, *l_key;
-static uint8_t  *l_buf;
+static uint32_t  l_big;            /* o maior quadro da live: o scratch cobre */
 // A paleta de cada quadro fica no arquivo e e lida na hora. Guardar as 833 na
 // RAM custava 426 KB - com a live inteira empacotada isso passou do que sobra
 // dos 4 MB, e o live_open() falhava calado, deixando a tela de cima preta.
@@ -118,9 +143,17 @@ int live_open(void)
     l_frames = h[1];
     l_clips  = h[2];
     l_idx  = (uint32_t *)malloc(l_frames * 8);
-    l_clip = (uint16_t *)malloc(l_clips * 8);
-    if (!l_idx || !l_clip) return 0;
+    if (!l_idx) goto falha;
     fread(l_idx, 8, l_frames, lfh);
+    {
+        uint32_t big = 0;
+        for (uint32_t i = 0; i < l_frames; i++)
+            if (l_idx[i * 2 + 1] > big) big = l_idx[i * 2 + 1];
+        l_big = big;
+        if (!scratch_para(big)) goto falha;
+    }
+    l_clip = (uint16_t *)malloc(l_clips * 8);
+    if (!l_clip) goto falha;
     l_pal_off = h[3];
     l_pal_cur = -1;
     fseek(lfh, (long)h[4], SEEK_SET);
@@ -129,15 +162,20 @@ int live_open(void)
     uint32_t nk = 0;
     for (uint32_t i = 0; i < l_clips; i++) nk += l_clip[i * 4 + 1];
     l_key = (uint16_t *)malloc(nk * 4);
-    if (!l_key) return 0;
+    if (!l_key) goto falha;
     fseek(lfh, (long)h[5], SEEK_SET);
     fread(l_key, 4, nk, lfh);
+    return 1;
 
-    uint32_t big = 0;
-    for (uint32_t i = 0; i < l_frames; i++)
-        if (l_idx[i * 2 + 1] > big) big = l_idx[i * 2 + 1];
-    l_buf = (uint8_t *)malloc((big + 3) & ~3u);
-    return l_buf != NULL;
+falha:
+    // Sem memoria a live fica sem imagem, mas nao pela metade: meio aberta, o
+    // live_prepare lia do cartao para um ponteiro nulo e escrevia por cima do
+    // codigo do jogo.
+    free(l_idx); l_idx = NULL;
+    free(l_clip); l_clip = NULL;
+    free(l_key); l_key = NULL;
+    fclose(lfh); lfh = NULL;
+    return 0;
 }
 
 int live_clip_nkeys(int clip)
@@ -166,9 +204,11 @@ void live_clip_key(int clip, int i, int *tick, int *frame)
 void live_prepare(int frame)
 {
     if (!lfh || frame < 0 || (uint32_t)frame >= l_frames) return;
+    uint8_t *lb = scratch_para(l_big);
+    if (!lb) return;
     fseek(lfh, (long)l_idx[frame * 2], SEEK_SET);
-    fread(l_buf, 1, l_idx[frame * 2 + 1], lfh);
-    decompress(l_buf, frame_buf, RLE);
+    fread(lb, 1, l_idx[frame * 2 + 1], lfh);
+    decompress(lb, frame_buf, RLE);
 }
 
 const uint16_t *live_frame_pal(int frame)

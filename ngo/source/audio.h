@@ -12,5 +12,14 @@ extern volatile int bgm_warp;   /* 0 = limpa, 255 = totalmente distorcida */
 /* A banda de 1 a 2 kHz que o Magic Paper deixa ligada ate o proximo
    ResetShader - dormir, ou o fim da live de um final. */
 extern volatile int bgm_band;
+extern volatile int bgm_band_q;   /* ressonancia da banda: 0..2 = Q 5..7 */
+extern const char *bgm_atual;
+/* O mixer do ShaderAudioFader: velocidade e tom em /256 (256 = 1x), distorcao
+   0..256, eco em ms com realimentacao, seco e molhado em /256, passa-alta em Hz
+   (0 = desligado). Chamado a cada quadro por quem anima o efeito. */
+/* O espaco da linha de atraso do eco: emprestado, nunca da heap. */
+void audio_fx_mem(void *buf, int bytes);
+void audio_fx(int vel, int ps, int dist, int eco_ms, int eco_fb, int eco_dry,
+              int eco_wet, int hp_hz);   /* a faixa no ar, para as sondas de teste */
 int  audio_ok(void);
 long audio_bytes(void);

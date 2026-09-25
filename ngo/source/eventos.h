@@ -1,11 +1,13 @@
 #pragma once
 #include <stdint.h>
-#define N_EVENTO 31
+#define N_EVENTO 32
 /* Event_Jisatumisui: a terceira resposta dele e o Blazing Hell. */
-#define EV_JISATU 24
+#define EV_MVREC 30   /* Event_MV_shuroku: dia 27, 500 mil seguidores */
+#define EV_JIKKA 31   /* Scenario_jikka: noite do dia 23, amor 80+ */
+#define EV_JISATU 23
 #define EV_JISATU_OK 2   /* qual das tres respostas chama o final */
-#define EV_N_FALA 130
-#define EV_N_OPC 84
+#define EV_N_FALA 135
+#define EV_N_OPC 85
 
 #define EVP_DIA    0
 #define EVP_F_HI   1
@@ -17,7 +19,8 @@
 #define EVP_SF_HI  7
 #define EVP_YL_HI  8
 #define EVP_META   9
-#define N_EVPOOL 10
+#define EVP_NUNCA  10
+#define N_EVPOOL 11
 
 typedef struct {
     uint8_t pool;

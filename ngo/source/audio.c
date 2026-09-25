@@ -52,21 +52,49 @@ static unsigned warp_ph = 0;
  * 1/256 de amostra para o passa-baixa nao escadear.
  */
 volatile int bgm_band = 0;
-static int bp_lp, bp_hp;
+/* A ressonancia do passa-baixa: 0, 1, 2 = Q 5, 6, 7 (Psyche: 5 + 2w). */
+volatile int bgm_band_q = 0;
+
+/* Os dois filtros do ramo Psyche, como o mixer do Unity os tem: passa-baixa
+ * em 2 kHz com ressonancia, e passa-alta em 1 kHz. Biquads (a forma do
+ * "cookbook" de R. Bristow-Johnson), coeficientes em 1/16384, amostra escalada
+ * x64 dentro do filtro.
+ *
+ * A versao anterior eram dois polos simples, sem ressonancia: a musica saia
+ * larga. MEDIDO no video (transformacao do dia 28, 26:48): 97% da energia na
+ * oitava de 2 kHz; com estes filtros, na simulacao da mesma conta, 87% - e as
+ * variantes mais ingremes testadas ficaram mais longe do original.
+ */
+static const int16_t BQ_LP[3][5] = {
+    { 1228, 2457, 1228, -26177, 14707 },     /* Q 5 */
+    { 1239, 2478, 1239, -26402, 14974 },     /* Q 6 */
+    { 1247, 2493, 1247, -26565, 15168 },     /* Q 7 */
+};
+static const int16_t BQ_HP[5] = { 14075, -28151, 14075, -27571, 12346 };
+static int bq_l[4], bq_h[4];                  /* x1 x2 y1 y2 de cada um */
+
+static inline int bq(const int16_t *c, int *st, int x)
+{
+    int acc = c[0] * x + c[1] * st[0] + c[2] * st[1] - c[3] * st[2] - c[4] * st[3];
+    int y = acc >> 14;
+    st[1] = st[0]; st[0] = x;
+    st[3] = st[2]; st[2] = y;
+    return y;
+}
 
 static void band_block(uint8_t *p, unsigned n)
 {
-    int lp = bp_lp, hp = bp_hp;
+    int q = bgm_band_q;
+    if (q < 0) q = 0;
+    if (q > 2) q = 2;
+    const int16_t *lp = BQ_LP[q];
     for (unsigned i = 0; i < n; i++) {
-        int x = (int)(int8_t)p[i] << 8;
-        lp += (x - lp) >> 1;          /* passa-baixa em ~2 kHz a 22 kHz */
-        hp += (lp - hp) >> 2;         /* o que sobra abaixo de ~1 kHz */
-        int y = ((lp - hp) * 3) >> 8; /* x3: o ganho que a ressonancia daria */
+        int x = (int)(int8_t)p[i] << 6;
+        int y = bq(BQ_HP, bq_h, bq(lp, bq_l, x)) >> 6;
         if (y > 127) y = 127;
         else if (y < -128) y = -128;
         p[i] = (uint8_t)(int8_t)y;
     }
-    bp_lp = lp; bp_hp = hp;
 }
 
 static void warp_block(uint8_t *p, unsigned n)
@@ -90,12 +118,142 @@ static void warp_block(uint8_t *p, unsigned n)
     }
 }
 
+/* O mixer do ShaderAudioFader, na parte que os finais usam: velocidade
+ * (Master_Pitch), distorcao (Dist_Level), deslocador de tom (PS_Pitch), eco
+ * (Echo_*) e passa-alta (Highpass_Cutoff). Os numeros vem prontos do laco
+ * principal (audio_fx); aqui so se aplica, amostra a amostra.
+ *
+ *   velocidade: le o anel a `fx_vel`/256 amostras por amostra de saida - muda
+ *               tom e andamento juntos, como o pitch do grupo do mixer;
+ *   tom:        deslocador por linha de atraso, duas leituras meia janela
+ *               defasadas e cruzadas em triangulo (o andamento nao muda);
+ *   eco:        guardado a meia taxa (11 kHz) para caber os ~0,9 s do OD em
+ *               10 KB. NAO sai da heap: a folga dela e menor que isso - o
+ *               malloc do eco, no remedio do dia 25, deixava a live seguinte
+ *               sem memoria para as tabelas dela, e o jogo travava com a tela
+ *               de cima preta. Quem empresta o espaco e o main.c (audio_fx_mem),
+ *               com um buffer que esta ocioso quando os efeitos tocam.
+ */
+volatile int fx_on = 0;
+static volatile int fx_vel = 256, fx_ps = 256, fx_dist = 0;
+static volatile int fx_eco_n = 0, fx_eco_fb = 0, fx_eco_dry = 256, fx_eco_wet = 0;
+static volatile int fx_hp = 256;             /* coeficiente do passa-alta, /256 */
+static unsigned fx_pos = 0;                  /* fracao da leitura, em 1/256 */
+#define PS_W 1024
+static int8_t ps_hist[PS_W];
+static unsigned ps_w = 0, ps_ph = 0;         /* ps_ph em 1/256 de amostra */
+#define ECO_MAX 10240
+static int8_t *eco_buf = 0;
+static int eco_max = 0;
+static unsigned eco_w = 0, eco_meia = 0;
+
+void audio_fx_mem(void *buf, int bytes)
+{
+    eco_buf = (int8_t *)buf;
+    eco_max = bytes < ECO_MAX ? bytes : ECO_MAX;
+}
+static int hp_x = 0, hp_y = 0;
+
+void audio_fx(int vel, int ps, int dist, int eco_ms, int eco_fb, int eco_dry,
+              int eco_wet, int hp_hz)
+{
+    if (vel < 26) vel = 26;
+    if (vel > 1024) vel = 1024;
+    if (ps < 128) ps = 128;
+    if (ps > 512) ps = 512;                  /* o PitchShifter do Unity vai a 2x */
+    int n = 0;
+    if (eco_wet > 0 && eco_ms > 0 && eco_buf && eco_max > 16) {
+        // o eco comeca agora: a linha de atraso sai limpa (o buffer e
+        // emprestado, e traz o que o dono deixou nele)
+        if (!fx_eco_wet) { memset(eco_buf, 0, eco_max); eco_w = 0; }
+        n = (eco_ms * (BGM_RATE / 2)) / 1000;
+        if (n > eco_max - 1) n = eco_max - 1;
+        if (n < 1) n = 1;
+    }
+    // passa-alta de um polo: a = 1 / (1 + 2 pi fc / fs), em 1/256
+    int hp = 256;
+    if (hp_hz > 20) hp = (256 * BGM_RATE) / (BGM_RATE + (6 * hp_hz * 314) / 300);
+    fx_vel = vel; fx_ps = ps; fx_dist = dist;
+    fx_eco_fb = eco_fb; fx_eco_dry = eco_dry; fx_eco_wet = n ? eco_wet : 0;
+    fx_eco_n = n;
+    fx_hp = hp;
+    fx_on = (vel != 256 || ps != 256 || dist > 0 || fx_eco_wet > 0 || hp < 250);
+}
+
+static inline int satura(int v)
+{
+    return v > 127 ? 127 : (v < -128 ? -128 : v);
+}
+
+/* Tudo menos a velocidade, que mexe na leitura do anel. */
+static void fx_block(uint8_t *p, unsigned n)
+{
+    int dist = fx_dist, ps = fx_ps, en = fx_eco_n, efb = fx_eco_fb;
+    int edry = fx_eco_dry, ewet = fx_eco_wet, hp = fx_hp;
+    for (unsigned i = 0; i < n; i++) {
+        int x = (int8_t)p[i];
+        if (dist) x = satura((x * (256 + dist * 8)) >> 8);
+        if (ps != 256) {
+            ps_hist[ps_w % PS_W] = (int8_t)x;
+            // a leitura escorrega (ps-256)/256 amostra por amostra
+            ps_ph = (ps_ph + (unsigned)(PS_W * 256) - (unsigned)(ps - 256)) % (PS_W * 256);
+            unsigned d1 = ps_ph >> 8, d2 = (d1 + PS_W / 2) % PS_W;
+            int a = (int)ps_hist[(ps_w - d1 + PS_W) % PS_W];
+            int b = (int)ps_hist[(ps_w - d2 + PS_W) % PS_W];
+            // triangulo: peso 1 no meio da janela, 0 nas pontas (onde salta)
+            int g1 = d1 < PS_W / 2 ? d1 : PS_W - d1;
+            x = (a * g1 + b * (PS_W / 2 - g1)) / (PS_W / 2);
+            ps_w++;
+        }
+        if (ewet && eco_buf) {
+            unsigned em = (unsigned)eco_max;
+            unsigned ri = (eco_w + em - (unsigned)en) % em;
+            int e = eco_buf[ri];
+            if (eco_meia & 1) {
+                eco_buf[eco_w] = (int8_t)satura(x + ((e * efb) >> 8));
+                eco_w = (eco_w + 1) % em;
+            }
+            eco_meia++;
+            x = satura((x * edry + e * ewet) >> 8);
+        }
+        if (hp < 256) {
+            // y[n] = a (y[n-1] + x[n] - x[n-1])
+            int y = (hp * (hp_y + x - hp_x)) >> 8;
+            hp_x = x; hp_y = y;
+            x = satura(y);
+        }
+        p[i] = (uint8_t)(int8_t)x;
+    }
+}
+
 static mm_word on_stream(mm_word len, mm_addr dest, mm_stream_formats fmt)
 {
     (void)fmt;
     uint8_t *out = (uint8_t *)dest;
     unsigned r = ring_r, avail = ring_w - r;
     mm_word done = 0;
+
+    // Velocidade fora de 1x: le o anel na razao pedida. So quando ha folga
+    // no anel para a leitura inteira; senao, silencio, como no caso normal.
+    if (fx_on && fx_vel != 256) {
+        int vel = fx_vel;
+        unsigned pos = fx_pos;
+        unsigned precisa = (unsigned)((((unsigned)len * (unsigned)vel) + pos) >> 8) + 2;
+        if (precisa <= avail) {
+            for (mm_word i = 0; i < len; i++) {
+                out[i] = ring[(r + (pos >> 8)) % RING_SZ];
+                pos += (unsigned)vel;
+            }
+            ring_r = r + (pos >> 8);
+            fx_pos = pos & 255;
+        } else {
+            memset(out, 0, len);
+        }
+        fx_block(out, len);
+        if (bgm_warp) warp_block(out, len);
+        if (bgm_band) band_block(out, len);
+        return len;
+    }
 
     if (avail > len) avail = len;
     while (done < avail) {
@@ -110,6 +268,7 @@ static mm_word on_stream(mm_word len, mm_addr dest, mm_stream_formats fmt)
     // A distorcao e aplicada AQUI, na saida, e nao na entrada do anel: o anel
     // guarda quase 3 s de musica, entao estragar os bytes na hora de ler do
     // cartao so chegava no alto-falante tres segundos depois do glitch visual.
+    if (fx_on) fx_block(out, len);
     if (bgm_warp) warp_block(out, len);
     if (bgm_band) band_block(out, len);
     return len;
@@ -174,6 +333,9 @@ void audio_init(void)
     void *buf = malloc((size_t)n);
     if (!buf) { fclose(f); return; }
     fread(buf, 1, (size_t)n, f);
+    // O ARM7 toca direto desta RAM: o fim do que foi lido nao pode ficar so
+    // no cache do ARM9 (ver tools/patch_dma_cache.py).
+    DC_FlushAll();
     fclose(f);
 
     mmInitDefaultMem((mm_addr)buf);
@@ -228,8 +390,13 @@ void audio_init(void)
     mmLoadEffect(SND_GOSOGOSO);
 }
 
+/* A faixa que esta tocando, para as sondas de teste. Os nomes que chegam aqui
+   sao literais, entao guardar o ponteiro basta. */
+const char *bgm_atual = 0;
+
 void bgm_start(const char *file)
 {
+    bgm_atual = file;
     if (!ok) return;
     if (playing) { mmStreamClose(); playing = 0; }   // troca de faixa
     if (bgm_fh) { fclose(bgm_fh); bgm_fh = NULL; }
@@ -257,6 +424,7 @@ void bgm_start(const char *file)
 
 void bgm_stop(void)
 {
+    bgm_atual = 0;
     if (playing) { mmStreamClose(); playing = 0; }
     if (bgm_fh) { fclose(bgm_fh); bgm_fh = NULL; }
 }

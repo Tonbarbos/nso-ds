@@ -79,3 +79,9 @@ Thumbs.db
 desktop.ini
 .vscode/
 .idea/
+# A legenda do videoclipe: gerada da letra, que e obra de terceiro.
+ngo/source/letra.c
+ngo/source/letra.h
+tools/letra_mv.srt
+# O prototipo do 3D do Do You Love Me?: a estatua saiu da malha do jogo.
+prova3d/

@@ -14,10 +14,12 @@
 
 #include <nds.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "fs.h"
 #include "tweet.h"
 #include "anim.h"
+#include "blobs.h"
 
 // --- fotos de post -------------------------------------------------------
 // Duas fatias, porque uma pagina do Tweeter desenha duas fotos por quadro
@@ -142,6 +144,265 @@ int kyouso_img(uint8_t *dst, uint16_t *pal)
     return ok;
 }
 
+// --- o retrato funerario da transmissao final ---------------------------
+// O `stream_cho_horror_iei` do dia 29 do INTERNET OVERDOSE. Mesma historia da
+// cartela acima: uma tela inteira que so serve aos ultimos segundos do final,
+// entao vem do cartao direto para o buffer de quem pediu.
+int iei_img(uint8_t *dst, uint16_t *pal)
+{
+    FILE *f = fs_mount() ? fopen("iei.img", "rb") : NULL;
+    if (!f) return 0;
+    uint8_t hdr[12];
+    int ok = 0;
+    if (fread(hdr, 1, 12, f) == 12 && hdr[0] == 'I' && hdr[1] == 'E' &&
+        hdr[2] == 'I' && hdr[3] == 'M') {
+        int ncor = hdr[8] | (hdr[9] << 8);        /* u16 em 8..9 */
+        if (ncor > 256) ncor = 256;
+        for (int i = 0; i < 256; i++) pal[i] = 0;
+        ok = (fread(pal, 2, ncor, f) == (size_t)ncor &&
+              fread(dst, 1, 256 * 192, f) == 256 * 192);
+    }
+    fclose(f);
+    return ok;
+}
+
+// --- os sprites da transmissao do dia 25 --------------------------------
+// Onze quadros num pacote so (tools/mkcho25.py). A transmissao troca de sprite
+// a cada fala dela; cada troca e uma leitura de ~34 KB do cartao direto para o
+// buffer de quem pediu. Onze tabelas em RAM nao caberiam - o soundbank ja passa
+// raspando -, e imagem parada nao precisa morar la.
+#define CHO_MAG 12
+int cho25_img(int i, uint8_t *dst, uint16_t *pal)
+{
+    FILE *f = fs_mount() ? fopen("cho25.dat", "rb") : NULL;
+    if (!f) return 0;
+    uint8_t hdr[CHO_MAG];
+    int ok = 0;
+    if (fread(hdr, 1, CHO_MAG, f) == CHO_MAG && hdr[0] == 'C' && hdr[1] == 'H' &&
+        hdr[2] == 'O' && hdr[3] == '1') {
+        int n = hdr[4] | (hdr[5] << 8);
+        int w = hdr[6] | (hdr[7] << 8);
+        int h = hdr[8] | (hdr[9] << 8);
+        if (i >= 0 && i < n && w == CHO_W && h == CHO_H) {
+            uint8_t ob[4];
+            if (fseek(f, CHO_MAG + 4 * i, SEEK_SET) == 0 &&
+                fread(ob, 1, 4, f) == 4) {
+                long off = (long)ob[0] | ((long)ob[1] << 8) |
+                           ((long)ob[2] << 16) | ((long)ob[3] << 24);
+                uint8_t nb[2];
+                if (fseek(f, off, SEEK_SET) == 0 && fread(nb, 1, 2, f) == 2) {
+                    int ncor = nb[0] | (nb[1] << 8);
+                    if (ncor > 256) ncor = 256;
+                    for (int k = 0; k < 256; k++) pal[k] = 0;
+                    ok = (fread(pal, 2, ncor, f) == (size_t)ncor &&
+                          fread(dst, 1, (size_t)w * h, f) == (size_t)w * h);
+                }
+            }
+        }
+    }
+    fclose(f);
+    return ok;
+}
+
+// --- a filmagem real do Magic Paper -------------------------------------
+// Cinco clipes de 128x96 a 8 quadros por segundo, em delta+RLE (o formato esta
+// no tools/mkpsyche.py). Sao lidos EM FLUXO: descomprimido, um clipe sozinho
+// passaria de 2 MB, e o que fica em RAM e so o quadro corrente.
+#define PV_W 128
+#define PV_H 96
+#define PV_BUF 4096
+static FILE *pv_f = NULL;
+static uint8_t pv_cur[PV_W * PV_H] __attribute__((aligned(4)));
+static uint8_t pv_io[PV_BUF];
+static int pv_io_n = 0, pv_io_i = 0;
+static int pv_n = 0, pv_i = 0;
+/* Em sequencia (o videoclipe) ou um trecho so (o Magic Paper). */
+static int pv_seq = 0, pv_ntr = 0, pv_tr = 0, pv_acabou = 0;
+static uint16_t *pv_pal_dst = 0;   /* onde a paleta do trecho corrente e posta */
+static int pv_pal_novo = 0;
+static int pv_fps = 0;             /* quadros por segundo, do cabecalho */
+
+static int pv_byte(void)
+{
+    if (pv_io_i >= pv_io_n) {
+        if (!pv_f) return -1;
+        pv_io_n = (int)fread(pv_io, 1, PV_BUF, pv_f);
+        pv_io_i = 0;
+        if (pv_io_n <= 0) return -1;
+    }
+    return pv_io[pv_io_i++];
+}
+
+static int pv_le(uint8_t *d, int n)
+{
+    int feito = 0;
+    while (feito < n) {
+        if (pv_io_i >= pv_io_n) {
+            if (!pv_f) return feito;
+            pv_io_n = (int)fread(pv_io, 1, PV_BUF, pv_f);
+            pv_io_i = 0;
+            if (pv_io_n <= 0) return feito;
+        }
+        int q = pv_io_n - pv_io_i;
+        if (q > n - feito) q = n - feito;
+        memcpy(d + feito, pv_io + pv_io_i, q);
+        pv_io_i += q; feito += q;
+    }
+    return feito;
+}
+
+void psy_vid_fecha(void)
+{
+    if (pv_f) { fclose(pv_f); pv_f = NULL; }
+    pv_n = pv_i = 0; pv_io_n = pv_io_i = 0;
+    pv_seq = pv_ntr = pv_tr = 0; pv_acabou = 0;
+    pv_pal_dst = 0; pv_pal_novo = 0;
+}
+
+/* Posiciona num trecho: le a entrada da tabela, a paleta dele, e zera o quadro
+   anterior - cada trecho e codificado contra PRETO, para poder ser aberto sem
+   depender do anterior. */
+static int pv_trecho(int tr, uint16_t *pal)
+{
+    if (!pv_f) return 0;
+    if (fseek(pv_f, 12 + (long)tr * 12, SEEK_SET) != 0) return 0;
+    uint8_t e[12];
+    if (fread(e, 1, 12, pv_f) != 12) return 0;
+    long off = (long)(e[0] | (e[1]<<8) | (e[2]<<16) | ((long)e[3]<<24));
+    int nq  = e[8] | (e[9] << 8);
+    int nc  = e[10] | (e[11] << 8);
+    if (nc > 256) nc = 256;
+    if (fseek(pv_f, off, SEEK_SET) != 0) return 0;
+    if (pal && fread(pal, 2, nc, pv_f) != (size_t)nc) return 0;
+    pv_n = nq; pv_i = 0;
+    pv_io_n = pv_io_i = 0;
+    memset(pv_cur, 0, sizeof pv_cur);
+    return nq;
+}
+
+/* 1 uma unica vez, logo depois de uma emenda: quem desenha tem de repor a
+   paleta antes do proximo quadro. */
+int psy_vid_pal_novo(void) { int v = pv_pal_novo; pv_pal_novo = 0; return v; }
+int psy_vid_fim(void)      { return pv_acabou; }
+int psy_vid_fps(void)      { return pv_fps; }
+
+/* `seq` = 0 toca so o trecho `clip` (os cinco clipes do Magic Paper); `seq` = 1
+   toca do `clip` ate o fim do arquivo, emendando (o videoclipe). */
+int psy_vid_abre_arq(const char *arq, int clip, int seq, uint16_t *pal)
+{
+    psy_vid_fecha();
+    FILE *f = fs_mount() ? fopen(arq, "rb") : NULL;
+    if (!f) return 0;
+    uint8_t h[12];
+    if (fread(h, 1, 12, f) != 12 || h[0] != 'P' || h[1] != 'S' ||
+        h[2] != 'Y' || h[3] != 'V') { fclose(f); return 0; }
+    int ntr = h[4] | (h[5] << 8);
+    if (ntr <= 0) { fclose(f); return 0; }
+    pv_fps = h[10] | (h[11] << 8);
+    if (clip < 0 || clip >= ntr) clip %= ntr;
+    pv_f = f;
+    pv_ntr = ntr; pv_tr = clip; pv_seq = seq; pv_acabou = 0;
+    pv_pal_dst = pal; pv_pal_novo = 0;
+    int nq = pv_trecho(clip, pal);
+    if (!nq) { psy_vid_fecha(); return 0; }
+    return seq ? ntr : nq;
+}
+
+int psy_vid_abre(int clip, uint16_t *pal)
+{
+    return psy_vid_abre_arq("psyche.dat", clip, 0, pal);
+}
+
+/* Descomprime o proximo quadro em cima do anterior. No fim do clipe devolve o
+   ultimo quadro parado, que e o que o original faz - o video e mais curto que
+   a alucinacao em alguns casos. */
+const uint8_t *psy_vid_quadro(void)
+{
+    if (!pv_f) return pv_cur;
+    if (pv_i >= pv_n) {
+        // Emenda: o trecho acabou. Em sequencia, o proximo entra com a paleta
+        // dele; senao o ultimo quadro fica parado, que e o que o Magic Paper
+        // quer (o video e mais curto que a alucinacao em alguns clipes).
+        if (!pv_seq || pv_tr + 1 >= pv_ntr) { pv_acabou = 1; return pv_cur; }
+        pv_tr++;
+        if (!pv_trecho(pv_tr, pv_pal_dst)) { pv_acabou = 1; return pv_cur; }
+        pv_pal_novo = 1;
+    }
+    int pos = 0, total = PV_W * PV_H;
+    while (pos < total) {
+        int c = pv_byte();
+        if (c < 0) { pv_i = pv_n; break; }
+        if (c < 128) {
+            pos += c + 1;                    /* iguais ao quadro anterior */
+        } else {
+            int n = c - 127;
+            if (pos + n > total) n = total - pos;
+            if (pv_le(pv_cur + pos, n) != n) { pv_i = pv_n; break; }
+            pos += n;
+        }
+    }
+    pv_i++;
+    return pv_cur;
+}
+
+// --- as duas artes do Rainbow Girl --------------------------------------
+// O corpo (160x251, com o indice 0 transparente) e a mao (256x192). Elas nunca
+// estao na tela juntas, entao cada uma tem paleta propria e a troca acontece
+// quando o corpo sai. Nenhuma das duas mora em RAM fixa: o corpo vai para o
+// buffer do Poketter, que nesta cena esta livre, e a mao direto para a tela.
+#define MT_MAG 4
+static long mt_pula(FILE *f, int *w, int *h, uint16_t *pal)
+{
+    uint8_t hd[6];
+    if (fread(hd, 1, 6, f) != 6) return -1;
+    *w = hd[0] | (hd[1] << 8);
+    *h = hd[2] | (hd[3] << 8);
+    int nc = hd[4] | (hd[5] << 8);
+    if (nc > 256) nc = 256;
+    if (pal) {
+        for (int i = 0; i < 256; i++) pal[i] = 0;
+        if (fread(pal, 2, nc, f) != (size_t)nc) return -1;
+    } else if (fseek(f, (long)nc * 2, SEEK_CUR) != 0) {
+        return -1;
+    }
+    return (long)(*w) * (*h);
+}
+
+int meta_body(uint8_t *dst, uint16_t *pal)
+{
+    FILE *f = fs_mount() ? fopen("meta.dat", "rb") : NULL;
+    if (!f) return 0;
+    uint8_t mag[MT_MAG];
+    int ok = 0, w, h;
+    if (fread(mag, 1, MT_MAG, f) == MT_MAG && mag[0] == 'M' && mag[1] == 'E' &&
+        mag[2] == 'T' && mag[3] == 'A') {
+        long n = mt_pula(f, &w, &h, pal);
+        if (n > 0 && w == META_BW && h == META_BH)
+            ok = (fread(dst, 1, (size_t)n, f) == (size_t)n);
+    }
+    fclose(f);
+    return ok;
+}
+
+int meta_hand(uint8_t *dst, uint16_t *pal)
+{
+    FILE *f = fs_mount() ? fopen("meta.dat", "rb") : NULL;
+    if (!f) return 0;
+    uint8_t mag[MT_MAG];
+    int ok = 0, w, h;
+    if (fread(mag, 1, MT_MAG, f) == MT_MAG && mag[0] == 'M' && mag[1] == 'E' &&
+        mag[2] == 'T' && mag[3] == 'A') {
+        long n = mt_pula(f, &w, &h, NULL);          /* pula o corpo */
+        if (n > 0 && fseek(f, n, SEEK_CUR) == 0) {
+            n = mt_pula(f, &w, &h, pal);
+            if (n > 0 && w == 256 && h == 192)
+                ok = (fread(dst, 1, (size_t)n, f) == (size_t)n);
+        }
+    }
+    fclose(f);
+    return ok;
+}
+
 // --- quadro base da webcam ----------------------------------------------
 // Duas fatias, e por causa do celular: cada mensagem do JINE troca o humor para
 // o ame_sumaho e devolve para o idle logo depois. Com uma fatia so, esse
@@ -171,4 +432,41 @@ const uint8_t *anim_base(int i)
         ab_qual[s] = i;
     fclose(f);
     return ab_pix[s];
+}
+
+// --- humores raros da webcam ------------------------------------------------
+// Crise, esmalte, penteados e os tres do INTERNET OVERDOSE moram no cartao
+// (nitrofs/animrara.dat, do mkanim.py): so o humor raro da vez ocupa a RAM, e
+// so do tamanho dele. Trocar de um raro para outro le do cartao de novo - o
+// maior (o vomito) tem 186 KB e isso so acontece quando o humor muda.
+static uint8_t *ar_buf;
+static int ar_qual = -1;
+
+static const uint8_t *anim_rara(int r)
+{
+    if (r == ar_qual && ar_buf) return ar_buf;
+    free(ar_buf); ar_buf = NULL; ar_qual = -1;
+    FILE *f = fs_mount() ? fopen("animrara.dat", "rb") : NULL;
+    if (!f) return NULL;
+    uint32_t e[2];
+    if (fseek(f, 8 + (long)r * 8, SEEK_SET) == 0 && fread(e, 4, 2, f) == 2) {
+        ar_buf = (uint8_t *)malloc(e[1] ? e[1] : 4);
+        if (ar_buf && fseek(f, (long)e[0], SEEK_SET) == 0 &&
+            fread(ar_buf, 1, e[1], f) == e[1])
+            ar_qual = r;
+        else { free(ar_buf); ar_buf = NULL; }
+    }
+    fclose(f);
+    return ar_buf;
+}
+
+const uint8_t *anim_pix(int i, int p)
+{
+    const anim_t *a = &ame_anims[i];
+    const patch_t *q = &a->patches[p];
+    if (a->rara < 0) return q->pix;
+    const uint8_t *b = anim_rara(a->rara);
+    // Sem memoria o recorte nao e desenhado (quem chama checa NULL): ela fica
+    // no quadro base, parada - melhor que pixels de lugar nenhum.
+    return b ? b + (uintptr_t)q->pix : NULL;
 }

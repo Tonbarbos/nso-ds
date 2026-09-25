@@ -1,10 +1,18 @@
 #pragma once
 #include <stdint.h>
-#define N_LIVE 64
+#define N_LIVE 70
 #define LIVE_NTR 61   /* Ending_Ntr_Haishin: a live do final Cucked */
 #define LIVE_SUI 62   /* Ending_Sucide_haishin: a live de despedida */
 #define LIVE_KYOUSO 63   /* Ending_kyouso_haishin: a pregacao */
+#define LIVE_HAPPY 64   /* Haishin_Happyend: o (Un)Happy End World */
+#define LIVE_GRAND 65   /* Ending_Grand_haishin: o Do You Love Me? */
+#define LIVE_H25 66   /* haishin_horror_day1: o dia 25 do Internet OD */
+#define LIVE_H26 67   /* haishin_horror_day2: o dia 26 do Internet OD */
+#define LIVE_H27 68   /* haishin_horror_day3: o dia 27 do Internet OD */
+#define LIVE_H28 69   /* haishin_horror_day4: o dia 28 do Internet OD */
 extern const uint8_t live_oiwai[N_LIVE];  /* _Live.isOiwai: chove superchat */
+/* A musica que a live poe ao comecar (StartScenario); 0 = fica a do dia. */
+extern const char *const live_bgm[N_LIVE];
 extern const uint8_t live_uncontrol[N_LIVE];  /* _Live.isUncontrollable */
 #define N_READLINE 9
 #define N_TOPIC 12
@@ -14,7 +22,8 @@ extern const uint8_t live_uncontrol[N_LIVE];  /* _Live.isUncontrollable */
 #define SC_TALK    0   /* fala da KAngel */
 #define SC_COMMENT 1   /* comentario do chat */
 #define SC_READ    2   /* comeca a ler os escolhidos */
-#define CLIP_NONE  255
+#define SC_RAINBOW 3   /* barra de superchat vazia; a cor em bad */
+#define CLIP_NONE  0xFFFF
 /* live_jouken: que acao destrava a ficha do nivel seguinte */
 #define JK_NONE      0
 #define JK_GAME      1
@@ -34,7 +43,11 @@ extern const uint8_t live_uncontrol[N_LIVE];  /* _Live.isUncontrollable */
 #define JK_ODEKAKE   15  /* o bairro esta em live_spot */
 #define JK_FOLLOWER  16  /* Internet Angel: so seguidores */
 typedef struct {
-    uint8_t kind, clip, bad, reply_clip, loop;
+    uint8_t kind;
+    uint16_t clip;
+    uint8_t bad;
+    uint16_t reply_clip;
+    uint8_t loop;
     const char *text;
     const char *reply;
 } script_t;
@@ -50,6 +63,6 @@ extern const uint8_t live_ok[N_LIVE], live_haru[N_LIVE];
 extern const uint8_t live_topic[N_LIVE], live_level[N_LIVE];
 extern const uint8_t live_jouken[N_LIVE];
 /* a reacao dela ao avisar que vai ler os escolhidos */
-extern const uint8_t live_read_clip[N_LIVE];
+extern const uint16_t live_read_clip[N_LIVE];
 /* as nove falas desse aviso (Live.ReadingSerihu) */
 extern const char *const read_line[N_READLINE];

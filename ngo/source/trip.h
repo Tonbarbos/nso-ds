@@ -67,11 +67,9 @@ typedef struct {
     const char *nome;
     const char *desc;
 } place_t;
-extern const uint8_t trip_map[256 * 192];
-extern const uint8_t trip_sky[256 * 192];
-extern const uint8_t trip_panel[256 * 192];  /* mapa apagado, do painel */
 extern const uint8_t trip_sp[TRIP_STRIP * TRIP_STRIPH];
 extern const uint16_t trip_pal[256];
 extern const uint16_t trip_pal_dusk[256];    /* Train_twilight */
 extern const uint16_t trip_pal_night[256];   /* Train_night */
 extern const place_t places[N_PLACE];
+#include "cenas.h"   /* imagens no cartao (tools/mkcenas.py) */
