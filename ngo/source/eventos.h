@@ -4,9 +4,10 @@
 /* Event_Jisatumisui: a terceira resposta dele e o Blazing Hell. */
 #define EV_MVREC 30   /* Event_MV_shuroku: dia 27, 500 mil seguidores */
 #define EV_JIKKA 31   /* Scenario_jikka: noite do dia 23, amor 80+ */
+#define EV_INSTEAD 2   /* Event_Instead: o teclado, como no PC */
 #define EV_JISATU 23
 #define EV_JISATU_OK 2   /* qual das tres respostas chama o final */
-#define EV_N_FALA 135
+#define EV_N_FALA 128
 #define EV_N_OPC 85
 
 #define EVP_DIA    0

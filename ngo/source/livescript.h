@@ -1,15 +1,24 @@
 #pragma once
 #include <stdint.h>
-#define N_LIVE 70
+#define N_LIVE 76
 #define LIVE_NTR 61   /* Ending_Ntr_Haishin: a live do final Cucked */
 #define LIVE_SUI 62   /* Ending_Sucide_haishin: a live de despedida */
 #define LIVE_KYOUSO 63   /* Ending_kyouso_haishin: a pregacao */
 #define LIVE_HAPPY 64   /* Haishin_Happyend: o (Un)Happy End World */
 #define LIVE_GRAND 65   /* Ending_Grand_haishin: o Do You Love Me? */
-#define LIVE_H25 66   /* haishin_horror_day1: o dia 25 do Internet OD */
-#define LIVE_H26 67   /* haishin_horror_day2: o dia 26 do Internet OD */
-#define LIVE_H27 68   /* haishin_horror_day3: o dia 27 do Internet OD */
-#define LIVE_H28 69   /* haishin_horror_day4: o dia 28 do Internet OD */
+#define LIVE_GINGA 66   /* Ending_Ginga_haishin: o Galactic Express */
+#define LIVE_DARK1 69   /* Netatip_Darkness_Level1: a noite do corte */
+#define LIVE_ANGEL6 67   /* Netatip_Angel_Level6: a ficha do surto */
+#define LIVE_DARKANGEL 68   /* Ending_DarkAngel_haishin */
+#define LIVE_DARK2 70   /* Netatip_Darkness_Level2: a noite do surto */
+#define LIVE_H25 71   /* haishin_horror_day1: o dia 25 do Internet OD */
+#define LIVE_H26 72   /* haishin_horror_day2: o dia 26 do Internet OD */
+#define LIVE_H27 73   /* haishin_horror_day3: o dia 27 do Internet OD */
+#define LIVE_H28 74   /* haishin_horror_day4: o dia 28 do Internet OD */
+#define LIVE_IDEON 75   /* Ending_Ideon_haishin: o Be Invoked */
+/* Os passos (a partir do inicio da live) em que o jogo dispara o espaco. */
+#define IDEON_PASSO_IDE2 47     /* ChanceEffect Ide2: as estrelas */
+#define IDEON_PASSO_INVOKE 113   /* ide_invoke e o SE_ideonSound */
 extern const uint8_t live_oiwai[N_LIVE];  /* _Live.isOiwai: chove superchat */
 /* A musica que a live poe ao comecar (StartScenario); 0 = fica a do dia. */
 extern const char *const live_bgm[N_LIVE];

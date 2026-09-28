@@ -1,27 +1,27 @@
 #pragma once
 #include <stdint.h>
-#define N_TWEET   348
-#define N_TWPAIR  224
+#define N_TWEET   372
+#define N_TWPAIR  243
 /* Ending_Healthy: os tres posts de despedida */
-#define TWP_KENJO1 170
-#define TWP_KENJO2 171
-#define TWP_KENJO3 172
+#define TWP_KENJO1 182
+#define TWP_KENJO2 183
+#define TWP_KENJO3 184
 /* Ending_Bad: a dupla de despedida */
-#define TWP_NTR_K 173
-#define TWP_AV_K 174
+#define TWP_NTR_K 185
+#define TWP_AV_K 186
 /* Utopian Parody: quatro da conta aberta e tres da privada. */
-#define TWP_NORM_K1 175
-#define TWP_NORM_K2 176
-#define TWP_NORM_K3 177
-#define TWP_NORM_K4 178
-#define TWP_NORM_A1 179
-#define TWP_NORM_A2 180
-#define TWP_NORM_A3 181
+#define TWP_NORM_K1 187
+#define TWP_NORM_K2 188
+#define TWP_NORM_K3 189
+#define TWP_NORM_K4 190
+#define TWP_NORM_A1 191
+#define TWP_NORM_A2 192
+#define TWP_NORM_A3 193
 /* Painful Future: os seis da conta aberta, antes da live. */
-#define TWP_YAMI0 182
+#define TWP_YAMI0 194
 #define N_TWP_YAMI 6   /* sao seguidos a partir do TWP_YAMI0 */
 /* ChipGet_Imbouron_6: o post da iluminacao */
-#define TWP_GEDATSU 126
+#define TWP_GEDATSU 136
 /* Ending_Yarisute: os dezenove posts da linha do tempo, em ordem.
    Os doze primeiros sao da conta privada; do YARI_PUB em diante, da
    aberta. O indice e de POST, nao de dupla. */
@@ -30,7 +30,7 @@
 extern const uint16_t yari_post[N_YARI_POST];
 /* INTERNET OVERDOSE, dia 28: os cinco posts do fim da conversa, todos
    da conta aberta. */
-#define TWP_KOWAI0 146
+#define TWP_KOWAI0 156
 #define N_KOWAI_POST 5
 extern const uint16_t kowai_post[N_KOWAI_POST];
 /* Event_PV_toukou: o post do videoclipe. A foto dele dispara o clipe. */
@@ -43,15 +43,19 @@ extern const uint16_t kowai_post[N_KOWAI_POST];
 extern const uint16_t k25_post[N_K25_POST];
 extern const uint16_t k26_post[N_K26_POST];
 extern const uint16_t tl_rep[N_TLREP][2];
-#define TWP_MV 160
-#define TWP_ZIKKA 161
-#define TWP_NDVIVO 162
-#define TWP_HAPPY 163
-#define TWP_LIVE 164
+#define TWP_MV 170
+#define TWP_ZIKKA 171
+#define TWP_NDVIVO 172
+#define TWP_HAPPY 173
+#define TWP_DARK1 174   /* AfterTweet_Darkness1 */
+#define TWP_DARK2 175   /* AfterTweet_Darkness2 */
+#define TWP_ANGEL6 176   /* AfterTweet_Angel6 */
+#define TWP_LIVE 177
+#define TWP_JINSEI 237   /* Event_jinsei0..4, seguidos */
 /* Ending_Jine: um post por recado ignorado */
-#define TWP_MIDOKU 101
+#define TWP_MIDOKU 111
 /* Ending_Stressful: os tres posts de despedida */
-#define TWP_BOMBER 98
+#define TWP_BOMBER 108
 #define TWP_ODEKAKE  3
 #define TWP_ODEKAKE_N 5
 #define TWP_SEX      8
@@ -80,8 +84,12 @@ extern const uint16_t tl_rep[N_TLREP][2];
 #define TWP_NET4_N   6
 #define TWP_KIME     92
 #define TWP_KIME_N   6
-#define TWP_BAD_K 168
-#define TWP_BAD_A 169
+#define TWP_WRIST    98
+#define TWP_WRIST_N  5
+#define TWP_CRAZY    103
+#define TWP_CRAZY_N  5
+#define TWP_BAD_K 180
+#define TWP_BAD_A 181
 #define N_TWIMG   38
 #define N_TWCOM   17
 #define TW_COM_AV 16
@@ -118,5 +126,8 @@ extern const uint16_t tweet_pal[256];
 const uint8_t *tw_img(int i);
 const uint16_t *tw_img_pal(int i);
 extern const tweet_t tweets[N_TWEET];
+#define TW_LIVRE_MAX 200
+extern char tw_livre[TW_LIVRE_MAX + 1];   /* o post que o jogador digitou */
+#define TWP_LIVRE 242   /* Event_Instead */
 extern const twpair_t tw_pairs[N_TWPAIR];
 extern const twcom_t tw_coms[N_TWCOM];

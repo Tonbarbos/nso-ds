@@ -8,6 +8,7 @@
 
 int  bank_open(void);           /* 1 se abriu; 0 se o NitroFS falhou */
 int  bank_count(void);
+void bank_variante(int b);      /* 1: BankAnimation_Eng_B (bankb.dat) */
 void bank_prepare(int frame);        /* le e descomprime para a RAM */
 const uint8_t *frame_ram(void);      /* buffer pronto para o vblank */
 const uint16_t *bank_pal(int frame);

@@ -52,3 +52,7 @@
 #define SND_POKO             SFX_POKO
 #define SND_ZUGYAAN          SFX_ZUGYAAAANN
 #define SND_GOSOGOSO         SFX_GOSOGOSO
+#define SND_KARI             SFX_KARI
+#define SND_KIRARIN          SFX_KIRARIN
+#define SND_IDEON            SFX_IDEONSOUND
+#define SND_LINE_CALL        SFX_LINE_CALL

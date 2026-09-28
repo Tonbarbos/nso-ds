@@ -69,6 +69,12 @@ extern const char *const fim_sui[N_SUI];
 #define HAPPY_NOITE 6
 extern const char *const fim_happy[N_HAPPY];
 #define N_GRAND 4   /* Do You Love Me?: as falas antes da noite */
+#define N_GINGA_JINE 5   /* Event_OpenGinga: a historia do trem */
+#define N_SURTO_JINE 3   /* ChipGet_Darkness_2 */
+#define N_DA_JINE 9   /* ChipGet_Angel_6 */
+extern const char *const da_jine[N_DA_JINE];
+extern const char *const surto_jine[N_SURTO_JINE];
+extern const char *const ginga_jine[N_GINGA_JINE];
 extern const char *const fim_grand[N_GRAND];
 extern const char *const hp_ura_seg[3];
 extern const char *const hp_ura_tw[5];
@@ -91,4 +97,5 @@ extern const char *const fim_carta[N_CARTA];
 extern const uint16_t carta_ini[6];
 extern const char *const fim_nome[N_FIM];
 extern const char *const fim_razao[N_FIM][2];
+extern const char *const fim_frase[N_FIM];
 extern const char *const fim_creditos[N_CREDITO];

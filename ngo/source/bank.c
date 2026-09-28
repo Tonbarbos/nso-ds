@@ -46,13 +46,16 @@ static uint8_t *scratch_para(uint32_t need)
     return scratch;
 }
 
+// App_BankView: a variante "_B" (a KAngel de preto) mora no bankb.dat.
+static int variante = 0;
+
 int bank_open(void)
 {
     uint32_t hdr[4];
 
     if (fh) return 1;
     if (!fs_mount()) return 0;
-    fh = fopen("bank.dat", "rb");
+    fh = fopen(variante ? "bankb.dat" : "bank.dat", "rb");
     if (!fh) return 0;
     if (fread(hdr, 4, 4, fh) != 4 || hdr[0] != 0x4B4E4142 /* 'BANK' */) {
         fclose(fh); fh = NULL; return 0;
@@ -74,6 +77,15 @@ int bank_open(void)
 }
 
 int bank_count(void) { return (int)n_frames; }
+
+void bank_variante(int b)
+{
+    b = b ? 1 : 0;
+    if (b == variante && fh) return;
+    bank_close();
+    variante = b;
+    bank_open();
+}
 
 // A variante RLEVram da BIOS (SWI 0x15, por callbacks) nao escreveu nada aqui,
 // embora o mesmo fluxo descomprima certinho para a RAM com RLE. Em vez de

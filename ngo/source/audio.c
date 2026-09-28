@@ -226,6 +226,23 @@ static void fx_block(uint8_t *p, unsigned n)
     }
 }
 
+// O My Music do Control Panel: a musica sai por aqui, entao o volume dela e
+// uma conta na saida (PCM de 8 bits com sinal).
+static volatile int vol_bgm = 100;
+static void vol_block(uint8_t *out, mm_word len)
+{
+    if (vol_bgm >= 100) return;
+    int v = vol_bgm * 256 / 100;
+    for (mm_word i = 0; i < len; i++)
+        out[i] = (uint8_t)(int8_t)(((int)(int8_t)out[i] * v) >> 8);
+}
+
+void audio_vol(int bgm, int se)
+{
+    vol_bgm = bgm;
+    if (ok) mmSetEffectsVolume((mm_word)(se * 1024 / 100));
+}
+
 static mm_word on_stream(mm_word len, mm_addr dest, mm_stream_formats fmt)
 {
     (void)fmt;
@@ -252,6 +269,7 @@ static mm_word on_stream(mm_word len, mm_addr dest, mm_stream_formats fmt)
         fx_block(out, len);
         if (bgm_warp) warp_block(out, len);
         if (bgm_band) band_block(out, len);
+        vol_block(out, len);
         return len;
     }
 
@@ -271,6 +289,7 @@ static mm_word on_stream(mm_word len, mm_addr dest, mm_stream_formats fmt)
     if (fx_on) fx_block(out, len);
     if (bgm_warp) warp_block(out, len);
     if (bgm_band) band_block(out, len);
+    vol_block(out, len);
     return len;
 }
 
@@ -388,6 +407,10 @@ void audio_init(void)
     mmLoadEffect(SND_POKO);
     mmLoadEffect(SND_ZUGYAAN);
     mmLoadEffect(SND_GOSOGOSO);
+    mmLoadEffect(SND_KARI);        /* Ending_Ideon: cada janela que entra */
+    mmLoadEffect(SND_IDEON);       /* Ending_Ideon: o ide_invoke (16 s) */
+    mmLoadEffect(SND_KIRARIN);     /* o superchat numa live que nao le */
+    mmLoadEffect(SND_LINE_CALL);   /* Event_Amecalling: a ligacao por engano */
 }
 
 /* A faixa que esta tocando, para as sondas de teste. Os nomes que chegam aqui

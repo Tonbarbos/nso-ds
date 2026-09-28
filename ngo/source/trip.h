@@ -3,7 +3,7 @@
 #define N_PLACE   17
 #define MAP_Y     0
 #define MAP_H     192
-#define TRIP_STRIP 1070
+#define TRIP_STRIP 1080
 #define TRIP_STRIPH 87
 #define SP_PIN_X 0
 #define SP_PIN_W 9
@@ -50,12 +50,15 @@
 #define SP_WATCH2_X 849
 #define SP_WATCH2_W 14
 #define SP_WATCH2_H 14
+#define SP_STATION_X 863
+#define SP_STATION_W 10
+#define SP_STATION_H 8
 #define SP_WATCH 14
 #define SP_ICO_W 24
 #define SP_ICO_H 20
 #define SP_TRAIN_STEP 165
 #define SP_TRAIN_PAD  0
-#define SP_GROUND_FILL 224
+#define SP_GROUND_FILL 212
 #define N_MARCO 15
 typedef struct { uint16_t x; uint8_t w, h; } marco_t;
 extern const marco_t marcos[N_MARCO];
@@ -72,4 +75,14 @@ extern const uint16_t trip_pal[256];
 extern const uint16_t trip_pal_dusk[256];    /* Train_twilight */
 extern const uint16_t trip_pal_night[256];   /* Train_night */
 extern const place_t places[N_PLACE];
+/* Galactic Rail: fora de places[], so aparece com a condicao do Odekake. */
+extern const place_t pl_ginga;
+#define GX_EST_X 219   /* o centro da estacao no mapa */
+#define GX_EST_Y 48
+/* nitrofs/ginga.dat: cabecalho de 20 bytes, o ceu, 4 locomotivas, 5 brilhos */
+#define GX_CEU_W 256
+#define GX_CEU_H 348
+#define GX_TREM_W 168
+#define GX_TREM_H 73
+#define GX_BRILHO 32
 #include "cenas.h"   /* imagens no cartao (tools/mkcenas.py) */
