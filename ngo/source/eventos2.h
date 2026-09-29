@@ -1,13 +1,41 @@
 #pragma once
 #include <stdint.h>
-#define N_EV2 50
-#define EV2_N_TXT 240
-#define EV2_N_CODE 1124
+#define N_EV2 77
+#define EV2_N_TXT 392
+#define EV2_N_CODE 1892
 #define EV2_N_ITEM 77
 #define EV2_NERARENAI 48   /* Event_Nerarenai_Night */
 #define EV2_MISSINGWIG 49   /* a peruca, antes da live Darkness */
-#define EV2_TXT_MEGA_POEMA 238   /* Ending_Megaten_System001 */
-#define EV2_TXT_MEGA_JINE 239   /* Ending_Megaten_JINE001 */
+#define EV2_TXT_MEGA_POEMA 382   /* Ending_Megaten_System001 */
+#define EV2_TXT_PSY 383   /* Event_Psyche_Nikki_1..4, seguidos */
+#define EV2_TXT_DIARIO 387   /* Event_Diary001..004, seguidos */
+#define EV2_DAY20 50   /* Event_Day20 */
+#define EV2_WISH2 51   /* Event_Wishlist_day2_1..4, seguidos */
+#define EV2_TRAUMA16 20   /* YamiHi_SukiHi_3: o dia 16 de quem ouviu o trauma */
+#define EV2_TXT_MEGA_JINE 391   /* Ending_Megaten_JINE001 */
+#define EV2_EVENT_DIALOG 76   /* Event_Dialog: o dia 15 sem o trauma */
+/* As conversas fixas da noite (FetchScenarioEvent). */
+#define EV2_SC_START_FOLLOWER_HIGH 55
+#define EV2_SC_START_FOLLOWER_LOW 56
+#define EV2_SC_HAPPA_YAMIHATE 57
+#define EV2_SC_HAPPA_YAMIHATEIKEIKE 58
+#define EV2_SC_HAPPA_YAMITORA 59
+#define EV2_SC_HAPPA_YAMITORAIKEIKE 60
+#define EV2_SC_HAPPA_KENHATE 61
+#define EV2_SC_HAPPA_KENHATEIKEIKE 62
+#define EV2_SC_HAPPA_KENTORA 63
+#define EV2_SC_HAPPA_KENTORAIKEIKE 64
+#define EV2_SC_TOPSTREAMER_TRAHAPPA 65
+#define EV2_SC_TOPSTREAMER_TRAKENJO 66
+#define EV2_SC_TOPSTREAMER_YADAKENJOIKEIKE 67
+#define EV2_SC_TOPSTREAMER_TRAHAPPAIKEIKE 68
+#define EV2_SC_TOPSTREAMER_TRAHAPPAIKEIKEATONOBI 69
+#define EV2_SC_TOPSTREAMER_TRAKENJOIKEIKE 70
+#define EV2_SC_TOPSTREAMER_TRAKENJOIKEIKEATONOBI 71
+#define EV2_SC_TOPSTREAMER_YADAHAPPAKEIKE 72
+#define EV2_SC_TOPSTREAMER_YADAHAPPAKEIKEATONOBI 73
+#define EV2_SC_TOPSTREAMER_YADAHAPPA 74
+#define EV2_SC_TOPSTREAMER_YADAKENJO 75
 #define EV2_VELHO_WISHLIST 11   /* Event_Wishlist_day1: o dia 5 */
 
 #define E2_END 0
@@ -23,6 +51,11 @@
 #define E2_NADE 10
 #define E2_ACT 11
 #define E2_IFLOVE 12
+#define E2_TW 13
+#define E2_BGM 14
+#define E2_PT 15
+#define E2_TWPT 16
+#define E2_POSE 17
 
 #define EVL_heijouEvents 0
 #define EVL_YamiLow5 1

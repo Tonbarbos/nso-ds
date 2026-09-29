@@ -1,6 +1,6 @@
 #pragma once
 #include <stdint.h>
-#define N_ANIM 39
+#define N_ANIM 45
 #define ANIM_BASE 255   /* chave sem patch: so o quadro base */
 
 typedef struct { uint8_t x, y, w, h; const uint8_t *pix; } patch_t;

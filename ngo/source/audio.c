@@ -411,6 +411,7 @@ void audio_init(void)
     mmLoadEffect(SND_IDEON);       /* Ending_Ideon: o ide_invoke (16 s) */
     mmLoadEffect(SND_KIRARIN);     /* o superchat numa live que nao le */
     mmLoadEffect(SND_LINE_CALL);   /* Event_Amecalling: a ligacao por engano */
+    mmLoadEffect(SND_TWEET_LOAD);  /* EndingOmake: cada fanart da pasta */
 }
 
 /* A faixa que esta tocando, para as sondas de teste. Os nomes que chegam aqui

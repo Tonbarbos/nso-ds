@@ -56,3 +56,4 @@
 #define SND_KIRARIN          SFX_KIRARIN
 #define SND_IDEON            SFX_IDEONSOUND
 #define SND_LINE_CALL        SFX_LINE_CALL
+#define SND_TWEET_LOAD       SFX_TWEET_LOAD
