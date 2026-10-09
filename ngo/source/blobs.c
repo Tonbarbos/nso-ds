@@ -29,18 +29,22 @@
 #define TW_REC     (TW_IMG_SZ + TW_PICN * 2)
 #define TW_HDR     20                       /* magica, n, w, h, ncores */
 #define TW_SLOTS   2
+// A fatia cabe a foto grande (twimg_g.dat) tambem: guarda uma OU outra.
+#define TWG_SZ     (TWG_W * TWG_H)
+#define TW_SLOT_SZ (TWG_SZ > TW_IMG_SZ ? TWG_SZ : TW_IMG_SZ)
 
-static uint8_t  tw_pix[TW_SLOTS][TW_IMG_SZ] __attribute__((aligned(4)));
+static uint8_t  tw_pix[TW_SLOTS][TW_SLOT_SZ] __attribute__((aligned(4)));
 static uint16_t tw_pal[TW_SLOTS][TW_PICN];
-static int   tw_qual[TW_SLOTS] = { -1, -1 };
+static int   tw_qual[TW_SLOTS] = { -1, -1 };  /* foto * 2 + (1 = a grande) */
 static int   tw_prox;                       /* proxima fatia a ser gasta */
 
-// Deixa a foto `i` em RAM e devolve a fatia onde ela ficou, ou -1.
-static int tw_slot(int i)
+// Deixa a foto `i` (g = 1: a grande) em RAM e devolve a fatia, ou -1. A
+// paleta vem sempre do twimg.dat: e a mesma nos dois tamanhos.
+static int tw_slot2(int i, int g)
 {
     if (i < 0 || i >= N_TWIMG) return -1;
     for (int s = 0; s < TW_SLOTS; s++)
-        if (tw_qual[s] == i) return s;
+        if (tw_qual[s] == i * 2 + g) return s;
 
     // O arquivo abre e FECHA a cada leitura. Deixa-lo aberto somava um quinto
     // descritor sobre o cartao - bank.dat, live.dat, a BGM e o animbase.dat ja
@@ -51,13 +55,57 @@ static int tw_slot(int i)
     int s = tw_prox;
     tw_prox = (tw_prox + 1) % TW_SLOTS;
     tw_qual[s] = -1;              /* leitura pela metade nao vale como cache */
-    int ok = fseek(f, TW_HDR + (long)i * TW_REC, SEEK_SET) == 0 &&
+    int ok;
+    if (!g) {
+        ok = fseek(f, TW_HDR + (long)i * TW_REC, SEEK_SET) == 0 &&
              fread(tw_pix[s], 1, TW_IMG_SZ, f) == TW_IMG_SZ &&
              fread(tw_pal[s], 2, TW_PICN, f) == TW_PICN;
-    fclose(f);
+        fclose(f);
+    } else {
+        ok = fseek(f, TW_HDR + (long)i * TW_REC + TW_IMG_SZ, SEEK_SET) == 0 &&
+             fread(tw_pal[s], 2, TW_PICN, f) == TW_PICN;
+        fclose(f);
+        FILE *fg = ok && fs_mount() ? fopen("twimg_g.dat", "rb") : NULL;
+        ok = fg && fseek(fg, TW_HDR + (long)i * TWG_SZ, SEEK_SET) == 0 &&
+             fread(tw_pix[s], 1, TWG_SZ, fg) == TWG_SZ;
+        if (fg) fclose(fg);
+    }
     if (!ok) return -1;
-    tw_qual[s] = i;
+    tw_qual[s] = i * 2 + g;
     return s;
+}
+
+// A paleta sozinha (294 bytes), sem ocupar uma fatia de foto: pedir so a
+// paleta carregando a foto pequena expulsaria a grande, e com duas fotos por
+// pagina o jogo releria o cartao a cada quadro.
+static uint16_t tw_pal_so[TW_SLOTS][TW_PICN];
+static int tw_pal_qual[TW_SLOTS] = { -1, -1 };
+static int tw_pal_prox;
+
+static const uint16_t *tw_pal_de(int i)
+{
+    if (i < 0 || i >= N_TWIMG) return NULL;
+    for (int s = 0; s < TW_SLOTS; s++)
+        if (tw_qual[s] >= 0 && tw_qual[s] / 2 == i) return tw_pal[s];
+    for (int s = 0; s < TW_SLOTS; s++)
+        if (tw_pal_qual[s] == i) return tw_pal_so[s];
+    FILE *f = fs_mount() ? fopen("twimg.dat", "rb") : NULL;
+    if (!f) return NULL;
+    int s = tw_pal_prox;
+    tw_pal_prox = (tw_pal_prox + 1) % TW_SLOTS;
+    tw_pal_qual[s] = -1;
+    int ok = fseek(f, TW_HDR + (long)i * TW_REC + TW_IMG_SZ, SEEK_SET) == 0 &&
+             fread(tw_pal_so[s], 2, TW_PICN, f) == TW_PICN;
+    fclose(f);
+    if (!ok) return NULL;
+    tw_pal_qual[s] = i;
+    return tw_pal_so[s];
+}
+
+const uint8_t *tw_img_g(int i)
+{
+    int s = tw_slot2(i, 1);
+    return s < 0 ? NULL : tw_pix[s];
 }
 
 // Sem o arquivo, preto e uma paleta vazia: o post continua legivel, so a foto
@@ -67,14 +115,14 @@ static uint16_t tw_pal_vazia[TW_PICN];
 
 const uint8_t *tw_img(int i)
 {
-    int s = tw_slot(i);
+    int s = tw_slot2(i, 0);
     return s < 0 ? tw_vazio : tw_pix[s];
 }
 
 const uint16_t *tw_img_pal(int i)
 {
-    int s = tw_slot(i);
-    return s < 0 ? tw_pal_vazia : tw_pal[s];
+    const uint16_t *p = tw_pal_de(i);
+    return p ? p : tw_pal_vazia;
 }
 
 // --- a motosserra do Nerdy Girl Overload --------------------------------
@@ -442,9 +490,11 @@ const uint8_t *anim_base(int i)
 static uint8_t *ar_buf;
 static int ar_qual = -1;
 
+static int ar_falhou = -1;        /* o humor raro que nao coube: nao insiste */
 static const uint8_t *anim_rara(int r)
 {
     if (r == ar_qual && ar_buf) return ar_buf;
+    if (r == ar_falhou) return NULL;
     free(ar_buf); ar_buf = NULL; ar_qual = -1;
     FILE *f = fs_mount() ? fopen("animrara.dat", "rb") : NULL;
     if (!f) return NULL;
@@ -452,9 +502,9 @@ static const uint8_t *anim_rara(int r)
     if (fseek(f, 8 + (long)r * 8, SEEK_SET) == 0 && fread(e, 4, 2, f) == 2) {
         ar_buf = (uint8_t *)malloc(e[1] ? e[1] : 4);
         if (ar_buf && fseek(f, (long)e[0], SEEK_SET) == 0 &&
-            fread(ar_buf, 1, e[1], f) == e[1])
-            ar_qual = r;
-        else { free(ar_buf); ar_buf = NULL; }
+            fread(ar_buf, 1, e[1], f) == e[1]) {
+            ar_qual = r; ar_falhou = -1;
+        } else { free(ar_buf); ar_buf = NULL; ar_falhou = r; }
     }
     fclose(f);
     return ar_buf;

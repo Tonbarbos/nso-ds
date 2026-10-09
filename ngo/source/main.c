@@ -10,6 +10,7 @@
 // Data{N}_Day{M}.es3 (slots de save).
 
 #include <nds.h>
+#include <malloc.h>
 #include <time.h>
 #include "grand.h"
 
@@ -70,6 +71,7 @@ static inline void dma_copia_ch(uint8_t ch, const void *src, void *dst, uint32_t
 #include "eventos.h"
 #include "eventos2.h"
 #include "fotos.h"
+#include "fontejp.h"
 #include "bake.h"
 #include "needy.h"
 #include "clips.h"
@@ -92,6 +94,7 @@ static int ad_on, ad_fim, ad_pend;  /* o Save 0 (bloco ad_, depois do ns_) */
 static void ad_comeca(void);
 static void ad_pos_fim(void);
 static int sm_desk(int k);        /* o menu Start (bloco sm_) */
+static int sm_dl(void);           /* quanto o START traduzido alargou o botao */
 #include "netshut.h"
 /* Happy End World: nao conta na grade (EndingManager tira o NetShut), entao
    fica fora do N_FIM, com o nome e o osimai aqui. */
@@ -194,7 +197,7 @@ typedef enum { ST_BIOS, ST_SPLASH, ST_CAUTION, ST_USER, ST_WELCOME,
                /* EndingOmake: as pastas zip de fanart, depois do GAME OVER */
                ST_OMAKE,
                /* os diarios da Ame */
-               ST_DIARIO } state_t;
+               ST_DIARIO, ST_LINGUA } state_t;
 /* tempo, seguidores, stress, yami, amor */
 typedef struct { int8_t time, fol, stress, yami, love;
                  const char *nome, *desc; } net_t;
@@ -236,6 +239,54 @@ static uint8_t jn_buf[256 * 192];
 static uint8_t jn_buf2[256 * 192];
 static int jn_duplo = 0;         /* Ending_Needy: o JINE toma tudo */
 static int jn_pal_pend = 0;      /* a paleta do JINE vai no vblank, com a imagem */
+#define LINGUA_EN 0
+#define LINGUA_JP 1
+#define LINGUA_CN 2   /* o chines simplificado do jogo (colunas *Cn) */
+#define LINGUA_TW 3   /* o chines tradicional do jogo (colunas *Tw) */
+#define LINGUA_PT 4   /* o portugues da traducao de fa (Fepulo) */
+#define LINGUA_ES 5   /* o espanhol do jogo (colunas *Sp) */
+#define LINGUA_KO 6   /* o coreano do jogo (colunas *Ko), fonte Galmuri9 */
+#define LINGUA_IT 7   /* o italiano do jogo (colunas *It) */
+#define LINGUA_DE 8   /* o alemao do jogo (colunas *Ge) */
+#define LINGUA_FR 9   /* o frances do jogo (colunas *Fr) */
+#define LINGUA_RU 10  /* o russo do jogo (colunas *Ru), cirilico na fonte do port */
+#define LINGUA_VN 11  /* o vietnamita do jogo (colunas *Vn), fonte Galmuri9 */
+/* o vietnamita tem a linha 2 px mais alta (acento duplo em cima, ponto embaixo) */
+#define VLP 0   /* era +2 no vietnamita com a Galmuri9; a Galmuri7 cabe na linha do japones */
+/* portugues ou espanhol: o desenho do ingles com a frase trocada */
+#define LATINO (lingua == LINGUA_PT || lingua == LINGUA_ES || lingua == LINGUA_IT || \
+                lingua == LINGUA_DE || lingua == LINGUA_FR || lingua == LINGUA_RU)
+#define CHINES (lingua == LINGUA_CN || lingua == LINGUA_TW)
+#define N_LINGUA 11   /* os botoes da tela de idioma (o chines e um so), em paginas */
+/* japones ou chines: a fonte da Dinkie, linha de 12 px, quebra por caractere */
+#define CJK (lingua == LINGUA_JP || lingua == LINGUA_KO || lingua == LINGUA_VN || CHINES)
+/* qualquer idioma que nao o ingles: o tr() troca a frase. O portugues usa o
+   desenho do ingles com a frase trocada (acentos na fonte do port, 142+). */
+#define TRAD (lingua != LINGUA_EN)
+static int lingua = LINGUA_EN;   /* o idioma do port (ngo_ds.sav v4) */
+static const char *tr(const char *en);          /* o japones da frase, ou ela */
+/* so no portugues: a frase traduzida (os outros idiomas a traduzem no desenho) */
+#define trl(s) (LATINO ? tr(s) : (s))
+static int texto_px(const char *t, int n);
+static int jp_quebra(const char *t, int larg);
+static void jp_desenha(uint8_t *b, int x, int y, const char *t, int n, uint8_t c);
+static void jp_corta(const char *m, int larg, char *out, int tam);
+static int lt_b(uint8_t *b, int x, int y, const char *s, uint8_t c);   /* rotulo traduzido */
+static int lt_w(const char *s);
+static int tem_jp_u8(const char *t);
+static int textw_u8(const char *s);
+static unsigned jp_le(const char **ps, const char *fim);
+static int jp_w(unsigned u);
+static int io_quebra(uint8_t *d, int x, int y, const char *m, int cols, int maxlin, uint8_t cor);
+static int text_u8(uint8_t *b, int x, int y, const char *s, uint8_t c);
+static int text_u8_esc(uint8_t *b, int x, int y, const char *s, int n, uint8_t c, int e);
+static const char *dia_txt(int n);                 /* "DAY 15" no idioma */
+static int fe_w(const char *s, int n);
+static void fe_txt(uint8_t *b, int x, int y, const char *s, int n, uint8_t c);
+static int text_cabe(uint8_t *b, int x, int y, const char *s, int maxw, uint8_t c, int centro);
+static const char *com_dia(const char *rot, int n);
+static void dia_grande(uint8_t *g, int y, const char *num, uint8_t c);
+static int u8_chars(const char *t, int nch, int max);
 
 /* --- indices de cor que so existem em tempo de execucao ----------------- */
 #define C_SUBW  245
@@ -369,7 +420,7 @@ static int jn_clip = JN_TOP;
    telas e nao tem banda nenhuma, entao ali a conversa fica centrada como
    sempre. */
 #define JN_COLS    (KY_SURTO ? 28 : 34)
-#define JN_LINE    9
+#define JN_LINE    (CJK ? 13 + VLP : 9)
 #define JN_GAP     4
 #define JN_AVA_X   (KY_SURTO ? 24 : 4)    /* a foto dela */
 #define JN_BUB_X   (KY_SURTO ? 50 : 30)   /* onde comeca o balao da Ame */
@@ -416,13 +467,13 @@ static int jn_clip = JN_TOP;
 #define TW_TITLE    9                    /* barra com o nome da janela */
 #define TW_HEAD    12                    /* faixa com avatar, nome e arroba */
 #define TW_COLS    39
-#define TW_LINE    9
+#define TW_LINE    (CJK ? 12 + VLP : 9)
 #define TW_X       8
 #define TW_SWIPE   24                    /* arraste que vira troca de pagina */
 #define TW_BODY    (17 + TW_TITLE)       /* primeira linha do texto */
 #define TW_MAXL    4                     /* linhas de texto quando ha foto */
-#define TW_MAXLF   8                     /* ...e o maximo, empurrando a foto */
-#define TW_MAXL2   13                    /* quando o post e so texto */
+#define TW_MAXLF   (CJK ? 7 : 8)   /* ...e o maximo, empurrando a foto */
+#define TW_MAXL2   (CJK ? 8 : 13)  /* quando o post e so texto */
 #define TW_IMG_Y   64
 #define TW_IMG_X   ((256 - TW_IMG_W) / 2)
 #define TW_COM_Y   167                   /* faixa do comentario */
@@ -500,7 +551,8 @@ static int st_vis(void)
 }
 #define DR_ANIM  264             /* Constants.SLOW: 4,4 s dela tomando */
 #define DR_RAMP   72             /* 1,2 s do shader subindo (DOTween) */
-#define DR_HOLD  300             /* 5 s no auge, antes do post */
+#define DR_HOLD  132             /* Constants.MIDDLE no auge, antes do post */
+/* revamp das drogas */
 #define DR_MOD   150             /* dose recomendada: sem shader nenhum */
 #define FX_OD    0
 #define FX_OD2   1
@@ -589,7 +641,7 @@ static uint16_t kk_buf[256];
 /* A cena do INTERNET OVERDOSE, declarada aqui em cima porque o cena_opc - o
    gancho por onde ela oferece resposta - vem antes dela no arquivo. */
 #define IO_CURTO 0       /* 1 encurta as conversas, so para teste rapido */
-#define CENA_TESTE 1       /* 1 confere os grupos de imagens na tela de saves */
+#define CENA_TESTE 0       /* 1 confere os grupos de imagens na tela de saves */
 #define IO_SOM_SONDA 0   /* 1 escreve a faixa no ar e o filtro na tela de baixo */
 #define IO_SONDA 0       /* 1 escreve os contadores da webcam na tela.
                             Com a inversao do dia 27 ligada os indices 1 e 2
@@ -643,6 +695,7 @@ static int io_toque = 0;         /* o jogador tocou: pula a espera (DelaySkippab
    tela. -1 = todas as de todos os posts. */
 static int tl_rep_post = -1, tl_rep_vis = 0;
 static void som_reset(void);
+static int som_tipo;              /* definicao provisoria; o valor vem la embaixo */
 /* O forum do dia 26 anda em dois tempos, com a transmissao no meio: quando
    subiu o ultimo post, e se ela ja foi ao ar. */
 static int io_d26_ult = 0;
@@ -819,6 +872,11 @@ static const uint16_t sc_rgb[SC_N] = {
    bottom_clean - o papel de parede limpo usa 20..41 - e a parede saia manchada. */
 static const uint8_t CAT_SLOT[5] = { 237, 237, 237, 238, 239 };
 #define ANIM_SUMAHO 2
+#define ANIM_SPINNER1 12   /* stream_ame_handspinner1: pegar o spinner */
+#define ANIM_SPINNER2 45   /* stream_ame_handspinner2: ela girando */
+#define TAMPA_TESTE 0      /* 1: o X faz de tampa (so teste) */
+#define ANIM_HENOJI   46   /* stream_ame_henoji: emburrada (Event_WebCamAngry) */
+static void anim_forca(int i);
 static int ame_talk(void);           /* a variante dele pelo humor (WatchSp) */
 static int anim_e_talk(int i);
 // WebCamManager.GetStatusFace: com Yami e Amor em 80+ o rosto dela e o da
@@ -867,6 +925,9 @@ static int io_agua = 0;
 // repintavam 75 pixels do papel de parede.
 #define C_ANON0  221           /* 221..226: as fotinhas dos anonimos */
 #define C_EMOJI0 227           /* 227..234: a paleta dos emoji */
+/* Diferente de 0: o emoji sai como silhueta nesta cor (a legenda da live, onde
+   227..234 sao cores da animacao). */
+static uint8_t emoji_mono = 0;
 #define C_EPIDIM 208           /* rampa de 8 tons do fundo apagado */
 // Indices proprios: 235/236 sao o fundo apagado (C_DIMBG/C_DIMTX) e 237..239
 // sao os da ficha. Reaproveitando aqueles, o "print" escurecido atras da janela
@@ -1106,6 +1167,16 @@ static int rev_n = 0;             /* quantos ja entraram por completo */
 static int rev_t = 0;             /* quadros dentro do icone atual */
 static uint8_t rot_atalhos = 0x3F;/* quais atalhos respondem ao toque */
 static int jn_topo = 0;           /* a conversa esta na tela de cima */
+/* A paleta do JINE so vale quando a imagem dele ja esta na tela de baixo;
+   antes disso ela espera o vblank que leva a imagem (jn_pal_pend). */
+static int jn_na_tela = 0;
+static void jn_pal_agora(void)
+{
+    if (state != ST_JINE || jn_na_tela || jn_topo || jn_duplo)
+        dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+    else
+        jn_pal_pend = 1;
+}
 
 /* --- o e-mail do aluguel (Dia 3) ---------------------------------------- */
 #define C_MW_BG   200            /* o fundo da janela */
@@ -1141,7 +1212,8 @@ static uint16_t pal_go[256];
    dar para testar o final sem jogar o mes inteiro. */
 #define OPC_X   12                /* os botoes de resposta do jogador */
 #define OPC_W   232
-#define OPC_H   22
+static int opc_h = 22;           /* a altura dos botoes de resposta da vez */
+#define OPC_H   opc_h
 #define OPC_GAP 4
 #define OPC_COLS ((OPC_W - 30) / FONT_W)   /* cabe no botao, fora o balaozinho */
 
@@ -1481,12 +1553,18 @@ static void ky_monta(int perg, int resposta, int total)
 
 /* --- Ending_Needy: a morte --------------------------------------------- */
 #define ND_MUDO   150            /* 2,5 s de silencio antes do baque */
-#define ND_TREME  120            /* o zugozugozugo, com a tela sacudindo */
-#define ND_VERM    40            /* a tela inteira indo para o vermelho */
-#define ND_GLITCH  30            /* 0,5 s de fita rasgando */
-#define ND_IMG     90            /* a imagem entra */
-#define ND_FACA   120            /* o zubasi */
+#define ND_TREME  120            /* o zugozugozugo + Bleeding, a tela sacudindo */
+#define ND_VERM    20            /* o Bleeding entrando (o vermelho escuro) */
+#define ND_ANIM    90            /* 1,5 s: a animacao ja ativa, sob o vermelho */
+#define ND_BUGO   120            /* do zubasi ao bugo: 2 s */
 #define ND_BAQUE  240            /* o bugo, e o solavanco final */
+static unsigned nd_vbl = 0;      /* o relogio da sequencia e o vblank */
+static int nd_red = 0;           /* voltas, so para o respiro do surto */
+static int nd_q = -1;            /* o ultimo quadro do KyouizonEndAnimation posto */
+/* o ShaderAudioFader no surto (o som do GoCrazy/Kyouizon); definidos la embaixo */
+#define SOM_KYOU  6
+static void som_efeito(int tipo, int p0, int p1, int dur, int espera);
+static void som_reset(void);
 static int nd_on = 0;
 static int nd_do_jine = 0;  /* veio do surto: a conversa continua na tela */
 static void ky_limpa(void);  /* definido junto com a cena do surto */
@@ -1572,8 +1650,10 @@ static int jn_opc_base(void)
     return jn_duplo ? 380 : 188;
 }
 
+static void opc_calcula(void);
 static int jn_opc_y0(int n)
 {
+    opc_calcula();
     return jn_opc_base() - (n * OPC_H + (n - 1) * OPC_GAP) - 4;
 }
 
@@ -1588,6 +1668,43 @@ static int jn_resv_opc(int n)
 }
 static int rot_opc = -1;          /* primeira resposta oferecida, -1 = nenhuma */
 static int rot_opc_n = 0;         /* quantas respostas */
+
+/* No japones, se alguma resposta da vez nao cabe numa linha, os botoes ganham
+   a segunda (32 px). */
+static void opc_calcula(void)
+{
+    opc_h = 22;
+    if (!CJK) return;
+    const char *cop[OPC_MAX];
+    int n = cena_opc(cop);
+    if (n <= 0 && rot_opc >= 0) {
+        n = rot_opc_n > OPC_MAX ? OPC_MAX : rot_opc_n;
+        for (int i = 0; i < n; i++) cop[i] = rot_fala[rot_opc + i];
+    }
+    for (int i = 0; i < n; i++) {
+        const char *m = tr(cop[i]);
+        if (texto_px(m, (int)strlen(m)) > OPC_COLS * FONT_W) { opc_h = 32; return; }
+    }
+}
+
+/* O texto de um botao de resposta no japones (b NULL = no JINE, com recorte). */
+static void opc_texto(uint8_t *b, int x, int y, const char *m)
+{
+    int larg = OPC_COLS * FONT_W;
+    char cut[200];
+    if (opc_h > 22) {
+        int n1 = jp_quebra(m, larg);
+        const char *m2 = m + n1;
+        while (*m2 == ' ' || *m2 == '\n') m2++;
+        if (!*m2) { jp_desenha(b, x, y + (opc_h - 12) / 2, m, n1, C_TEXT); return; }
+        jp_desenha(b, x, y + 3, m, n1, C_TEXT);
+        jp_corta(m2, larg, cut, sizeof cut);
+        jp_desenha(b, x, y + 17, cut, (int)strlen(cut), C_TEXT);
+        return;
+    }
+    jp_corta(m, larg, cut, sizeof cut);
+    jp_desenha(b, x, y + 5, cut, (int)strlen(cut), C_TEXT);
+}
 /* Quanto ela demora para escrever uma fala: uma base mais o tamanho. Com um
    valor fixo, um recado de uma linha e um de cinco chegavam no mesmo intervalo,
    e a conversa virava bombardeio. */
@@ -1738,6 +1855,7 @@ static void draw_message(void);
 static void draw_net(void);
 static void draw_netapp(void);
 static void draw_pick(void);
+#define PK_LP (CJK ? 12 + VLP : 9)   /* linha dos bonus */
 static void draw_pick_top(void);
 static void draw_pill(void);
 static void draw_result(void);
@@ -2082,8 +2200,13 @@ static void tm_flush(void)
 static void tm_rush(void)
 {
     if (tm_t < 0) return;
-    for (int k = 0; k < tm_n; k++) tm_sound(tm_ord[k]);
-    tm_t = TM_WAIT0 + (tm_n - 1) * TM_STEP + TM_BADGE + TM_COUNT;
+    int alvo = TM_WAIT0 + (tm_n - 1) * TM_STEP + TM_BADGE + TM_COUNT;
+    // So adianta: apertar de novo nao pode tocar os sons outra vez nem voltar
+    // o relogio (antes, A ou toque repetidos prendiam o painel para sempre).
+    if (tm_t >= alvo) return;
+    for (int k = 0; k < tm_n; k++)
+        if (tm_t < TM_WAIT0 + k * TM_STEP) tm_sound(tm_ord[k]);   /* os que faltavam */
+    tm_t = alvo;
     dirty = 1;
 }
 
@@ -2098,9 +2221,23 @@ static void tm_panel(int dx, int dy)
     for (int i = 0; i < N_STATS; i++) {
         int y = stat_rows[i].y;
         // "Mental Darkness" nao cabe numa linha so
-        if (i == 3) {
+#define ROT_W (BAR_X - 8 - 3 * FONT_W - TM_X - 30 - 3)   /* o rotulo ate o numero */
+        if (i == 3 && CJK) {       /* no jogo: "やみ", uma linha so */
+            text_b(sub_gfx, dx + TM_X + 30, dy + y, "Darkness", C_TEXT);
+        } else if (i == 3 && LATINO) {
+            const char *md = tr("Mental Darkness");
+            int k = 0; while (md[k] && md[k] != ' ') k++;
+            if (!md[k]) {                      /* uma palavra so ("Менталочка") */
+                text_cabe(sub_gfx, dx + TM_X + 30, dy + y, "Mental Darkness", ROT_W, C_TEXT, 0);
+            } else {
+            text_n(sub_gfx, dx + TM_X + 30, dy + y - 4, md, k, C_TEXT);
+            text_n(sub_gfx, dx + TM_X + 30, dy + y + 5, md + k + (md[k] == ' '), 20, C_TEXT);
+            }
+        } else if (i == 3) {
             text_b(sub_gfx, dx + TM_X + 30, dy + y - 4, "Mental", C_TEXT);
             text_b(sub_gfx, dx + TM_X + 30, dy + y + 5, "Darkness", C_TEXT);
+        } else if (i > 0) {
+            text_cabe(sub_gfx, dx + TM_X + 30, dy + y, stat_rows[i].label, ROT_W, C_TEXT, 0);
         } else {
             text_b(sub_gfx, dx + TM_X + 30, dy + y, stat_rows[i].label, C_TEXT);
         }
@@ -2125,7 +2262,9 @@ static void tm_panel(int dx, int dy)
         utoa_r((unsigned)v, buf);
         int n = 0; while (buf[n]) n++;
         if (i == 0) {
-            text_b(sub_gfx, dx + TM_X + 90 + tremor, dy + y, buf, cor);
+            int nx = 30 + textw(stat_rows[0].label) + FONT_W;
+            if (nx < 90) nx = 90;
+            text_b(sub_gfx, dx + TM_X + nx + tremor, dy + y, buf, cor);
         } else {
             text_b(sub_gfx, dx + BAR_X - 8 - n * FONT_W + tremor, dy + y, buf, cor);
             draw_bar(dx, dy, y, v, tm_teto(i));
@@ -2456,7 +2595,7 @@ static int lg_certo(void)
 
 static void draw_loginwin(void)
 {
-    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+    jn_pal_agora();
     memcpy(jn_buf, jine_bg, 256 * 192);
 
     // barra de titulo, igual a do JINE
@@ -2576,7 +2715,7 @@ static void enter_loginwin(void)
     state = ST_LOGINWIN; t = 0; dirty = 1;
     sfx(SND_UI_CLICK);
     jn_pal_load();
-    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+    jn_pal_agora();
 }
 
 // Que tecla o toque acertou? Devolve o caractere, 0 se nenhuma.
@@ -2623,6 +2762,7 @@ static void draw_fim_dlg(uint8_t *b)
        embaralhada atras dela. Aqui eles sao escolhidos olhando o que esta na
        tela. Roda uma vez por final, entao a varredura nao pesa. */
     uint8_t fd_bg = FD_BG, fd_ed = FD_ED, fd_sel = FD_SEL, fd_tx = FD_TX;
+    uint8_t fd_ciano = FD_ED, fd_rosa = FD_SEL;
     {
         uint8_t uso[256];
         memset(uso, 0, sizeof uso);
@@ -2639,47 +2779,133 @@ static void draw_fim_dlg(uint8_t *b)
         // neste instante nao a torna livre: repintar um desses indices estraga
         // a cor para o resto da partida.
         for (int i = 240; i < 256; i++) uso[i] = 1;
-        uint8_t esc[4] = { FD_BG, FD_ED, FD_SEL, FD_TX };
+        uint8_t esc[6] = { FD_BG, FD_ED, FD_SEL, FD_TX, FD_ED, FD_SEL };
         int n = 0;
-        for (int i = 255; i >= 1 && n < 4; i--)
+        for (int i = 255; i >= 1 && n < 6; i--)
             if (!uso[i]) esc[n++] = (uint8_t)i;
         fd_bg = esc[0]; fd_ed = esc[1]; fd_sel = esc[2]; fd_tx = esc[3];
+        fd_ciano = esc[4]; fd_rosa = esc[5];
     }
-    pal[fd_bg]  = pal_bottom[C_PANELBG];
-    pal[fd_ed]  = pal_bottom[C_PANELED];
-    pal[fd_sel] = pal_bottom[C_SEL];
-    pal[fd_tx]  = pal_bottom[C_TEXT];
+    // As cores da janela "the end" do jogo: corpo quase branco, moldura dupla
+    // ciano/lilas, titulo e texto roxos, botao lilas claro, enfeite rosa.
+    pal[fd_bg]    = ARGB16(1, 31, 30, 31);   /* o corpo e a barra de titulo */
+    pal[fd_ed]    = ARGB16(1, 24, 21, 30);   /* lilas: moldura de dentro, linhas */
+    pal[fd_sel]   = ARGB16(1, 29, 27, 31);   /* a face do botao */
+    pal[fd_tx]    = ARGB16(1, 11, 8, 23);    /* roxo: titulo, texto, icones */
+    pal[fd_ciano] = ARGB16(1, 18, 27, 29);   /* ciano: a moldura de fora */
+    pal[fd_rosa]  = ARGB16(1, 30, 14, 22);   /* o enfeite do canto */
     dmaCopy(kk(pal), BG_PALETTE_SUB, 256 * 2);
     if (jn_duplo && (b == jn_buf || b == jn_buf2))
         dmaCopy(kk(pal), BG_PALETTE, 256 * 2);
 
-    fill_b(b, FDLG_X, FDLG_Y, FDLG_W, FDLG_H, fd_bg);
-    for (int i = 0; i < FDLG_W; i++) {
-        pxb(b, FDLG_X + i, FDLG_Y, fd_ed);
-        pxb(b, FDLG_X + i, FDLG_Y + FDLG_H - 1, fd_ed);
+    const int x = FDLG_X, y = FDLG_Y, w = FDLG_W, h = FDLG_H;
+    fill_b(b, x, y, w, h, fd_bg);
+    for (int i = 0; i < w; i++) {                  /* moldura dupla */
+        pxb(b, x + i, y, fd_ciano);         pxb(b, x + i, y + h - 1, fd_ciano);
+        pxb(b, x + i, y + 1, fd_ed);        pxb(b, x + i, y + h - 2, fd_ed);
     }
-    for (int i = 0; i < FDLG_H; i++) {
-        pxb(b, FDLG_X, FDLG_Y + i, fd_ed);
-        pxb(b, FDLG_X + FDLG_W - 1, FDLG_Y + i, fd_ed);
+    for (int i = 0; i < h; i++) {
+        pxb(b, x, y + i, fd_ciano);         pxb(b, x + w - 1, y + i, fd_ciano);
+        pxb(b, x + 1, y + i, fd_ed);        pxb(b, x + w - 2, y + i, fd_ed);
     }
-    fill_b(b, FDLG_X + 1, FDLG_Y + 1, FDLG_W - 2, 12, fd_sel);
-    // A janela do fim e do sistema, nao da conversa: no jogo ela se chama
-    // "the end".
-    text_b(b, FDLG_X + 5, FDLG_Y + 3, "the end", fd_bg);
-    if (fim_atual >= 0) {
-        text_b(b, FDLG_X + 8, FDLG_Y + 22, FIM_RAZAO(fim_atual, 0), fd_tx);
-        text_b(b, FDLG_X + 8, FDLG_Y + 32, FIM_RAZAO(fim_atual, 1), fd_tx);
+    // a barra de titulo: o quadradinho, "the end" e os tres botoes
+    for (int i = 2; i < w - 2; i++) pxb(b, x + i, y + 14, fd_ed);
+    fill_b(b, x + 5, y + 5, 6, 6, fd_tx);
+    text_b(b, x + 14, y + 4, "the end", fd_tx);
+    for (int k = 0; k < 3; k++) {
+        int bx = x + w - 34 + k * 10, by = y + 4;
+        for (int i = 0; i < 8; i++) {
+            pxb(b, bx + i, by, fd_ed); pxb(b, bx + i, by + 7, fd_ed);
+            pxb(b, bx, by + i, fd_ed); pxb(b, bx + 7, by + i, fd_ed);
+        }
+        if (k == 0) for (int i = 2; i < 6; i++) pxb(b, bx + i, by + 5, fd_tx);   /* _ */
+        if (k == 1) for (int i = 2; i < 6; i++) {                                 /* [] */
+            pxb(b, bx + i, by + 2, fd_tx); pxb(b, bx + i, by + 5, fd_tx);
+            pxb(b, bx + 2, by + i, fd_tx); pxb(b, bx + 5, by + i, fd_tx);
+        }
+        if (k == 2) for (int i = 2; i < 6; i++) {                                 /* X */
+            pxb(b, bx + i, by + i, fd_tx); pxb(b, bx + 7 - i, by + i, fd_tx);
+        }
     }
+    // o motivo, centrado
+    const char *rz = NULL;
+    if (fim_atual >= 0 && CJK) {
+        // a frase inteira: as duas metades com um espaco (como o
+        // mktexto_jp.py a indexa)
+        static char rzb[160];
+        snprintf(rzb, sizeof rzb, "%s %s", FIM_RAZAO(fim_atual, 0), FIM_RAZAO(fim_atual, 1));
+        rz = tr(rzb);
+        if (rz == rzb || !tem_jp_u8(rz)) rz = NULL;
+    }
+    if (rz) {
+        for (int l = 0; l < 2 && *rz; l++) {
+            int n = jp_quebra(rz, w - 12);
+            char lb[96];
+            int k = n < (int)sizeof lb - 1 ? n : (int)sizeof lb - 1;
+            memcpy(lb, rz, k); lb[k] = 0;
+            if (k && lb[k - 1] == '\n') lb[k - 1] = 0;
+            text_u8(b, x + (w - textw_u8(lb)) / 2, y + 21 + l * 12, lb, fd_tx);
+            rz += n;
+            while (*rz == ' ' || *rz == '\n') rz++;
+        }
+    } else if (fim_atual >= 0) {          /* o ingles e os latinos */
+        // O dicionario tem a frase INTEIRA: as metades soltas saiam em ingles.
+        // Quebra por palavra em duas linhas; se nao couber, a fonte estreita.
+        static char rzb[160];
+        snprintf(rzb, sizeof rzb, "%s %s", FIM_RAZAO(fim_atual, 0), FIM_RAZAO(fim_atual, 1));
+        const char *f = tr(rzb);
+        int maxw = w - 12;
+        // fonte normal em 2 linhas; estreita em 2; estreita em 3 (mais juntas)
+        for (int modo = 0; modo < 3; modo++) {
+            int estreita = modo > 0, maxl = modo == 2 ? 3 : 2;
+            const char *p = f;
+            int ini[3], tam[3], nl = 0;
+            while (*p && nl < 3) {
+                while (*p == ' ' || *p == '\n') p++;
+                int n = 0, corte = 0;
+                while (p[n] && p[n] != '\n') {
+                    int lw = estreita ? fe_w(p, n + 1) : (n + 1) * FONT_W;
+                    if (lw > maxw) break;
+                    n++;
+                    // o " !" do frances nao comeca linha sozinho
+                    if ((p[n] == ' ' && !(p[n + 1] && strchr("!?:;", p[n + 1]))) ||
+                        p[n] == 0 || p[n] == '\n') corte = n;
+                }
+                if (p[n] && p[n] != '\n' && corte) n = corte;
+                if (!n) break;
+                ini[nl] = (int)(p - f); tam[nl] = n; nl++;
+                p += n;
+            }
+            while (*p == ' ' || *p == '\n') p++;
+            if ((*p || nl > maxl) && modo < 2) continue;    /* nao coube: o proximo modo */
+            int y1 = maxl == 3 ? y + 18 : y + 22, dl = maxl == 3 ? 9 : 10;
+            for (int l = 0; l < nl; l++) {
+                const char *q = f + ini[l];
+                int lw = estreita ? fe_w(q, tam[l]) : tam[l] * FONT_W, xx = x + (w - lw) / 2;
+                if (estreita) fe_txt(b, xx, y1 + l * dl, q, tam[l], fd_tx);
+                else for (int i = 0; i < tam[l]; i++) draw_char_b(b, xx + i * FONT_W, y1 + l * dl, q[i], fd_tx);
+            }
+            break;
+        }
+    } else if (fim_atual >= 0)
+        for (int l = 0; l < 2; l++) {
+            const char *t = FIM_RAZAO(fim_atual, l);
+            text_b(b, x + (w - textw(t)) / 2, y + 22 + l * 10, t, fd_tx);
+        }
+    // o OK, com relevo: claro em cima/esquerda, lilas embaixo/direita
     fill_b(b, FDLG_BX, FDLG_BY, FDLG_BW, 16, fd_sel);
     for (int i = 0; i < FDLG_BW; i++) {
-        pxb(b, FDLG_BX + i, FDLG_BY, fd_ed);
+        pxb(b, FDLG_BX + i, FDLG_BY, fd_bg);
         pxb(b, FDLG_BX + i, FDLG_BY + 15, fd_ed);
     }
-    // O "OK" sai na cor de fundo da propria janela, que ja esta escolhida.
+    for (int i = 0; i < 16; i++) {
+        pxb(b, FDLG_BX, FDLG_BY + i, fd_bg);
+        pxb(b, FDLG_BX + FDLG_BW - 1, FDLG_BY + i, fd_ed);
+    }
     // EndingDialog: no Ideon o botao diz "Thank you".
     {
         const char *ok = fim_atual == FIM_IDEON ? "Thank you" : "OK";
-        text_b(b, FDLG_BX + (FDLG_BW - textw(ok)) / 2, FDLG_BY + 4, ok, fd_bg);
+        text_b(b, FDLG_BX + (FDLG_BW - textw(ok)) / 2, FDLG_BY + 4, ok, fd_tx);
     }
 }
 
@@ -2705,6 +2931,17 @@ static void text_esc(uint8_t *b, int x, int y, const char *t, uint8_t c, int e)
 // seriam 456 px numa linha so.
 static void nome_2x(uint8_t *b, int y, const char *t)
 {
+    if ((t = trl(t)), CJK && tem_jp_u8(tr(t))) {   /* em dobro, 120 px por linha */
+        const char *j = tr(t);
+        while (*j) {
+            int n = jp_quebra(j, 120);
+            text_u8_esc(b, 8, y + 6, j, n, 1, 2);
+            y += JF_ALT * 2 + 2;
+            j += n;
+            while (*j == ' ' || *j == '\n') j++;
+        }
+        return;
+    }
     const int COLS = 256 / (FONT_W * 2);      /* 21 caracteres por linha */
     char lin[32];
     int i = 0;
@@ -2785,6 +3022,11 @@ static void bd_bloqueio(uint8_t *d, int quem)
 {
     memcpy(d, tweet_bg, 256 * 192);
     const char *t = BD_BLOQ[quem];
+    if (CJK) {             /* os dois avisos pelo text_b, que traduz */
+        text_b(d, (256 - textw(t)) / 2, 74, t, C_TEXT);
+        text_b(d, (256 - textw("Unable to view twits.")) / 2, 110, "Unable to view twits.", C_PANELED);
+        return;
+    }
     int n = 0; while (t[n]) n++;
     tw_str(d, (256 - n * FONT_W) / 2, 74, t, n, C_TEXT);
     tw_str(d, (256 - 21 * FONT_W) / 2, 110, "Unable to view twits.", 21,
@@ -2815,12 +3057,13 @@ static void bd_comeca(void)
     fim_dlg = 0;
     bd_on = 1; bd_f = 0; bd_fase = 0; bd_t = 0;
     // O go_avancar acabou de carregar a paleta da regua de dias na tela de
-    // cima; sem devolver a da webcam, a Ame saia preta.
-    anim_set(anim_i);
+    // cima; sem devolver a da webcam, a Ame saia preta. NgoEvent.startEvent:
+    // WatchSp - ela no celular.
+    anim_set(ame_talk());
     anim_tick();
     state = ST_JINE; t = 0;
     jn_pal_load();
-    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+    jn_pal_agora();
     jn_scroll = 0;
     draw_jine();
 }
@@ -2911,8 +3154,17 @@ static void nd_mostra(void)
 {
     // So agora a conversa larga as telas, e as camadas do surto saem com ela.
     if (nd_do_jine) { jn_duplo = 0; ky_surto = 0; ky_limpa(); nd_do_jine = 0; }
-    dmaCopy(needy_cima, main_gfx, NEEDY_W * NEEDY_H);
-    dmaCopy(needy_baixo, sub_gfx, NEEDY_W * NEEDY_H);
+    FILE *f = fs_mount() ? fopen("cena_needy.dat", "rb") : NULL;
+    int ok = f && fread(jn_buf, 1, 256 * 192, f) == 256 * 192
+               && fread(jn_buf2, 1, 256 * 192, f) == 256 * 192;
+    if (f) fclose(f);
+    if (ok) {                     /* sem heap: o grupo inteiro nao cabe aqui */
+        dmaCopy(jn_buf, main_gfx, NEEDY_W * NEEDY_H);
+        dmaCopy(jn_buf2, sub_gfx, NEEDY_W * NEEDY_H);
+    } else {
+        dmaCopy(needy_cima, main_gfx, NEEDY_W * NEEDY_H);
+        dmaCopy(needy_baixo, sub_gfx, NEEDY_W * NEEDY_H);
+    }
     memcpy(pal_needy, needy_pal, NEEDY_NCOR * 2);
     dmaCopy(kk(pal_needy), BG_PALETTE, 256 * 2);
     dmaCopy(kk(pal_needy), BG_PALETTE_SUB, 256 * 2);
@@ -2968,24 +3220,26 @@ static uint16_t nd_pa[256], nd_pb[256];
    lidos do cartao quando a tela comeca a tremer e soltos quando a imagem final
    entra. Sem memoria ou sem arquivo, a sequencia so nao aparece. */
 #define NDFX_Q   (512 + 2 * 256 * 192)          /* paleta + duas telas */
-static uint8_t *nd_fx;
-static void nd_fx_le(void)
+static uint16_t nd_fxpal[256];
+/* Um quadro (paleta + duas telas) do cartao para o nd_fxpal e o jn_buf/jn_buf2.
+   Inteiro no heap eram 386 KB: nunca coube, e a sequencia nao aparecia. */
+static int nd_fx_carrega(int q)
 {
-    if (nd_fx) return;
     FILE *f = fs_mount() ? fopen("needy_fx.dat", "rb") : NULL;
-    if (!f) return;
-    nd_fx = (uint8_t *)malloc(4 * NDFX_Q);
-    if (nd_fx && (fseek(f, 8, SEEK_SET) != 0 || fread(nd_fx, 1, 4 * NDFX_Q, f) != 4 * NDFX_Q)) {
-        free(nd_fx); nd_fx = NULL;
-    }
+    if (!f) return 0;
+    int ok = fseek(f, 8 + (long)q * NDFX_Q, SEEK_SET) == 0
+          && fread(nd_fxpal, 1, 512, f) == 512
+          && fread(jn_buf, 1, 256 * 192, f) == 256 * 192
+          && fread(jn_buf2, 1, 256 * 192, f) == 256 * 192;
     fclose(f);
+    return ok;
 }
 static void nd_fx_quadro(int q)
 {
-    const uint8_t *b = nd_fx + q * NDFX_Q;
-    dmaCopy(b + 512, main_gfx, 256 * 192);
-    dmaCopy(b + 512 + 256 * 192, sub_gfx, 256 * 192);
-    memcpy(nd_pa, b, 512);
+    if (!nd_fx_carrega(q)) return;
+    dmaCopy(jn_buf, main_gfx, 256 * 192);
+    dmaCopy(jn_buf2, sub_gfx, 256 * 192);
+    memcpy(nd_pa, nd_fxpal, 512);
     dmaCopy(nd_pa, BG_PALETTE, 256 * 2);
     dmaCopy(nd_pa, BG_PALETTE_SUB, 256 * 2);
 }
@@ -2995,10 +3249,13 @@ static void nd_vermelho(int g)
     for (int i = 0; i < 256; i++) {
         uint16_t c = nd_pal0[i], d = nd_pal1[i];
         int r = c & 31, gg = (c >> 5) & 31, bb = (c >> 10) & 31;
-        nd_pa[i] = ARGB16(1, r + (31 - r) * g / 255, gg * (255 - g) / 255,
+        // o Bleeding do video: vermelho escuro (~140,0,0), a mesa so sugerida
+        int tr = 13 + r / 4;
+        nd_pa[i] = ARGB16(1, r + (tr - r) * g / 255, gg * (255 - g) / 255,
                           bb * (255 - g) / 255);
         r = d & 31; gg = (d >> 5) & 31; bb = (d >> 10) & 31;
-        nd_pb[i] = ARGB16(1, r + (31 - r) * g / 255, gg * (255 - g) / 255,
+        tr = 13 + r / 4;
+        nd_pb[i] = ARGB16(1, r + (tr - r) * g / 255, gg * (255 - g) / 255,
                           bb * (255 - g) / 255);
     }
     dmaCopy(nd_pa, BG_PALETTE, 256 * 2);
@@ -3021,7 +3278,7 @@ static void nd_comeca(void)
     n_toast = 0;
     fim_atual = FIM_NEEDY;
     fim_dlg = 0;
-    nd_on = 1; nd_fase = 0; nd_t = 0;
+    nd_on = 1; nd_fase = 0; nd_t = 0; nd_vbl = vbl_count; nd_q = -1;
     if (fim_atual != FIM_NEEDY) nd_do_jine = 0;
     bgm_stop();                      /* AudioManager.StopAll */
     bgHide(veu_bg);
@@ -3037,63 +3294,83 @@ static void nd_comeca(void)
     state = ST_FIMNEEDY; t = 0;
 }
 
+/* A sombra dela sobre a mesa clareada (o primeiro instante do
+   KyouizonEndAnimation, visto no video): a silhueta do quadro B (a tela magenta),
+   em cinza e quadriculada - meio transparente, como no original. */
+static void nd_sombra(uint8_t *tela, const uint8_t *q, const uint16_t *pal)
+{
+    // a cor do fundo do quadro B e a do canto; o resto e a silhueta
+    uint8_t fundo = q[0];
+    int melhor = 0, dmin = 1 << 30;
+    for (int i = 1; i < 256; i++) {           /* o cinza mais perto de (19,19,21) */
+        int r = pal[i] & 31, g = (pal[i] >> 5) & 31, bb = (pal[i] >> 10) & 31;
+        int dd = (r - 19) * (r - 19) + (g - 19) * (g - 19) + (bb - 21) * (bb - 21);
+        if (dd < dmin) { dmin = dd; melhor = i; }
+    }
+    for (int y = 0; y < 192; y++)
+        for (int x = (y & 1); x < 256; x += 2)
+            if (q[y * 256 + x] != fundo) pxb(tela, x, y, (uint8_t)melhor);
+}
+
 static void nd_tick(void)
 {
     if (!nd_on) return;
-    nd_t++;
-    // Vindo do surto, os 2,5 s de silencio do original ficavam com a tela
-    // parada e pareciam trava. O efeito continua respirando ate a imagem.
-    if (nd_do_jine && nd_fase <= 1) {
-        ky_anim++;
-        if ((nd_t & 3) == 0) { ky_efeito(); draw_jine(); }
+    // O relogio e o VBLANK (como no ky_tick): contando voltas, com o surto
+    // redesenhando as duas telas, os 2,5 s de silencio passavam de 4 s.
+    unsigned agora = vbl_count;
+    int d = (int)(agora - nd_vbl);
+    if (d < 1) d = 1;
+    if (d > 20) d = 20;
+    nd_vbl = agora;
+    nd_t += d;
+    // Vindo do surto, o silencio do original nao e tela parada: o efeito
+    // continua respirando ate o Bleeding.
+    if (nd_do_jine && nd_fase == 0) {
+        ky_anim += d;
+        if ((++nd_red & 3) == 0) { ky_efeito(); draw_jine(); }
     }
     switch (nd_fase) {
-    case 0:                                    /* o silencio */
-        if (nd_t >= ND_MUDO) { nd_fase = 1; nd_t = 0; sfx(SND_ZUGOZUGO); nd_fx_le(); }
-        return;
-    case 1:                                    /* a tela sacudindo */
-        nd_treme(3);
-        if (nd_t >= ND_TREME) {
-            nd_fase = 2; nd_t = 0;
-            nd_treme(0);
-            // Guarda o que esta no ar: e daqui que saem o vermelho e o
-            // glitch. As paletas vem das copias em RAM, nao da paleta de
-            // video: lida de la ela voltava zerada e a transicao saia preta.
-            // Em cima esta a webcam, embaixo a area de trabalho escurecida.
+    case 0:                                    /* o silencio (StopAll + 2,5 s) */
+        if (nd_t >= ND_MUDO) {
+            nd_fase = 1; nd_t = 0;
+            sfx(SND_ZUGOZUGO);
+            // Guarda o que esta no ar: e daqui que saem o vermelho e a mesa
+            // clareada. As paletas vem das copias em RAM, nao da paleta de
+            // video (lida de la ela voltava zerada e a transicao saia preta).
             if (nd_do_jine) {
-                // Vindo do surto o que esta nas duas telas e a conversa: e da
-                // paleta DELA que o vermelho tem de partir, nao da webcam.
                 memcpy(nd_pal0, pal_jn, 256 * 2);
                 memcpy(nd_pal1, pal_jn, 256 * 2);
             } else {
                 memcpy(nd_pal0, ame_anims[anim_i].pal, 256 * 2);
                 memcpy(nd_pal1, pal_dim, 256 * 2);
             }
-            // As duas telas saem da VRAM pela CPU. O frame_ram() do quadro da
-            // webcam devolvia um buffer vazio aqui e a tela de cima saia preta
-            // durante o glitch, enquanto a de baixo rasgava certinho.
             memcpy(jn_buf, main_gfx, 256 * 192);
             memcpy(jn_buf2, sub_gfx, 256 * 192);
         }
         return;
-
-    case 2:                                    /* a tela inteira vermelha */
-        nd_vermelho(nd_t * 255 / ND_VERM);
-        // O zubasi tocava so depois de a imagem entrar - um segundo e meio
-        // atrasado em relacao ao que se ve. O golpe E a tela rasgando: o som
-        // sai aqui, no quadro em que o vermelho vira glitch.
-        if (nd_t >= ND_VERM) { nd_fase = 3; nd_t = 0; sfx(SND_ZUBASI); }
+    case 1:                                    /* zugozugozugo: tranco + Bleeding */
+        // DOPunchPosition(20, 2 s, vibrato 10): forte no comeco, amortecendo
+        nd_treme(1 + 3 * (ND_TREME - nd_t) / ND_TREME);
+        nd_vermelho(nd_t >= ND_VERM ? 255 : nd_t * 255 / ND_VERM);
+        if (nd_t >= ND_TREME) { nd_fase = 2; nd_t = 0; nd_treme(0); }
+        return;
+    case 2:                                    /* 1,5 s: a animacao sob o vermelho */
+        nd_vermelho(255);                      /* a paleta vai a cada quadro */
+        if (nd_t >= ND_ANIM) {
+            nd_fase = 3; nd_t = 0; nd_q = -1;
+            som_reset();                       /* ResetShader */
+            sfx(SND_ZUBASI);                   /* o golpe, quando a tela volta */
+        }
         return;
 
     case 3:                                    /* o KyouizonEndAnimation */
-        // MEDIDO no video a 20 fps (tools/mkneedyfx.py): 0,15 s da mesa
-        // clareada, e entao riscos, magenta com a silhueta, a rachadura e o
-        // vidro branco - 0,05 / 0,05 / 0,10 / 0,05 s. Era um "rasgo de fita"
-        // inventado de 0,5 s.
-        if (nd_t == 1) {
+        // MEDIDO no video (1:18,10 a 1:18,53): a mesa clareada com a sombra
+        // dela por ~0,15 s, e entao riscos, magenta com a silhueta, a
+        // rachadura e o vidro branco - 0,05 / 0,05 / 0,10 / 0,05 s.
+        if (nd_q < 0) {
+            nd_q = 0;
             // As camadas do surto saem AGORA: por cima dos quadros elas lavavam
-            // tudo com o zigue-zague do papel de parede (o nd_mostra, que as
-            // desligava, so vem depois).
+            // tudo com o zigue-zague do papel de parede.
             if (nd_do_jine) { jn_duplo = 0; ky_surto = 0; ky_limpa(); nd_do_jine = 0; }
             memcpy(main_gfx, jn_buf, 256 * 192);
             memcpy(sub_gfx, jn_buf2, 256 * 192);
@@ -3107,30 +3384,30 @@ static void nd_tick(void)
                     d2[k][i] = (uint16_t)(0x8000 | (b << 10) | (g << 5) | r);
                 }
             }
+            if (nd_fx_carrega(1)) {            /* a sombra dela, do quadro B */
+                nd_sombra(main_gfx, jn_buf, nd_pa);
+                nd_sombra(sub_gfx, jn_buf2, nd_pb);
+            }
+        }
+        {
+            static const uint8_t QT[4] = { 10, 13, 16, 22 };
+            while (nd_q < 4 && nd_t >= QT[nd_q]) nd_fx_quadro(nd_q++);
+        }
+        // A paleta vai de novo a CADA quadro: outra rotina a repoe no vblank.
+        if (nd_q == 0) {
             dmaCopy(nd_pa, BG_PALETTE, 256 * 2);
             dmaCopy(nd_pb, BG_PALETTE_SUB, 256 * 2);
+        } else {
+            dmaCopy(nd_pa, BG_PALETTE, 256 * 2);
+            dmaCopy(nd_pa, BG_PALETTE_SUB, 256 * 2);
         }
-        if (nd_fx) {
-            if (nd_t == 10) nd_fx_quadro(0);
-            if (nd_t == 13) nd_fx_quadro(1);
-            if (nd_t == 16) nd_fx_quadro(2);
-            if (nd_t == 22) nd_fx_quadro(3);
-        }
-        // A paleta vai de novo a CADA quadro: outra rotina a repoe no vblank
-        // (visto no emulador - o quadro certo durava um instante e desbotava).
-        dmaCopy(nd_pa, BG_PALETTE, 256 * 2);
-        dmaCopy(nd_t < 10 ? nd_pb : nd_pa, BG_PALETTE_SUB, 256 * 2);
         if (nd_t >= 25) {
-            nd_fase = 4; nd_t = 0; nd_mostra();
-            free(nd_fx); nd_fx = NULL;
+            nd_fase = 4; nd_mostra();         /* o nd_t segue: o bugo conta do zubasi */
         }
         return;
 
-    case 4:
-        if (nd_t >= ND_IMG) { nd_fase = 5; nd_t = 0; }
-        return;
-    case 5:
-        if (nd_t >= ND_FACA) { nd_fase = 6; nd_t = 0; sfx(SND_BUGO); }
+    case 4:                                    /* do zubasi ao bugo: 2 s */
+        if (nd_t >= ND_BUGO) { nd_fase = 6; nd_t = 0; sfx(SND_BUGO); }
         return;
     default:                                   /* a virada, e acabou */
         // A tela entorta e FICA torta: o GAME OVER deste final e todo torto.
@@ -3180,6 +3457,9 @@ static void ky_toma_telas(void)
     bgShow(2);
     ky_efeito();
     bgm_outra("bgm_kincho.raw");     /* BGM_event_kincho */
+    // SetShader(Kyouizon): o ShaderAudioFader distorce a musica pelo peso do
+    // shader, que sobe 0,001 por quadro ate 1 e recua 0,2 ao estourar
+    som_efeito(SOM_KYOU, 0, 1000, 0, 0);
     draw_jine();
 }
 
@@ -3187,6 +3467,7 @@ static void ky_toma_telas(void)
 // veu dos atalhos, cada uma com a sua mistura.
 static void ky_limpa(void)
 {
+    if (som_tipo == SOM_KYOU) som_reset();
     dmaCopy(kk(pal_jn), BG_PALETTE, 256 * 2);
     memset(ky_ov, 0, 256 * 192);
     dmaCopy(ky_ov, band_gfx, 256 * 192);
@@ -3216,7 +3497,7 @@ static void ky_comeca(void)
     anim_tick();
     state = ST_JINE; t = 0;
     jn_pal_load();
-    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+    jn_pal_agora();
     jn_scroll = 0;
     draw_jine();
 }
@@ -3360,7 +3641,7 @@ static void ky_tick(void)
         anim_randomize();           /* o rosto dela volta ao normal */
         memcpy(pal_jn, jine_pal, 256 * 2);
         jn_pal_load();
-        dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+        jn_pal_agora();
         jn_add(0, JK_NEEDY, 11, 0, 0);  /* "you know what to do right?" */
         sfx(SND_JINE_RECEIVE);
         jn_scroll = 0;
@@ -3394,9 +3675,7 @@ static void wk_anos(int f)
         for (int i = 0; i < 4; i++)
             b[i] = ROLO[((f / (2 + i)) + i * 5) % 12];
         b[4] = 0;
-        int tw = 8 * FONT_W * 2;
-        text_s(jn_buf, 128 - tw / 2, TL_TITLE_Y, "DAY ", 3, 2);
-        text_s(jn_buf, 128 - tw / 2 + 4 * FONT_W * 2, TL_TITLE_Y, b, 3, 2);
+        dia_grande(jn_buf, TL_TITLE_Y, b, 3);
     }
     {   // a regua correndo, com os numeros ilegiveis de tao rapidos
         static const char ROLO[] = "0123456789??";
@@ -3435,7 +3714,7 @@ static void wk_comeca(void)
     anim_tick();
     state = ST_JINE; t = 0;
     jn_pal_load();
-    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+    jn_pal_agora();
     jn_scroll = 0;
     draw_jine();
 }
@@ -3495,7 +3774,7 @@ static void wk_tick(void)
             for (int r = 0; r < JN_ROWS; r++) jn_kind[r] = JK_EMPTY;
             memcpy(pal_jn, jine_pal, 256 * 2);   /* desfaz as cores da rampa */
             jn_pal_load();
-            dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+            jn_pal_agora();
             jn_scroll = 0;
             draw_jine();
         }
@@ -3629,7 +3908,7 @@ static void ll_comeca(void)
     ll_vbl = vbl_count;
     state = ST_JINE; t = 0;
     jn_pal_load();
-    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+    jn_pal_agora();
     jn_scroll = 0;
     draw_jine();
 }
@@ -3676,7 +3955,7 @@ static void mvk_comeca(void)
     // da area de trabalho, e quem a carrega e o jn_pal_load. O ll_ e o gd_ ja
     // faziam; eu tinha esquecido.
     jn_pal_load();
-    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+    jn_pal_agora();
     jn_scroll = 0;
     draw_jine();
 }
@@ -3766,7 +4045,7 @@ static void gd_comeca(void)
     jn_add(0, JK_SEP, 6, 0, 0);      /* Jine_Label_Awake: "Wake up" */
     state = ST_JINE; t = 0;
     jn_pal_load();
-    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+    jn_pal_agora();
     jn_scroll = 0;
     draw_jine();
 }
@@ -3787,7 +4066,7 @@ static void gd_tick(void)
         // ele entra em 0.2, espera um FAST e vai a 1; aqui a lavagem e uma so.
         gedatsu = kakusei = 1;
         jn_pal_load();
-        dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+        jn_pal_agora();
         // A de CIMA tambem: ela so troca de paleta quando o humor muda, entao
         // sem isto a webcam ficava com a cor de antes ate a proxima acao.
         dmaCopy(kk(pal_top), BG_PALETTE, 256 * 2);
@@ -3891,7 +4170,7 @@ static void hp_comeca(void)
     anim_tick();
     state = ST_JINE; t = 0;
     jn_pal_load();
-    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+    jn_pal_agora();
     jn_scroll = 0;
     draw_jine();
 }
@@ -3907,7 +4186,8 @@ static void hp_noite(void)
     // Ending_Happy: com o (Un)Happy ja visto o jogo testa a internet
     // (GetRequestAsync em weibo.com); sem ela e o GoNetshut. No DS, o "tirar o
     // cabo" e o Disconnected do Control Panel.
-    if ((endings & (1 << FIM_HAPPY)) && !cp_net) { ns_comeca(); return; }
+    // No DS nao ha cabo: com o (Un)Happy ja visto, e sempre o alternativo.
+    if (endings & (1 << FIM_HAPPY)) { ns_comeca(); return; }
     // GoHappy: nowEnding = Ending_Happy e o Action_HaishinStart de sempre - a
     // transformacao vem antes, e o roteiro e o Haishin_Happyend.
     live_sel = scr_live = LIVE_HAPPY;
@@ -3933,7 +4213,7 @@ static void hp_pos_live(void)
     tw_pend = 0;
     jn_duplo = 0;
     jn_pal_load();
-    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+    jn_pal_agora();
     jn_scroll = 0;
     draw_jine();
 }
@@ -4049,8 +4329,7 @@ static void ura_icone(uint8_t *d, int x, int y, int i)
 
 static void ura_botao(uint8_t *d, const char *rot, int ativo)
 {
-    int n = 0; while (rot[n]) n++;
-    int w = n * FONT_W + 12, x = 256 - 8 - w, y = 5;
+    int w = textw(rot) + 12, x = 256 - 8 - w, y = 5;   /* ura no japones */
     fill_b(d, x, y, w, 15, ativo ? U_BTN : U_CARD);
     for (int i = 0; i < w; i++) { pxb(d, x + i, y, U_BTNE); pxb(d, x + i, y + 14, U_BTNE); }
     for (int j = 0; j < 15; j++) { pxb(d, x, y + j, U_BTNE); pxb(d, x + w - 1, y + j, U_BTNE); }
@@ -4099,7 +4378,7 @@ static void ura_desenha(void)
     fill_b(d, URA_CX, URA_CY, URA_CW, URA_CH, U_CARD);
     for (int i = 0; i < URA_CW; i++) pxb(d, URA_CX + i, URA_CY + URA_CH - 1, U_EDGE);
     if (ura_fase == 0) {
-        text_b(d, 128 - 9 * FONT_W / 2, URA_CY + 7, "Followers", U_TEXT);
+        text_b(d, 128 - textw("Followers") / 2, URA_CY + 7, "Followers", U_TEXT);
         for (int x = 40; x < 216; x++) pxb(d, x, URA_CY + 18, U_LINE);
         // A ordem da tela: BEE, Tomoko e o Abyss, que e ela - com a dica.
         static const uint8_t ORD[3] = { 2, 1, 0 };
@@ -4116,22 +4395,21 @@ static void ura_desenha(void)
             int novo = (ura_fase == 1 && k == ura_n - 1);
             ura_icone(d, 14, y, 3);          /* o avatar entra com o post */
             text_b(d, 36, y, hp_ura_seg[0], novo ? U_FADEN : U_NAME);
-            const char *m = hp_ura_tw[k];
-            int yy = y + 10;
+            const char *m = tr(hp_ura_tw[k]);
+            int yy = y + 10, lp = (CJK && tem_jp_u8(m)) ? 12 + VLP : 9;
             while (*m) {
                 int w = wrap_one(m, 34);
                 tw_str(d, 36, yy, m, w, novo ? U_FADE : U_TEXT);
-                m += w; while (*m == ' ') m++;
-                yy += 9;
+                m += w; while (*m == ' ' || *m == '\n') m++;
+                yy += lp;
             }
             y = (yy > y + URA_IC ? yy : y + URA_IC) + 3;
             for (int x = 14; x < 242; x++) pxb(d, x, y - 2, U_LINE);
         }
     } else {
         // _blocked: o cartao some e so fica o aviso.
-        int n = 0; while (hp_ura_bloq[n]) n++;
-        text_b(d, 128 - n * FONT_W / 2, URA_CY + 56, hp_ura_bloq, U_TEXT);
-        text_b(d, 128 - 21 * FONT_W / 2, URA_CY + 70, "Unable to view twits.", U_TEXT);
+        text_b(d, 128 - textw(hp_ura_bloq) / 2, URA_CY + 56, hp_ura_bloq, U_TEXT);
+        text_b(d, 128 - textw("Unable to view twits.") / 2, URA_CY + 70, "Unable to view twits.", U_TEXT);
     }
     dmaCopy(d, sub_gfx, 256 * 192);
 }
@@ -4251,7 +4529,7 @@ static void dy_comeca(void)
     anim_tick();
     state = ST_JINE; t = 0;
     jn_pal_load();
-    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+    jn_pal_agora();
     jn_scroll = 0;
     draw_jine();
 }
@@ -4699,12 +4977,16 @@ static void dy_icone(uint8_t *d, int x, int y, int i)
 // mede.
 static int dy_texto(uint8_t *d, int x, int y, const char *m, int cols, uint8_t c)
 {
-    int h = 0;
+    int h = 0, lp = 9;
+    if (TRAD) {
+        m = tr(m);
+        if (tem_jp_u8(m)) lp = 12 + VLP;
+    }
     while (*m) {
         int w = wrap_one(m, cols);
-        if (d && y + h > -9 && y + h < 192) tw_str(d, x, y + h, m, w, c);
-        m += w; while (*m == ' ') m++;
-        h += 9;
+        if (d && y + h > -12 && y + h < 192) tw_str(d, x, y + h, m, w, c);
+        m += w; while (*m == ' ' || *m == '\n') m++;
+        h += lp;
     }
     return h;
 }
@@ -4773,7 +5055,9 @@ static void dy_desenha_tl(void)
     int y = 3, h = dy_alt_post(p);
     for (int yy = y; yy < y + h - 2 && yy < 192; yy++) memset(d + yy * 256 + 3, GU_CARD, 250);
     dy_icone(d, 6, y + 2, 0);
-    tw_str(d, 26, y + 3, "OMGkawaii Angel-chan @x_angelkawaii_x", 37, GU_NOME);
+    { int xa = 26 + textw("OMGkawaii Angel-chan") + FONT_W;
+      text_b(d, 26, y + 3, "OMGkawaii Angel-chan", GU_NOME);
+      text_b(d, xa, y + 3, "@x_angelkawaii_x", GU_NOME); }
     int yy = y + 13;
     if (gr_post[p].txt[0]) yy += dy_texto(d, 26, yy, gr_post[p].txt, 36, GU_TX);
     if (gr_post[p].foto >= 0) {
@@ -4818,7 +5102,7 @@ static void dy_desenha_tl(void)
         dy_texto(d, 40, y + 4, gr_rep[r].txt, 35, GU_TX);
         y += hr;
     }
-    tw_str(d, 256 - 13 * FONT_W - 4, 183, "touch: next >", 13, GU_ED);
+    text_b(d, 256 - textw("touch: next >") - 4, 183, "touch: next >", GU_ED);
     dmaCopy(d, sub_gfx, 256 * 192);
 }
 
@@ -5175,6 +5459,7 @@ static void kg_tick(void)
 /* A altura do cabecalho ate a primeira linha de texto: 2 de folga, a faixa de
    12 com o avatar, e mais 2. */
 #define NG_CAB     16
+#define NG_LP      (CJK ? 12 + VLP : 9)   /* a altura da linha do post */
 /* A moldura da janela do Poketter, medida no tweet_bg: 3 px de roxo, agua e
    roxo em volta de um corpo quase branco. Sao indices do tweet_pal, e por isso
    a paleta da vista e a do Poketter. */
@@ -5193,7 +5478,7 @@ static int ng_linhas(const char *m)
     while (*m) {
         int w = wrap_one(m, tl_cols);
         m += w;
-        while (*m == ' ') m++;
+        while (*m == ' ' || *m == '\n') m++;
         n++;
     }
     return n ? n : 1;
@@ -5204,10 +5489,11 @@ static int ng_linhas(const char *m)
 static int ng_post(uint8_t *b, int dy, int y, int i)
 {
     const tweet_t *p = &tweets[i];
-    int lin = ng_linhas(p->body);
+    const char *corpo = tr(p->body);
+    int lin = ng_linhas(corpo);
     // Depois do texto vem a linha de icones (10 px) e o risco, com dois pixels
     // de folga em cada junta e tres antes do post seguinte.
-    int alt = NG_CAB + lin * 9 + 15;
+    int alt = NG_CAB + lin * NG_LP + 15;
     // A faixa da conta, igual a do Poketter: fundo roxo, avatar, nome em
     // branco e arroba em cinza-claro. O que nao couber na largura da coluna e
     // cortado - na do Nerdy Girl, entre as motosserras, a arroba nao entra.
@@ -5220,10 +5506,28 @@ static int ng_post(uint8_t *b, int dy, int y, int i)
         const char *nome = TW_NAME[p->who], *arr = TW_HANDLE[p->who];
         int n = 0; while (nome[n]) n++;
         int a = 0; while (arr[a]) a++;
+        int feito = 0;
+        if ((nome = trl(nome)), CJK && tem_jp_u8(tr(nome))) {
+            // o nome japones: o que cabe, medido em pixels
+            const char *nj = tr(nome);
+            int nw = textw_u8(nj), aw = a * FONT_W, cp = cabe * FONT_W;
+            if (nw + FONT_W + aw <= cp) {
+                text_u8(b, tx, fy + 2, nj, C_BAR);
+                for (int i = 0; i < a; i++)
+                    draw_char_b(b, tx + nw + FONT_W + i * FONT_W, fy + 2, arr[i], C_PANELBG);
+            } else if (nw <= cp) {
+                text_u8(b, tx, fy + 2, nj, C_BAR);
+            } else {
+                for (int i = 0; i < a && i < cabe; i++)
+                    draw_char_b(b, tx + i * FONT_W, fy + 2, arr[i], C_BAR);
+            }
+            feito = 1;
+        }
         // Cortar no meio da palavra ficava feio ("OMGkawaii Angel-cha"), entao
         // o cabecalho escolhe o que cabe inteiro. Na coluna estreita do Nerdy
         // Girl so a arroba entra - e ela identifica a conta do mesmo jeito.
-        if (n + 1 + a <= cabe) {
+        if (feito) {
+        } else if (n + 1 + a <= cabe) {
             for (int i = 0; i < n; i++)
                 draw_char_b(b, tx + i * FONT_W, fy + 2, nome[i], C_BAR);
             for (int i = 0; i < a; i++)
@@ -5237,9 +5541,15 @@ static int ng_post(uint8_t *b, int dy, int y, int i)
                 draw_char_b(b, tx + i * FONT_W, fy + 2, arr[i], C_BAR);
         }
     }
-    const char *m = p->body;
+    const char *m = corpo;
     for (int l = 0; l < lin && *m; l++) {
         int w = wrap_one(m, tl_cols);
+        if (CJK) {
+            jp_desenha(b, tl_x + TL_TXT, y - dy + NG_CAB + l * NG_LP - 2, m, w, C_TEXT);
+            m += w;
+            while (*m == ' ' || *m == '\n') m++;
+            continue;
+        }
         for (int j = 0; j < w; j++)
             draw_char_b(b, tl_x + TL_TXT + j * FONT_W,
                         y - dy + NG_CAB + l * 9, m[j], C_TEXT);
@@ -5252,7 +5562,7 @@ static int ng_post(uint8_t *b, int dy, int y, int i)
     // passos de 31 da cor do painel, ou seja, invisivel.
     {
         char nb[12];
-        int yy = y - dy + NG_CAB + lin * 9 + 2;
+        int yy = y - dy + NG_CAB + lin * NG_LP + 2;
         // Os icones de retweet e coracao da propria tira do Poketter, com a
         // contagem ao lado - a conta trancada mostra um traco no lugar.
         int rx = tl_x + TL_TXT, fx = tl_x + TL_TXT + 60;
@@ -5275,32 +5585,36 @@ static int ng_post(uint8_t *b, int dy, int y, int i)
         for (int r = 0; r < N_TLREP; r++) if (tl_rep[r][0] == i) tot++;
         int vis = (i == tl_rep_post) ? tl_rep_vis : tot;
         int pula = tot - vis;           /* as que ainda nao chegaram */
-        int yy = y + NG_CAB + lin * 9 + 15;
+        int yy = y + NG_CAB + lin * NG_LP + 15;
         int tx = tl_x + TL_TXT + 30;
         int cols = (tl_x + tl_w - TL_BORDA - 4 - tx) / FONT_W;
         for (int r = 0; r < N_TLREP; r++) {
             if (tl_rep[r][0] != i) continue;
             if (pula > 0) { pula--; continue; }
             const twcom_t *cm = &tw_coms[tl_rep[r][1]];
+            const char *rb = tr(cm->body);
             int nl = 0;
-            for (const char *m2 = cm->body; *m2; nl++) {
+            for (const char *m2 = rb; *m2; nl++) {
                 m2 += wrap_one(m2, cols);
-                while (*m2 == ' ') m2++;
+                while (*m2 == ' ' || *m2 == '\n') m2++;
             }
-            int h = nl * 9 > TW_COM_AV ? nl * 9 : TW_COM_AV;
+            int h = nl * NG_LP > TW_COM_AV ? nl * NG_LP : TW_COM_AV;
             int gy = yy - dy;
             int gx = tl_x + TL_TXT + 3;
             for (int k = 0; k < 6; k++) pxb(b, gx, gy + 2 + k, C_PANELED);
             for (int k = 0; k < 6; k++) pxb(b, gx + k, gy + 7, C_PANELED);
             tw_sprite(b, tl_x + TL_TXT + 11, gy, TWO_COM(cm->icon),
                       TW_COM_AV, TW_COM_AV);
-            const char *m2 = cm->body;
+            const char *m2 = rb;
             for (int l = 0; l < nl && *m2; l++) {
                 int w = wrap_one(m2, cols);
+                if (CJK)
+                    jp_desenha(b, tx, gy - 2 + l * NG_LP, m2, w, C_TEXT);
+                else
                 for (int j = 0; j < w; j++)
                     draw_char_b(b, tx + j * FONT_W, gy + 1 + l * 9, m2[j], C_TEXT);
                 m2 += w;
-                while (*m2 == ' ') m2++;
+                while (*m2 == ' ' || *m2 == '\n') m2++;
             }
             yy += h + 4;
             alt += h + 4;
@@ -5497,6 +5811,20 @@ static void rb_legenda(void)
     fill_b(dt_buf, 4, RB_LEG_Y, 248, 34, RB_C_TARJA);   /* o roxo do original */
     if (rb_f < N_META) {
         const char *m = fim_meta[rb_f];
+        if ((m = trl(m)), CJK && tem_jp_u8(tr(m))) {   /* rb no japones */
+            const char *j = tr(m);
+            int fim = u8_chars(j, rb_ch, (int)strlen(j));
+            for (int lin = 0, o = 0; o < fim && lin < 3; lin++) {
+                int w = jp_quebra(j + o, 240);
+                if (o + w > fim) w = fim - o;
+                jp_desenha(dt_buf, 6, RB_LEG_Y + lin * 10, j + o, w, RB_C_TXT);
+                o += w;
+                while (o < fim && (j[o] == ' ' || j[o] == '\n')) o++;
+            }
+            dt_pend = 1;
+            dt_pal = pal_rb;
+            return;
+        }
         int col = 0, lin = 0;
         for (int i = 0; m[i] && i < rb_ch; i++) {
             if (col >= 40) { col = 0; lin++; }
@@ -5519,9 +5847,7 @@ static void rb_baixo(void)
     text_b(dt_buf, 4, 15, fim_meta_tit, C_TEXT);
     // Live.cs: com este final no ar o contador de espectadores fica em ZERO e a
     // barra de progresso para. O chat nao recebe nada - e o assunto da cena.
-    text_b(dt_buf, 4, 25, "0 watching now  -  DAY", C_TEXT);
-    utoa_r((unsigned)day, nb);
-    text_b(dt_buf, 4 + 23 * FONT_W, 25, nb, C_TEXT);
+    text_b(dt_buf, 4, 25, com_dia("0 watching now  -  DAY", day), C_TEXT);
     for (int x = 2; x < 254; x++) pxb(dt_buf, x, 36, C_PANELED);
 
     // os botoes das paradas de escolha
@@ -5649,7 +5975,10 @@ static void rb_tick(void)
             return;
         }
         const char *m = fim_meta[rb_f];
-        int n = 0; while (m[n]) n++;
+        int n = 0;
+        if ((m = trl(m)), CJK && tem_jp_u8(tr(m))) {   /* em caracteres */
+            for (const char *q = tr(m); *q; q++) if (((uint8_t)*q & 0xC0) != 0x80) n++;
+        } else while (m[n]) n++;
         if (rb_ch < n) {
             if ((rb_t % RB_CHAR) == 0) { rb_ch++; rb_legenda(); }
             return;
@@ -5850,9 +6179,11 @@ static void jk_comeca(void)
     // exclusiva, e as opcoes dela roubariam o toque da cartela.
     ev_on = 0; ev_opc = -1; ev_pend = -1; ev_i = -1; jn_resv = 0;
     bgm_outra("bgm_endkenjo.raw");  /* BGM_ending_kenjo */
+    anim_set(ame_talk());           /* NgoEvent.startEvent: WatchSp */
+    anim_k = -1;
     state = ST_JINE; t = 0;
     jn_pal_load();
-    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+    jn_pal_agora();
     jn_scroll = 0;
     draw_jine();
 }
@@ -5928,7 +6259,7 @@ static void ng_comeca(void)
     anim_tick();
     state = ST_JINE; t = 0;
     jn_pal_load();
-    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+    jn_pal_agora();
     jn_scroll = 0;
     draw_jine();
 }
@@ -6202,7 +6533,7 @@ static void nm_comeca(void)
     anim_tick();
     state = ST_JINE; t = 0;
     jn_pal_load();
-    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+    jn_pal_agora();
     // A conversa toma as DUAS telas, como no Ending_Needy. Sem isto a de cima
     // ficava com a webcam rodando por baixo da paleta do JINE - era aquela Ame
     // com as cores trocadas.
@@ -6267,7 +6598,7 @@ static void nm_tick(void)
             nm_fase = 2; nm_f = NORM_NOITE;
             state = ST_JINE; t = 0;
             jn_pal_load();
-            dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+            jn_pal_agora();
             jn_duplo = 1;
             jn_scroll = 0;
             draw_jine();
@@ -6580,7 +6911,7 @@ static void su_comeca(void)
     anim_tick();
     state = ST_JINE; t = 0;
     jn_pal_load();
-    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+    jn_pal_agora();
     jn_scroll = 0;
     draw_jine();
     bgm_outra("bgm_dead.raw");   /* BGM_ending_dead */
@@ -6767,6 +7098,11 @@ static void ico_txt(uint8_t *d, int x, int y, const uint8_t *cor)
 
 static void icone_rotulo(uint8_t *d, int cx, int y, const char *t)
 {
+    if ((t = trl(t)), CJK && tem_jp_u8(tr(t))) {
+        const char *j = tr(t);
+        text_u8(d, cx - textw_u8(j) / 2, y, j, C_TEXT);
+        return;
+    }
     int n = 0; while (t[n]) n++;
     int x = cx - n * 5 / 2;
     for (int i = 0; t[i]; i++) draw_char_b(d, x + i * 5, y, t[i], C_TEXT);
@@ -6808,21 +7144,29 @@ static void dr_pagina(void)
             if (dr_lista[i] >= EV2_TXT_PSY && dr_lista[i] < EV2_TXT_PSY + 4) {
                 t[5] = ' '; t[6] = (char)('1' + dr_lista[i] - EV2_TXT_PSY); t[7] = 0;
             }
+            if (CJK && t[5]) {      /* "にっき 1" */
+                char tj[48];
+                snprintf(tj, sizeof tj, "%s %s", tr("Diary"), t + 6);
+                text_b(b, 20, y + 4, tj, C_TEXT);
+            } else
             text_b(b, 20, y + 4, t, C_TEXT);
         }
     } else {
         const char *t = dr_pags[dr_npag - 1];
+        const int jp = CJK;
         int y = 16;
         while (*t == '\n' || *t == ' ') t++;
-        while (*t && y < 176) {
-            if (*t == '\n') { t++; while (*t == ' ') t++; y += 5; continue; }
+        while (*t && y < (jp ? 172 : 176)) {
+            if (*t == '\n') { t++; while (*t == ' ') t++; y += jp ? 2 : 5; continue; }
             const char *q = t;
             while (*q && *q != '\n') q++;
             int w = wrap_one(t, 41);
             if (t + w > q) w = (int)(q - t);
+            if (jp) jp_desenha(b, 3, y - 3, t, w, C_TEXT);
+            else
             for (int i = 0; i < w; i++) draw_char_b(b, 3 + i * FONT_W, y, t[i], C_TEXT);
             t += w; while (*t == ' ') t++;
-            y += 9;
+            y += jp ? 12 + VLP : 9;
         }
         dr_prox = *t ? t : 0;
         if (dr_npag > 1 || dr_n > 1) text_b(b, 4, 182, "< back", C_SEL);
@@ -6837,6 +7181,14 @@ static void dr_abre_texto(int k)
     dr_sel = k;
     dr_npag = 1;
     dr_pags[0] = ev2_txt[dr_lista[k]];
+    if (TRAD) {
+        // uma copia: a paginacao guarda ponteiros para dentro do texto, e o
+        // cache do tr() pode soltar a string
+        static char dr_jbuf[4096];
+        strncpy(dr_jbuf, tr(dr_pags[0]), sizeof dr_jbuf - 1);
+        dr_jbuf[sizeof dr_jbuf - 1] = 0;
+        dr_pags[0] = dr_jbuf;
+    }
     dr_pagina();
 }
 
@@ -7097,7 +7449,7 @@ static void ev2_kb_fecha(int envia)
     ev2_kb = 0; ev2_t = 0;
     anim_set(anim_i);            /* a webcam volta para cima */
     jn_pal_load();
-    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+    jn_pal_agora();
     jn_scroll = 0;
     if (state == ST_JINE) draw_jine();
 }
@@ -7449,6 +7801,16 @@ static void bm_pagina(uint8_t *d, const char *arroba, int n)
     memcpy(d, tweet_bg, 256 * 192);
     fill_b(d, 3, 3, 250, TW_TITLE, C_PANEL);
     for (int x = 3; x < 253; x++) pxb(d, x, 3 + TW_TITLE - 1, C_SEL);
+    if (CJK) {             /* "ユーザー @... / は存在しません" */
+        text_b(d, 7, 3, "Tweeter", C_BAR);
+        int x = 8 + textw("The user") + FONT_W;
+        text_b(d, 8, 60, "The user", C_TEXT);
+        for (int i = 0; i < n; i++) draw_char_b(d, x + i * FONT_W, 60, arroba[i], C_TEXT);
+        text_b(d, 8, 74, "does not exist.", C_TEXT);
+        text_b(d, 8, 96, "What would you like to", C_PANELED);
+        text_b(d, 8, 110, "search for?", C_PANELED);
+        return;
+    }
     tw_str(d, 7, 3, "Tweeter", 7, C_BAR);
     tw_str(d, 8, 60, "The user", 8, C_TEXT);
     tw_str(d, 8 + 9 * FONT_W, 60, arroba, n, C_TEXT);
@@ -7581,7 +7943,7 @@ static void lu_comeca(void)
     // A conversa abre sozinha: e por ela que ele fica sabendo.
     state = ST_JINE; t = 0;
     jn_pal_load();
-    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+    jn_pal_agora();
     draw_jine();
 }
 
@@ -7803,7 +8165,7 @@ static void ov_comeca(void)
     n_toast = 0;
     state = ST_JINE; t = 0;
     jn_pal_load();
-    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+    jn_pal_agora();
     jn_scroll = 0;
     jn_add(0, JK_SEP, 4, 0, 0);
     draw_jine();
@@ -7832,9 +8194,24 @@ static void draw_gameover(void)
     text_esc(main_gfx, 8, 20, "GAME OVER", 1, 3);
     nome_2x(main_gfx, 50, FIM_NOME(fim_atual));
     // 11 linhas a 9 px terminam em 189: e o que cabe abaixo do nome.
+    // No japones a letra tem 12 px: sem a linha vazia, a 11 px logo abaixo do
+    // nome (10 px quando o nome ocupa duas linhas, que ai termina em 84).
+    if (CJK) {
+        int duas = strlen(FIM_NOME(fim_atual)) > 21;
+        int y = duas ? 89 : 72, p = duas ? 10 : 11;
+        for (int i = 0; i < N_CREDITO; i++)
+            if (fim_creditos[i][0]) { text_b(main_gfx, 8, y, fim_creditos[i], 1); y += p; }
+    } else
     for (int i = 0; i < N_CREDITO; i++)
         text_b(main_gfx, 8, 90 + i * 9, fim_creditos[i], 1);
 
+    {   // os creditos de fora do jogo: a traducao de fa e a fonte do coreano
+        // a Galmuri9 e so a LETRA do coreano (a traducao coreana e a do jogo)
+        // pelo tr(): cada idioma no seu; os nomes ficam como sao
+        text_cabe(sub_gfx, 8, 110, "Portuguese translation: Fepulo", 240, 1, 0);
+        text_cabe(sub_gfx, 8, 123, "Korean and Vietnamese fonts:", 240, 1, 0);
+        text_cabe(sub_gfx, 8, 136, "Galmuri9 & Galmuri7 (Lee Minseo)", 240, 1, 0);
+    }
     text_b(sub_gfx, 8, 150, "Thank You for Dosing!", 1);
     text_b(sub_gfx, 8, 162, "Press Anywhere to Proceed", 1);
     dmaCopy(kk(pal_go), BG_PALETTE, 256 * 2);
@@ -8107,7 +8484,7 @@ static void rot_inicia(const rpasso_t *p)
         n_toast = 0;
         state = ST_JINE; t = 0;
         jn_pal_load();
-        dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+        jn_pal_agora();
         jn_scroll = 0;
         draw_jine();
         break;
@@ -8238,6 +8615,15 @@ static void draw_desktop(void)
     uint8_t *vram = sub_gfx;
     sub_gfx = dt_buf;               /* monta em RAM, copia depois do vblank */
     memcpy(sub_gfx, bottom_pix, 256 * 192);
+    {   // o START traduzido e mais largo: monitor, JINE e Tuiter andam junto
+        int dl = sm_dl();
+        if (dl > 0)
+            for (int y = TASKBAR_Y; y < 192; y++) {
+                uint8_t *r = dt_buf + y * 256;
+                memmove(r + 52 + dl, r + 52, 50);
+                memset(r + 52, r[120], (size_t)dl);
+            }
+    }
 
     // O veu do atalho de transmitir, fora da noite. So e redesenhado quando
     // muda de estado: refazendo a cada quadro, a limpeza aparecia como um
@@ -8296,13 +8682,27 @@ static void draw_desktop(void)
         // sobrou do nome.
         const char *rot = io_hakkyo ? "<"
                         : ((i == 0 && rot_atalhos == 0x01) ? "Login" : a->label);
-        int w = 0;
-        for (const char *p = rot; *p; p++) w += FONT_W;
+        int w = textw(rot);
         // O icone escurece (perde a cor); o rotulo DESBOTA. Medido no traco da
         // letra: 69 quando livre, 126 desbotado. Escurecer o texto o deixava em
         // 48, mais forte que o livre - o contrario de desabilitado.
-        text_b(sub_gfx, a->x + (COL_W - w) / 2, a->y + ICO_SZ + 1, rot,
-               (trancado & (1 << i)) ? C_PANELED : C_TEXT);
+        uint8_t rc = (trancado & (1 << i)) ? C_PANELED : C_TEXT;
+        const char *rj = tr(rot);
+        if (CJK && tem_jp_u8(rj) && w > COL_W - 2) {
+            // "いんたーねっと" passa da coluna: letra a letra, 1 px mais junto
+            const char *p = rj, *fim = rj + strlen(rj);
+            int n = 0;
+            while (p < fim) { jp_le(&p, fim); n++; }
+            int x = a->x + (COL_W - (w - (n - 1))) / 2;
+            for (p = rj; p < fim; ) {
+                const char *q = p;
+                unsigned u = jp_le(&q, fim);
+                jp_desenha(sub_gfx, x, a->y + ICO_SZ + 1 - 3, p, (int)(q - p), rc);
+                x += jp_w(u) - 1;
+                p = q;
+            }
+        } else
+        text_cabe(sub_gfx, a->x - 1, a->y + ICO_SZ + 1, rot, COL_W + 2, rc, 1);
     }
 
     // o "!" de novidade nos atalhos
@@ -8327,9 +8727,7 @@ static void draw_desktop(void)
             if (v) px(196 + wx, TASKBAR_Y + 3 + wy, v);
         }
     sm_botao();                      /* o START, com o logo do Windose */
-    text_b(sub_gfx, 212, TASKBAR_Y + 5, "DAY", C_PANEL);
-    utoa_r((unsigned)dia_tela(), buf);
-    text_b(sub_gfx, 212 + 4 * FONT_W, TASKBAR_Y + 5, buf, C_PANEL);
+    text_cabe(sub_gfx, 211, TASKBAR_Y + 5, dia_txt(dia_tela()), 44, C_PANEL, 0);
 
     // Notificacao: o rostinho da Ame a esquerda e o texto cortado DENTRO da
     // caixa - antes as reticencias caiam fora da barra.
@@ -8344,6 +8742,17 @@ static void draw_desktop(void)
                 if (v) px(119 + fx, y + fy, v);
             }
         const char *m = toast_txt[i];
+        if ((m = trl(m)), CJK && tem_jp_u8(tr(m))) {
+            // o japones, cortado em "..." pela largura da caixa
+            char tb[200], tc[200];
+            int k = 0;
+            for (const char *q = tr(m); *q && k < (int)sizeof tb - 1; q++)
+                if (*q != '\n') tb[k++] = *q;
+            tb[k] = 0;
+            jp_corta(tb, 252 - 136, tc, sizeof tc);
+            jp_desenha(sub_gfx, 136, y + 1, tc, (int)strlen(tc), C_TEXT);
+            continue;
+        }
         int cabe = (252 - 136) / FONT_W;          /* caracteres ate a borda */
         int j = 0;
         for (; j < cabe - 3 && m[j]; j++)
@@ -8432,7 +8841,10 @@ static void end_trip(void)
 
 // jn_txt >= 0 e uma mensagem avulsa; negativo e a reacao a uma figurinha,
 // codificada como -1 - indice_da_variante.
-static const char *jn_text(int r)
+static const char *jn_text_en(int r);
+/* A fala da linha r no idioma do jogo (o ingles fica no jn_text_en). */
+static const char *jn_text(int r) { return tr(jn_text_en(r)); }
+static const char *jn_text_en(int r)
 {
     if (jn_kind[r] == JK_FOTO) return "";
     if (jn_kind[r] == JK_RENDA) return jine_renda[jn_txt[r]];
@@ -8554,7 +8966,7 @@ static void tw_frame(int forca)
             // tela fica na webcam dela - no celular enquanto o post nao sai.
             if (ik < 0) {
                 if (anim_i != ame_talk()) anim_set(ame_talk());
-            } else if (anim_e_talk(anim_i)) {
+            } else if (anim_e_talk(anim_i) && gl_t <= 0) {
                 anim_set(anim_base_i);    /* de volta a pose de antes do celular */
             }
             // A tela de cima ainda esta com a paleta do post anterior e com os
@@ -8777,9 +9189,7 @@ static void draw_timeline(void)
 
     // titulo "DAY N" em corpo dobrado, centralizado
     itoa_n(tl_to, buf);
-    int tw = (4 + (int)strlen(buf)) * FONT_W * 2;
-    text_s(main_gfx, 128 - tw / 2, TL_TITLE_Y, "DAY ", C_TEXT, 2);
-    text_s(main_gfx, 128 - tw / 2 + 4 * FONT_W * 2, TL_TITLE_Y, buf, C_TEXT, 2);
+    dia_grande(main_gfx, TL_TITLE_Y, buf, C_TEXT);
 
     // rolagem com easing OutQuad, igual ao DOTween do original
     int e = t < TL_SLIDE ? t : TL_SLIDE;
@@ -8927,6 +9337,47 @@ static void anim_apply(int key)
     }
 }
 
+/* O quadro da webcam montado num buffer (o anim_apply escreve direto na
+   tela). Para quem precisa entortar a webcam: o efeito dos remedios. */
+static void anim_compoe(uint8_t *dst)
+{
+    const anim_t *a = &ame_anims[anim_i];
+    memcpy(dst, anim_base(anim_i), 256 * 192);
+    if (anim_k >= 0 && anim_k < a->n_keys) {
+        uint8_t p = a->keys[anim_k].patch;
+        const uint8_t *px = (p != ANIM_BASE && p < a->n_patches) ? anim_pix(anim_i, p) : NULL;
+        if (px) {
+            const patch_t *q = &a->patches[p];
+            for (int r = 0; r < q->h; r++)
+                memcpy(dst + (q->y + r) * 256 + q->x, px + r * q->w, q->w);
+        }
+    }
+    // o secret.txt no monitor dela, como o anim_apply faz (sem isto ele sumia
+    // enquanto o efeito do remedio estava no ar)
+    static const uint8_t COR_CIMA[5] = { 0, IO_AGUA, C_TEXT, C_PANELED, C_TRACK };
+    if (sx_escondido && !ad_fim)
+        ico_txt(dst, SX_QX, SX_QY, COR_CIMA);
+}
+/* Anda a animacao sem tocar na tela (o anim_tick, sem o anim_apply). */
+static void anim_avanca(void)
+{
+    if (sl_vazio) return;
+    const anim_t *a = &ame_anims[anim_i];
+    int want = -1;
+    for (int i = 0; i < a->n_keys; i++) {
+        if (a->keys[i].frame > anim_f) break;
+        want = i;
+    }
+    if (want >= 0) anim_k = want;
+    if (++anim_f >= a->len) {
+        anim_f = 0; anim_k = -1;
+        if (anim_i == ANIM_SPINNER1) {
+            if (anim_base_i == ANIM_SPINNER1) anim_base_i = ANIM_SPINNER2;
+            anim_forca(ANIM_SPINNER2);
+        }
+    }
+}
+
 static void anim_tick(void)
 {
     if (sl_vazio) return;            /* ela saiu do quarto para dormir */
@@ -8937,7 +9388,15 @@ static void anim_tick(void)
         want = i;
     }
     if (want >= 0 && want != anim_k) anim_apply(want);
-    if (++anim_f >= a->len) { anim_f = 0; anim_k = -1; }
+    if (++anim_f >= a->len) {
+        anim_f = 0; anim_k = -1;
+        // App_Webcam.OnExittedAnim: o handspinner1 so pega o spinner; acabou,
+        // ela gira (handspinner2), e esse passa a ser o idle da vez
+        if (anim_i == ANIM_SPINNER1) {
+            if (anim_base_i == ANIM_SPINNER1) anim_base_i = ANIM_SPINNER2;
+            anim_forca(ANIM_SPINNER2);
+        }
+    }
 }
 
 // ngov3.WebCamManager.GetStatusFace: com Yami e Love abaixo de 60 e Stress
@@ -8953,6 +9412,10 @@ static void anim_randomize(void)
     int n = anim_grupo(g);
     anim_base_i = sr_rosto() ? ANIM_CRAZY : g[rand() % n];
     anim_set(anim_base_i);
+    // com o efeito de um remedio no ar a webcam e a da droga: o quadro novo
+    // so entra quando ele acabar (o anim_k = -1 obriga o anim_tick a desenhar)
+    if ((state == ST_TWEET || state == ST_DRUG) && gl_t > 0) { anim_k = -1; return; }
+    anim_tick();                 /* o quadro junto com a paleta nova */
 }
 
 static void utoa_r(unsigned v, char *out)
@@ -9056,6 +9519,10 @@ static void set_top_pal(const uint16_t *art)
     pal_top[C_TRACK]   = ARGB16(1, 17, 15, 21);
     pal_top[C_SEL]     = ARGB16(1, 31, 14, 24);
     pal_top[C_TEXT]    = ARGB16(1, 7, 5, 14);
+    // Com o efeito do remedio no ar sobre o Poketter, quem leva a paleta a tela
+    // e ele (o fx_pal sobre o pal_top): mandar a limpa aqui fazia a Ame piscar
+    // sem efeito toda vez que a pagina era redesenhada.
+    if ((state == ST_TWEET || state == ST_DRUG) && gl_t > 0) return;   /* revamp das drogas 6 */
     dmaCopy(kk(pal_top), BG_PALETTE, 256 * 2);
 }
 
@@ -9115,8 +9582,9 @@ static void draw_user(void)
 
     // icone do slot, centralizado
     int ix = (256 - SLOT_SZ) / 2;
+    // Boot.cs: o DataIcon e a KAngel ("ten") quando o save ja tem dados
     for (int r = 0; r < SLOT_SZ; r++)
-        dmaCopyHalfWords(3, login_slots + r * SLOT_SZ * 3 + (slot_sel % 3) * SLOT_SZ,
+        dmaCopyHalfWords(3, login_slots + r * SLOT_SZ * 3 + 1 * SLOT_SZ,
                          sub_gfx + ((SLOT_Y + r) * 256 + ix), SLOT_SZ);
     box(ix - 2, SLOT_Y - 2, SLOT_SZ + 4, SLOT_SZ + 4, C_SEL);
 
@@ -9129,7 +9597,10 @@ static void draw_user(void)
         {   /* SONDA: a heap que o DS ainda tem livre (o que sobra ate o
                limite da libnds). A primeira live da partida pede ~28 KB dela. */
             char h[16];
-            utoa_r((unsigned)((getHeapLimit() - getHeapEnd()) / 1024), h);
+            // o topo nunca tocado MAIS os blocos ja liberados dentro do heap:
+            // so o topo media a marca d'agua, nao a memoria livre de fato
+            { struct mallinfo mi = mallinfo();
+              utoa_r((unsigned)(((getHeapLimit() - getHeapEnd()) + mi.fordblks) / 1024), h); }
             text_b(sub_gfx, 124, 4, isDSiMode() ? "DSI" : "HEAP", C_SEL);
             text_b(sub_gfx, 152, 4, h, C_SEL);
             text_b(sub_gfx, 176, 4, "K", C_SEL);
@@ -9157,9 +9628,7 @@ static void draw_user(void)
 
     // caixa do dia + setinha
     fill_b(sub_gfx, 60, DAYBOX_Y, 136, 18, C_PANELBG);
-    text_b(sub_gfx, 84, DAYBOX_Y + 5, "DAY", C_TEXT);
-    utoa_r((unsigned)(slot_days(slot_sel) - day_sel), buf);
-    text_b(sub_gfx, 84 + 4 * FONT_W, DAYBOX_Y + 5, buf, C_TEXT);
+    text_b(sub_gfx, 84, DAYBOX_Y + 5, dia_txt(slot_days(slot_sel) - day_sel), C_TEXT);
     for (int r = 0; r < 5; r++)
         for (int i = -(4 - r); i <= (4 - r); i++)
             pxb(sub_gfx, 170 + i, DAYBOX_Y + 6 + r, C_SEL);
@@ -9170,11 +9639,15 @@ static void draw_user(void)
                                     px(70 + k, LOAD_Y + 15, C_PANELED); }
     for (int k = 0; k < 16; k++) { px(70, LOAD_Y + k, C_PANELED);
                                    px(185, LOAD_Y + k, C_PANELED); }
-    text_b(sub_gfx, 100, LOAD_Y + 4, "Load Game", C_TEXT);
+    text_cabe(sub_gfx, 72, LOAD_Y + 4, "Load Game", 112, C_TEXT, 1);
 
-    // Start Over (sublinhado, como o link do jogo)
-    text_b(sub_gfx, 98, OVER_Y, "Start Over", C_GOOD_BLUE);
-    for (int k = 0; k < 10 * FONT_W; k++) px(98 + k, OVER_Y + 8, C_GOOD_BLUE);
+    // Start Over (sublinhado, como o link do jogo): a linha do tamanho do texto
+    {
+        int ow = text_cabe(NULL, 0, 0, "Start Over", 200, 0, 0);
+        int ox = 128 - ow / 2;
+        text_cabe(sub_gfx, ox, OVER_Y, "Start Over", 200, C_GOOD_BLUE, 0);
+        for (int k = 0; k < ow; k++) px(ox + k, OVER_Y + 8, C_GOOD_BLUE);
+    }
 
     // dropdown dos dias, so quando aberto
     if (day_open) {
@@ -9185,9 +9658,7 @@ static void draw_user(void)
             if (d < 1) break;
             int y = DAYBOX_Y + 20 + r * 12;
             if (day_top + r == day_sel) fill_b(sub_gfx, 62, y - 2, 132, 12, C_TRACK);
-            text_b(sub_gfx, 84, y, "DAY", C_SEL);
-            utoa_r((unsigned)d, buf);
-            text_b(sub_gfx, 84 + 4 * FONT_W, y, buf, C_SEL);
+            text_b(sub_gfx, 84, y, dia_txt(d), C_SEL);
         }
         // barra de rolagem
         for (int k = 0; k < DROP_ROWS * 12; k++) px(190, DAYBOX_Y + 20 + k, C_TRACK);
@@ -9245,6 +9716,7 @@ static void sav_salva(void)
     s.zips = om_zips;
     memcpy(s.fotos, ft_visto, 16);
     s.himitu = (unsigned char)sx_escondido;
+    s.lingua = (unsigned char)lingua;
     sav_grava(&s);
 }
 
@@ -9260,6 +9732,7 @@ static void sav_carrega(void)
     om_zips = s.zips;
     memcpy(ft_visto, s.fotos, 16);
     sx_escondido = s.himitu ? 1 : 0;
+    lingua = (s.lingua >= LINGUA_JP && s.lingua <= LINGUA_VN) ? s.lingua : LINGUA_EN;
     audio_vol(cp_bgm, cp_se);
 }
 
@@ -9320,16 +9793,17 @@ static void grade_balao(uint8_t *g)
 {
     d0_desenha(g);
     if (grade_sel < 0) return;
-    const char *nome = fim_nome[grade_sel], *fr = fim_frase[grade_sel];
+    const char *nome = fim_nome[grade_sel], *fr = tr(fim_frase[grade_sel]);
+    const int lp = CJK ? 12 + VLP : 9;
     // a largura: a linha mais longa, ate 40 colunas
     int cols = 40, nl = 0;
     { const char *t = fr; while (*t) { int w = wrap_one(t, cols); t += w; while (*t == ' ') t++; nl++; } }
     int w = textw(nome);
-    { const char *t = fr; while (*t) { int k = wrap_one(t, cols); if (k * FONT_W > w) w = k * FONT_W;
+    { const char *t = fr; while (*t) { int k = wrap_one(t, cols); if (texto_px(t, k) > w) w = texto_px(t, k);
                                        t += k; while (*t == ' ') t++; } }
     w += 12;
     if (w < 60) w = 60;
-    int h = 14 + 9 + nl * 9 + 5;
+    int h = 14 + 9 + nl * lp + 5;
     int x0 = (256 - BAR_N * BAR_BLK) / 2;
     int qx = x0 + grade_sel * BAR_BLK + BAR_BLK / 2;
     int x = qx - 8;
@@ -9355,9 +9829,11 @@ static void grade_balao(uint8_t *g)
     const char *t = fr;
     while (*t) {
         int k = wrap_one(t, cols);
+        if (CJK) jp_desenha(g, x + 5, ty - 3, t, k, C_BUBED);
+        else
         for (int i = 0; i < k; i++) draw_char_b(g, x + 5 + i * FONT_W, ty, t[i], C_BUBED);
-        t += k; while (*t == ' ') t++;
-        ty += 9;
+        t += k; while (*t == ' ' || *t == '\n') t++;
+        ty += lp;
     }
 }
 
@@ -9374,9 +9850,24 @@ static void draw_welcome(void)
     text_b(main_gfx, 66, WEL_Y + 11, "Welcome", C_SEL);
     for (int y = WEL_Y - 14; y < WEL_Y + SLOT_SZ + 14; y++)
         pxb(main_gfx, 128, y, C_PANELED);
+    /* a virada do Welcome */
+    // Comecando do dia 1 (o Start Over), a Ame vira a KAngel: encolhe na
+    // largura em 0,2 s, troca, e abre em 0,2 s (Boot.showWelcome). Carregando
+    // um dia, ja e a KAngel.
+    int ico = 1, larg = SLOT_SZ;
+    if (day_sel == slot_days(slot_sel) - 1) {
+        if (t < 12)      { ico = 0; larg = SLOT_SZ * (12 - t) / 12; }
+        else if (t < 24) { ico = 1; larg = SLOT_SZ * (t - 12) / 12; }
+    }
+    for (int y = WEL_Y; y < WEL_Y + SLOT_SZ; y++)          /* o fundo de novo */
+        for (int x = 150; x < 150 + SLOT_SZ; x++)
+            pxb(main_gfx, x, y, login_bg[y * 256 + x]);
+    int x0 = 150 + (SLOT_SZ - larg) / 2;
     for (int r = 0; r < SLOT_SZ; r++)
-        dmaCopyHalfWords(3, login_slots + r * SLOT_SZ * 3 + (slot_sel % 3) * SLOT_SZ,
-                         main_gfx + ((WEL_Y + r) * 256 + 150), SLOT_SZ);
+        for (int c = 0; c < larg; c++) {
+            int sx = c * SLOT_SZ / (larg ? larg : 1);
+            pxb(main_gfx, x0 + c, WEL_Y + r, login_slots[r * SLOT_SZ * 3 + ico * SLOT_SZ + sx]);
+        }
 }
 
      static void bgm_load(const char *path)
@@ -9394,9 +9885,23 @@ static void jn_push(int who, int txt, int stamp)
     jn_stamp[JN_ROWS - 1] = (int8_t)stamp;
 }
 
+static const char *cau_resto = NULL;   /* o fim do aviso vietnamita, na tela de baixo */
 static void draw_caution_bottom(void)
 {
     dmaCopy(login_setup, sub_gfx, 256 * 192);   // mesmo fundo azul do Setup
+    if (cau_resto && lingua == LINGUA_VN) {     /* o fim do aviso que nao coube em cima */
+        int lp = 12 + VLP, nl = 0;
+        for (const char *q = cau_resto; *q; nl++) { q += jp_quebra(q, 244); while (*q == ' ') q++; }
+        if (nl > 5) nl = 5;
+        fill_b(sub_gfx, 4, 0, 248, nl * lp + 4, C_PANELBG);
+        const char *m = cau_resto;
+        for (int i = 0; *m && i < nl; i++) {
+            int w = jp_quebra(m, 244);
+            jp_desenha(sub_gfx, 8, 2 + i * lp, m, w, C_TEXT);
+            m += w;
+            while (*m == ' ') m++;
+        }
+    }
     for (int i = 0; i < 2; i++) {
         int x = 24 + i * 108;
         uint8_t c = (cau_sel == i) ? C_SEL : C_PANELED;
@@ -9404,11 +9909,748 @@ static void draw_caution_bottom(void)
         for (int k = 0; k < 100; k++) { px(x + k, 80, c); px(x + k, 103, c); }
         for (int k = 0; k < 24; k++) { px(x, 80 + k, c); px(x + 99, 80 + k, c); }
         const char *l = i ? TXT_OK : TXT_CANCEL;
-        int w = 0;
-        for (const char *p = l; *p; p++) w += FONT_W;
-        text_b(sub_gfx, x + (100 - w) / 2, 88, l, C_TEXT);
+        text_cabe(sub_gfx, x + 2, 88, l, 96, C_TEXT, 1);
     }
-    text_b(sub_gfx, 24, 130, "LEFT/RIGHT choose     A confirm", C_TEXT);
+}
+
+/* --- o japones ------------------------------------------------------------
+   A fonte (nitrofs/fonte_jp.dat, tools/mkfonte_jp.py) vem do cartao na
+   primeira vez que um texto a pede; no ingles ela nunca ocupa RAM. */
+static uint8_t *fjp_dat = NULL;
+static int fjp_n = 0;
+/* linhas por glifo e linha de base da fonte carregada (o japones e o chines
+   tem 12/10; o coreano, 13/11) */
+static int fjp_alt = JF_ALT, fjp_base = JF_BASE;
+static const uint16_t *fjp_cod, *fjp_bits;
+static const uint8_t *fjp_adv;
+static int fjp_carrega(void)
+{
+    if (fjp_dat) return 1;
+    FILE *f = fs_mount() ? fopen(lingua == LINGUA_VN ? "fonte_vn.dat" : lingua == LINGUA_KO ? "fonte_ko.dat" : lingua == LINGUA_TW ? "fonte_tw.dat" : lingua == LINGUA_CN ? "fonte_cn.dat" : "fonte_jp.dat", "rb") : NULL;
+    if (!f) return 0;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    uint8_t *d = (n > 8) ? (uint8_t *)malloc((size_t)n) : NULL;
+    if (!d || fread(d, 1, (size_t)n, f) != (size_t)n || memcmp(d, "FJP1", 4) ||
+        d[6] < 8 || d[6] > 16) {
+        free(d);
+        fclose(f);
+        return 0;
+    }
+    fclose(f);
+    fjp_n = d[4] | (d[5] << 8);
+    fjp_alt = d[6]; fjp_base = d[7];
+    fjp_cod = (const uint16_t *)(d + 8);
+    fjp_adv = d + 8 + 2 * fjp_n;
+    fjp_bits = (const uint16_t *)(d + 8 + 6 * fjp_n);   /* avanco, largura, bx, topo */
+    fjp_dat = d;
+    return 1;
+}
+
+static int fjp_acha(unsigned u)
+{
+    int a = 0, b = fjp_n - 1;
+    while (a <= b) {
+        int m = (a + b) / 2;
+        if (fjp_cod[m] == u) return m;
+        if (fjp_cod[m] < u) a = m + 1; else b = m - 1;
+    }
+    return -1;
+}
+
+/* Um caractere de uma string UTF-8 (o ponteiro anda). */
+static unsigned u8_le(const char **ps)
+{
+    const unsigned char *p = (const unsigned char *)*ps;
+    unsigned u = *p++;
+    if (u >= 0xF0 && p[0] && p[1] && p[2]) {
+        u = ((u & 7) << 18) | ((p[0] & 63) << 12) | ((p[1] & 63) << 6) | (p[2] & 63); p += 3;
+    } else if (u >= 0xE0 && p[0] && p[1]) {
+        u = ((u & 15) << 12) | ((p[0] & 63) << 6) | (p[1] & 63); p += 2;
+    } else if (u >= 0xC0 && p[0]) {
+        u = ((u & 31) << 6) | (p[0] & 63); p += 1;
+    }
+    *ps = (const char *)p;
+    return u;
+}
+
+/* Texto UTF-8 misto: o ASCII com a fonte do port, o resto com a Dinkie 9px do
+   jogo, com a linha de base casada com a do port (o japones sobe 3 px acima do
+   y). Devolve o x onde terminou; b == NULL so mede. */
+static int text_u8(uint8_t *b, int x, int y, const char *s, uint8_t c)
+{
+    while (*s) {
+        unsigned u = u8_le(&s);
+        if (u >= 0xFF01 && u <= 0xFF5E) u -= 0xFEE0;       /* largura cheia -> ASCII */
+        if (u == 0x3000) { x += 10; continue; }            /* o espaco largo */
+        if (u < 0x80 && !(lingua == LINGUA_VN && fjp_carrega() && fjp_acha(u) >= 0)) {
+            if (b) draw_char_b(b, x, y, (char)u, c);
+            x += FONT_W;
+            continue;
+        }
+        int i = fjp_carrega() ? fjp_acha(u) : -1;
+        if (i < 0) { x += 6; continue; }                   /* fora da fonte (emoji) */
+        if (b) {
+            const uint16_t *g = fjp_bits + i * fjp_alt;
+            int y0 = y + 7 - fjp_base;
+            for (int r = 0; r < fjp_alt; r++)
+                for (int k = 0; k < 16; k++)
+                    if (g[r] >> k & 1) pxb(b, x + k, y0 + r, c);
+        }
+        x += fjp_adv[i];
+    }
+    return x;
+}
+static int textw_u8(const char *s) { return text_u8(NULL, 0, 0, s, 0); }
+
+/* Tem UTF-8 de verdade (o japones)? Os emoji do ingles sao C2 xx, nao contam. */
+static int tem_jp_u8(const char *t)
+{
+    if (!CJK) return 0;          /* no latino, 192+ sao letras da fonte do port */
+    if (lingua == LINGUA_VN) {   /* o vietnamita: letras de 2 bytes (ư, ơ, đ...) */
+        for (; *t; t++) if ((uint8_t)*t >= 0xC0) return 1;
+        return 0;
+    }
+    for (; *t; t++) if ((uint8_t)*t >= 0xE0) return 1;
+    return 0;
+}
+
+/* O text_u8 em escala (o GAME OVER), n bytes. Devolve a largura. */
+static int text_u8_esc(uint8_t *b, int x, int y, const char *s, int n, uint8_t c, int e)
+{
+    const char *fim = s + n;
+    int x0 = x;
+    while (s < fim && *s) {
+        unsigned u = jp_le(&s, fim);
+        if (u == 0xFF5E) u = 0x301C;
+        if (u >= 0xFF01 && u <= 0xFF5D) u -= 0xFEE0;
+        if (u == 0x3000) { x += 10 * e; continue; }
+        if (u < 0x80 && !(lingua == LINGUA_VN && fjp_carrega() && fjp_acha(u) >= 0)) {
+            if (u >= FONT_FIRST && u <= FONT_LAST && b) {
+                const uint8_t *g = &font6x8[(u - FONT_FIRST) * FONT_H];
+                for (int r = 0; r < FONT_H; r++)
+                    for (int i = 0; i < FONT_W; i++)
+                        if (g[r] & (1 << i))
+                            for (int dy = 0; dy < e; dy++)
+                                for (int dx = 0; dx < e; dx++)
+                                    pxb(b, x + i * e + dx, y + r * e + dy, c);
+            }
+            x += FONT_W * e;
+            continue;
+        }
+        int i = fjp_carrega() ? fjp_acha(u) : -1;
+        if (i < 0) { x += 9 * e; continue; }
+        if (b) {
+            const uint16_t *g = fjp_bits + i * fjp_alt;
+            int y0 = y + (7 - fjp_base) * e;
+            for (int r = 0; r < fjp_alt; r++)
+                for (int k = 0; k < 16; k++)
+                    if (g[r] >> k & 1)
+                        for (int dy = 0; dy < e; dy++)
+                            for (int dx = 0; dx < e; dx++)
+                                pxb(b, x + k * e + dx, y0 + r * e + dy, c);
+        }
+        x += fjp_adv[i] * e;
+    }
+    return x - x0;
+}
+
+/* "DAY 15" no idioma escolhido (SystemTextMaster "Day" do jogo): "DIA 15",
+   "D\xa0A 15" (o I com acento da fonte do port), "第15天". Quatro buffers
+   em anel: da para usar dois na mesma linha. */
+static const char *dia_pref(void)
+{
+    return lingua == LINGUA_PT ? "DIA" : lingua == LINGUA_ES ? "D\xa0" "A"
+         : lingua == LINGUA_IT ? "GIORNO" : lingua == LINGUA_DE ? "TAG"
+         : lingua == LINGUA_VN ? "NG\xc3\x80Y"
+         : lingua == LINGUA_FR ? "JOUR" : lingua == LINGUA_RU ? "\xc5\x45\x48\xd4" : "DAY";
+}
+static const char *dia_txt(int n)
+{
+    static char anel[4][24];
+    static int k = 0;
+    char *b = anel[k = (k + 1) & 3];
+    char num[12];
+    utoa_r((unsigned)(n < 0 ? 0 : n), num);
+    if (CHINES) snprintf(b, 24, "\xe7\xac\xac%s\xe5\xa4\xa9", num);   /* 第 N 天 */
+    else snprintf(b, 24, "%s %s", dia_pref(), num);
+    return b;
+}
+/* Uma frase que termina em "DAY" (ja traduzida pelo tr) com o dia no fim, no
+   formato do idioma: "1234人が視聴中  -  DAY 5", "assistindo  -  DIA 5". */
+static const char *com_dia(const char *rot, int n)
+{
+    static char anel[2][160];
+    static int k = 0;
+    char *b = anel[k ^= 1];
+    const char *t = tr(rot);
+    int l = (int)strlen(t);
+    if (l >= 3 && !strcmp(t + l - 3, "DAY")) l -= 3;
+    if (l > 120) l = 120;
+    memcpy(b, t, (size_t)l);
+    snprintf(b + l, 160 - l, "%s", dia_txt(n));
+    return b;
+}
+/* O titulo grande "DAY N" das linhas do tempo, centralizado em 128. */
+static void dia_grande(uint8_t *g, int y, const char *num, uint8_t c)
+{
+    if (CHINES || lingua == LINGUA_VN) {
+        char b[24];
+        if (CHINES) snprintf(b, sizeof b, "\xe7\xac\xac%s\xe5\xa4\xa9", num);
+        else snprintf(b, sizeof b, "%s %s", dia_pref(), num);
+        int n = (int)strlen(b);
+        int w = text_u8_esc(NULL, 0, 0, b, n, c, 2);
+        text_u8_esc(g, 128 - w / 2, y + 2, b, n, c, 2);
+        return;
+    }
+    char b[24];
+    snprintf(b, sizeof b, "%s %s", dia_pref(), num);
+    int w = (int)strlen(b) * FONT_W * 2;
+    text_s(g, 128 - w / 2, y, b, c, 2);
+}
+
+/* Um rotulo pelo tr(): com japones, na fonte japonesa (mesma base do text_b);
+   sem, como sempre. Devolve o x do fim; b NULL so mede. */
+static int lt_b(uint8_t *b, int x, int y, const char *s, uint8_t c)
+{
+    const char *t = tr(s);
+    for (const char *q = t; *q; q++)
+        if (CJK && (uint8_t)*q >= 0xC0) return text_u8(b, x, y, t, c);   /* no latino, 192+ sao letras da fonte do port */
+    if (b) text_b(b, x, y, t, c);
+    return x + textw(t);
+}
+static int lt_w(const char *s) { return lt_b(NULL, 0, 0, s, 0); }
+
+/* Quantos bytes tem os nch primeiros caracteres (UTF-8), no maximo max. */
+static int u8_chars(const char *t, int nch, int max)
+{
+    int n = 0;
+    while (n < max && nch > 0) {
+        n++;
+        while (n < max && ((uint8_t)t[n] & 0xC0) == 0x80) n++;
+        nch--;
+    }
+    return n;
+}
+/* --- o texto japones (nitrofs/texto_jp.dat, tools/mktexto_jp.py) ---------- */
+static uint32_t *tjp_idx = NULL;     /* n hashes (o offset fica no cartao) */
+static int tjp_n = 0;
+static FILE *tjp_f = NULL;
+static int tjp_abre(void)
+{
+    if (tjp_idx) return 1;
+    if (!tjp_f) tjp_f = fs_mount() ? fopen(lingua == LINGUA_VN ? "texto_vn.dat" : lingua == LINGUA_RU ? "texto_ru.dat" : lingua == LINGUA_IT ? "texto_it.dat" : lingua == LINGUA_DE ? "texto_de.dat" :
+          lingua == LINGUA_FR ? "texto_fr.dat" : lingua == LINGUA_KO ? "texto_ko.dat" : lingua == LINGUA_ES ? "texto_es.dat" : lingua == LINGUA_PT ? "texto_pt.dat" : lingua == LINGUA_TW ? "texto_tw.dat" : lingua == LINGUA_CN ? "texto_cn.dat" : "texto_jp.dat", "rb") : NULL;
+    if (!tjp_f) return 0;
+    uint8_t h[8];
+    fseek(tjp_f, 0, SEEK_SET);
+    if (fread(h, 1, 8, tjp_f) != 8 || memcmp(h, "TJP1", 4)) return 0;
+    int n = h[4] | (h[5] << 8) | (h[6] << 16) | (h[7] << 24);
+    // so os hashes: 4 bytes por frase, nao 8 (o offset e lido quando acha)
+    uint32_t *ix = (uint32_t *)malloc((size_t)n * 4);
+    if (!ix) return 0;
+    uint8_t blk[8 * 64];
+    for (int i = 0; i < n; ) {
+        int k = n - i < 64 ? n - i : 64;
+        if (fread(blk, 8, (size_t)k, tjp_f) != (size_t)k) { free(ix); return 0; }
+        for (int j = 0; j < k; j++)
+            ix[i + j] = blk[j * 8] | (blk[j * 8 + 1] << 8) | (blk[j * 8 + 2] << 16) |
+                        ((uint32_t)blk[j * 8 + 3] << 24);
+        i += k;
+    }
+    tjp_idx = ix; tjp_n = n;
+    return 1;
+}
+
+static uint32_t tjp_hash(const char *s)
+{
+    uint32_t h = 0x811C9DC5u;
+    for (; *s; s++) { h ^= (uint8_t)*s; h *= 0x01000193u; }
+    return h;
+}
+
+#define TR_N 64
+static struct { const char *en; uint32_t h; char *jp; } tr_c[TR_N];
+static int tr_prox = 0;
+/* As frases achadas moram aqui, em anel: nada de malloc (ver o comentario no
+   tr). Quando o anel da a volta, as entradas cujo texto foi coberto saem do
+   cache. O maior texto do jogo (um diario) tem 3,7 KB. */
+#define TR_POOL 8192
+#define TR_MAX  4096
+static char tr_pool[TR_POOL];
+static int tr_pos = 0;
+static char tr_tmp[TR_MAX];
+/* A frase no idioma escolhido: o ingles do port, ou o japones do jogo. */
+static const char *tr(const char *en)
+{
+    if (!TRAD || !en || !*en) return en;
+    uint32_t h = tjp_hash(en);
+    for (int i = 0; i < TR_N; i++)
+        if (tr_c[i].en == en && tr_c[i].h == h) return tr_c[i].jp ? tr_c[i].jp : en;
+    char *jp = NULL;
+    if (tjp_abre()) {
+        int a = 0, b = tjp_n - 1;
+        while (a <= b) {
+            int m = (a + b) / 2;
+            uint32_t v = tjp_idx[m];
+            if (v == h) {
+                uint8_t e[4];
+                fseek(tjp_f, 8 + (long)m * 8 + 4, SEEK_SET);
+                if (fread(e, 1, 4, tjp_f) != 4) break;
+                uint32_t off = e[0] | (e[1] << 8) | (e[2] << 16) | ((uint32_t)e[3] << 24);
+                // Em pedacos ate o zero (os diarios passam de 3 KB), num buffer
+                // fixo, e dai para o anel. Era um malloc por frase: os blocos
+                // pequenos picotavam o heap e o fundo da tela de save (156 KB)
+                // nao cabia mais - a tela saia em ruido, so no japones.
+                size_t len = 0;
+                fseek(tjp_f, (long)off, SEEK_SET);
+                while (len < TR_MAX - 1) {
+                    size_t q = TR_MAX - 1 - len;
+                    if (q > 256) q = 256;
+                    size_t r = fread(tr_tmp + len, 1, q, tjp_f);
+                    if (!r) break;
+                    char *z = (char *)memchr(tr_tmp + len, 0, r);
+                    if (z) { len = (size_t)(z - tr_tmp); break; }
+                    len += r;
+                }
+                tr_tmp[len] = 0;
+                if (tr_pos + (int)len + 1 > TR_POOL) tr_pos = 0;
+                char *d = tr_pool + tr_pos;
+                for (int i = 0; i < TR_N; i++)          /* o que vai ser coberto sai */
+                    if (tr_c[i].jp && tr_c[i].jp + strlen(tr_c[i].jp) >= d &&
+                        tr_c[i].jp < d + len + 1)
+                        tr_c[i].en = NULL, tr_c[i].jp = NULL;
+                memcpy(d, tr_tmp, len + 1);
+                tr_pos += (int)len + 1;
+                jp = d;
+                break;
+            }
+            if (v < h) a = m + 1; else b = m - 1;
+        }
+    }
+    // So o que foi achado entra no cache: o text_b passa tudo por aqui (numeros,
+    // nomes), e as faltas expulsariam as achadas - o jogo releria o cartao a
+    // cada quadro. A falta custa so a busca no indice, que esta na RAM.
+    if (!jp) return en;
+    tr_c[tr_prox].en = en; tr_c[tr_prox].h = h; tr_c[tr_prox].jp = jp;
+    tr_prox = (tr_prox + 1) % TR_N;
+    return jp;
+}
+
+/* Um caractere no modo japones: UTF-8; o byte solto 127..0xBF e o emoji do
+   port (o ingles os escreve assim); devolve o codigo e anda o ponteiro. */
+static unsigned jp_le(const char **ps, const char *fim)
+{
+    const unsigned char *p = (const unsigned char *)*ps;
+    unsigned u = *p++;
+    int n = (u >= 0xF0) ? 3 : (u >= 0xE0) ? 2 : (u >= 0xC0) ? 1 : 0;
+    if (n && (const char *)p + n <= fim) {
+        unsigned v = u & (0x3F >> n);
+        int ok = 1;
+        for (int k = 0; k < n; k++) {
+            if ((p[k] & 0xC0) != 0x80) { ok = 0; break; }
+            v = (v << 6) | (p[k] & 63);
+        }
+        if (ok) { u = v; p += n; }
+    }
+    *ps = (const char *)p;
+    return u;
+}
+
+static int jp_emoji(unsigned u)          /* o indice do emoji do port, ou -1 */
+{
+    if (u >= EMOJI_1 && u < EMOJI_1 + N_EMOJI) return (int)(u - EMOJI_1);
+    if (u >= 0xE000 && u < 0xE000 + N_EMOJI) return (int)(u - 0xE000);
+    return -1;
+}
+
+static int jp_w(unsigned u)               /* a largura de um caractere, em px */
+{
+    if (u == '\n' || u == EMOJI_N) return (u == EMOJI_N) ? FONT_W : 0;
+    if (u < 0x80) {
+        if (lingua == LINGUA_VN && fjp_carrega()) {   /* o vietnamita: a letra da Galmuri */
+            int i = fjp_acha(u);
+            if (i >= 0) return fjp_adv[i];
+        }
+        return FONT_W;
+    }
+    if (u >= EMOJI_1 && u < EMOJI_1 + N_EMOJI) return FONT_W;   /* + o EMOJI_N */
+    if (u >= 0xE000 && u < 0xE000 + N_EMOJI) return EMOJI_W;
+    if (u == 0xFF5E) u = 0x301C;                  /* ～ vira a onda 〜 */
+    if (u >= 0xFF01 && u <= 0xFF5D) return FONT_W;
+    if (u == 0x3000) return 10;
+    int i = fjp_carrega() ? fjp_acha(u) : -1;
+    return i < 0 ? 9 : fjp_adv[i];                /* fora da fonte: o quadradinho */
+}
+
+/* O que nao pode abrir linha, e o que nao pode fecha-la (kinsoku). */
+static int jp_nao_abre(unsigned u)
+{
+    static const uint16_t L[] = { 0x3001, 0x3002, 0xFF0C, 0xFF0E, 0x30FB, 0xFF1A, 0xFF1B, 0xFF1F,
+        0xFF01, 0x309B, 0x309C, 0x30FC, 0x301C, 0xFF5E, 0x2026, 0xFF09, 0x300D, 0x300F, 0x3011,
+        0x3009, 0x300B, 0x3041, 0x3043, 0x3045, 0x3047, 0x3049, 0x3063, 0x3083, 0x3085, 0x3087,
+        0x308E, 0x30A1, 0x30A3, 0x30A5, 0x30A7, 0x30A9, 0x30C3, 0x30E3, 0x30E5, 0x30E7, 0x30EE,
+        0x30F5, 0x30F6, 0x3005 };
+    if (u == ',' || u == '.' || u == '!' || u == '?' || u == ')' || u == ']' || u == ':' || u == ';')
+        return 1;
+    for (unsigned i = 0; i < sizeof L / sizeof L[0]; i++) if (L[i] == u) return 1;
+    return 0;
+}
+static int jp_nao_fecha(unsigned u)
+{
+    return u == 0x300C || u == 0x300E || u == 0x3010 || u == 0xFF08 || u == 0x3008 ||
+           u == 0x300A || u == '(' || u == '[';
+}
+
+/* Quantos bytes cabem numa linha de "larg" px. O "\n" do jogo e quebra
+   forcada e entra na conta (quem chama pula so os espacos). */
+static int jp_quebra(const char *t, int larg)
+{
+    const char *fim = t + strlen(t);
+    const char *p = t, *ant = NULL, *esp = NULL;
+    int px = 0;
+    unsigned uant = 0;
+    while (p < fim) {
+        const char *q = p;
+        unsigned u = jp_le(&q, fim);
+        if (u == '\n') return (int)(q - t);
+        int w = jp_w(u);
+        if (u >= EMOJI_1 && u < EMOJI_1 + N_EMOJI) {   /* o emoji e o seu EMOJI_N andam juntos */
+            if (q < fim && (uint8_t)*q == EMOJI_N) { q++; w += FONT_W; }
+        }
+        if (px + w > larg && p > t) {
+            // palavra em ASCII (no coreano, qualquer palavra: ele separa por
+            // espaco): volta ate o espaco, se houve um na linha
+            if ((u < 0x80 || lingua == LINGUA_KO || lingua == LINGUA_VN) && u != ' ' && esp) return (int)(esp - t);
+            // o caractere que nao abre linha leva junto o anterior
+            if (jp_nao_abre(u) && ant && ant > t) return (int)(ant - t);
+            // o que nao fecha linha desce com o proximo
+            if (jp_nao_fecha(uant) && ant && ant > t) return (int)(ant - t);
+            return (int)(p - t);
+        }
+        if (u == ' ') esp = p;
+        else if (u >= 0x80 && lingua != LINGUA_KO && lingua != LINGUA_VN) esp = NULL;
+        px += w;
+        ant = p; uant = u;
+        p = q;
+    }
+    return (int)(p - t);
+}
+
+/* A largura, em px, dos n primeiros bytes (no ingles, n colunas). */
+static int texto_px(const char *t, int n)
+{
+    if (!CJK) return n * FONT_W;
+    const char *fim = t + n, *p = t;
+    int px = 0;
+    while (p < fim && *p) {
+        unsigned u = jp_le(&p, fim);
+        px += jp_w(u);
+    }
+    return px;
+}
+
+/* Desenha n bytes no modo japones. b == NULL: no JINE, com o recorte dele. */
+static void jn_px(int x, int y, uint8_t c);
+static void jp_desenha(uint8_t *b, int x, int y, const char *t, int n, uint8_t c)
+{
+    const char *fim = t + n, *p = t;
+    while (p < fim && *p) {
+        unsigned u = jp_le(&p, fim);
+        if (u == '\n' || u == EMOJI_N) { x += jp_w(u); continue; }
+        if (u == 0xFF5E) u = 0x301C;                /* ～ vira a onda 〜 */
+        if (u >= 0xFF01 && u <= 0xFF5D) u -= 0xFEE0;
+        int e = jp_emoji(u);
+        if (e >= 0) {
+            const uint8_t *ep = emoji_pix[e];
+            for (int r = 0; r < EMOJI_H; r++)
+                for (int i = 0; i < EMOJI_W; i++) {
+                    uint8_t v = ep[r * EMOJI_W + i];
+                    if (!v) continue;
+                    if (b) pxb(b, x + i, y + 3 + r, emoji_mono ? emoji_mono : (uint8_t)(C_EMOJI0 + v - 1));
+                    else jn_px(x + i, y + 3 + r, (uint8_t)(C_EMOJI0 + v - 1));
+                }
+            x += jp_w(u);
+            continue;
+        }
+        if (u < 0x80 && !(lingua == LINGUA_VN && fjp_carrega() && fjp_acha(u) >= 0)) {
+            const uint8_t *g = (u >= FONT_FIRST && u <= FONT_LAST)
+                               ? &font6x8[(u - FONT_FIRST) * FONT_H] : NULL;
+            for (int r = 0; g && r < FONT_H; r++)
+                for (int i = 0; i < FONT_W; i++)
+                    if (g[r] & (1 << i)) {
+                        if (b) pxb(b, x + i, y + 3 + r, c);   /* a base casa com a do japones */
+                        else jn_px(x + i, y + 3 + r, c);
+                    }
+            x += FONT_W;
+            continue;
+        }
+        if (u == 0x3000) { x += 10; continue; }
+        int i = fjp_carrega() ? fjp_acha(u) : -1;
+        if (i < 0) {                                /* o quadradinho (tofu) */
+            for (int r = 1; r <= 10; r++)
+                for (int k = 0; k < 7; k++)
+                    if (r == 1 || r == 10 || k == 0 || k == 6) {
+                        if (b) pxb(b, x + k, y + r, c); else jn_px(x + k, y + r, c);
+                    }
+            x += 9;
+            continue;
+        }
+        const uint16_t *g = fjp_bits + i * fjp_alt;
+        for (int r = 0; r < fjp_alt; r++)
+            for (int k = 0; k < 16; k++)
+                if (g[r] >> k & 1) {
+                    if (b) pxb(b, x + k, y + r, c); else jn_px(x + k, y + r, c);
+                }
+        x += fjp_adv[i];
+    }
+}
+
+/* Corta uma linha so em "larg" px, com "..." se nao couber (as respostas). */
+static void jp_corta(const char *m, int larg, char *out, int tam)
+{
+    const char *fim = m + strlen(m), *p = m;
+    int px = 0, n = 0;
+    while (p < fim) {
+        const char *q = p;
+        unsigned u = jp_le(&q, fim);
+        int w = jp_w(u);
+        if (px + w > larg) {
+            // nao coube: volta ate caber o "..."
+            const char *r = m;
+            int px2 = 0;
+            n = 0;
+            while (r < p) {
+                const char *s2 = r;
+                unsigned v = jp_le(&s2, fim);
+                if (px2 + jp_w(v) + 3 * FONT_W > larg) break;
+                px2 += jp_w(v);
+                r = s2;
+            }
+            n = (int)(r - m);
+            if (n > tam - 4) n = tam - 4;
+            memcpy(out, m, (size_t)n);
+            memcpy(out + n, "...", 4);
+            return;
+        }
+        px += w;
+        p = q;
+    }
+    n = (int)(fim - m);
+    if (n > tam - 1) n = tam - 1;
+    memcpy(out, m, (size_t)n);
+    out[n] = 0;
+}
+
+
+/* A tela de idioma: antes do aviso e da escolha do save. */
+static int lg_sel = 0;     /* o botao: 0 English, 1 日本語, 2 中文 */
+static int lg_sub = 0;     /* 1: a escolha do chines esta aberta */
+static int lg_cn = 0;      /* nela: 0 simplificado, 1 tradicional */
+#include "bandeiras.h"
+static uint8_t *band_buf = NULL;     /* nitrofs/bandeiras.dat, so na tela de idioma */
+#include "rotulos.h"
+/* Um nome de idioma em imagem (rotulos.h): nao depende da fonte do idioma em
+   uso, nem de heap. y e o da linha de texto, como no text_u8. */
+static void rot_desenha(uint8_t *b, int id, int x, int y, uint8_t c)
+{
+    const char *p = rot_px[id];
+    int y0 = y + 7 - rot_base[id];
+    for (int yy = 0; yy < rot_alt[id]; yy++)
+        for (int xx = 0; xx < rot_w[id]; xx++)
+            if (p[yy * rot_w[id] + xx] == '#') pxb(b, x + xx, y0 + yy, c);
+}
+/* O nome do idioma n (LINGUA_*), centrado em cx. Os latinos na fonte do port
+   (codigos crus: valem em qualquer idioma), o resto em imagem. */
+static void lg_nome(uint8_t *b, int n, int cx, int y, uint8_t c)
+{
+    static const signed char ROTN[N_LINGUA + 1] = {
+        -1, ROT_JP, ROT_CNS, ROT_TW, -1, -1, ROT_KO, -1, -1, -1, -1, ROT_VN };
+    static const char *const NOME[N_LINGUA + 1] = {
+        "English", "", "", "", "Portugu\x93s", "Espa\xa6ol", "", "Italiano", "Deutsch",
+        "Fran\x99" "ais", "\x50\x79\x63\x63\xe0\xde\xdf", "" };
+    if (n < 0 || n > N_LINGUA) return;
+    if (ROTN[n] >= 0) { rot_desenha(b, ROTN[n], cx - rot_w[ROTN[n]] / 2, y, c); return; }
+    int k = (int)strlen(NOME[n]);
+    for (int i = 0; i < k; i++) draw_char_b(b, cx - k * FONT_W / 2 + i * FONT_W, y, NOME[n][i], c);
+}
+#define LG_SY  108        /* a escolha do chines: por cima da fileira de baixo */
+#define LG_SW  100
+#define LG_SH  22
+static int lg_sx(int i) { return 24 + i * 108; }
+/* as cores das bandeiras, em indices que as imagens do login nao usam (o
+   mklogin.py quantiza em 234); so valem nesta tela */
+#define C_BD_R 234
+#define C_BD_W 235
+#define C_BD_B 236
+#define C_BD_D 237
+#define C_BD_Y 238
+#define C_BD_G 239        /* o verde do Brasil */
+#define LG_BW  78         /* o botao: bandeira em cima, o nome embaixo */
+#define LG_BH  54
+#define LG_Y   34         /* a fileira de cima; a de baixo em LG_Y2 */
+#define LG_Y2  92
+/* English, 日本語, 中文 em cima; Português, Español, 한국어 embaixo */
+static int lg_bx(int i) { return 6 + (i % 3) * (LG_BW + 6); }
+static int lg_by(int i) { return i < 3 ? LG_Y : LG_Y2; }
+/* As paginas: 0 = English, 日本語, 中文, Português, Español, 한국어;
+   1 = Italiano, Deutsch, Français. lg_sel e o botao (0..N_LINGUA-1) ou LG_MORE. */
+#define LG_MORE  100
+#define LG_PAG2  6                /* o primeiro botao da segunda pagina */
+#define LG_MX    93               /* o botao MORE / BACK */
+#define LG_MY    151
+#define LG_MW    70
+#define LG_MH    14
+static int lg_pag = 0;
+static int lg_ini(int p) { return p ? LG_PAG2 : 0; }
+static int lg_fim(int p) { return p ? N_LINGUA : LG_PAG2; }
+static void lg_botao(int x, int y0, int w, int h, int sel)
+{
+    uint8_t c = sel ? C_SEL : C_PANELED;
+    fill_b(sub_gfx, x, y0, w, h, C_PANELBG);
+    for (int k = 0; k < w; k++) { px(x + k, y0, c); px(x + k, y0 + h - 1, c); }
+    for (int k = 0; k < h; k++) { px(x, y0 + k, c); px(x + w - 1, y0 + k, c); }
+    if (sel)                                      /* a escolhida: moldura dupla */
+        for (int k = 1; k < w - 1; k++) { px(x + k, y0 + 1, c); px(x + k, y0 + h - 2, c); }
+}
+static void draw_lingua(void)
+{
+    dmaCopy(login_setup, sub_gfx, 256 * 192);   /* o fundo azul do Setup */
+    {   /* "Language / 言語": o 言語 em imagem */
+        int w = 11 * FONT_W + rot_w[ROT_GOGEN], x0 = (256 - w) / 2;
+        const char *l = "Language / ";
+        for (int k = 0; l[k]; k++) draw_char_b(sub_gfx, x0 + k * FONT_W, 18, l[k], C_PANELBG);
+        rot_desenha(sub_gfx, ROT_GOGEN, x0 + 11 * FONT_W, 18, C_PANELBG);
+    }
+    for (int i = lg_ini(lg_pag); i < lg_fim(lg_pag); i++) {
+        int slot = i - lg_ini(lg_pag);
+        if (lg_sub && slot >= 3) continue;        /* a escolha do chines fica ali */
+        int x = lg_bx(slot), y0 = lg_by(slot);
+        lg_botao(x, y0, LG_BW, LG_BH, lg_sel == i);
+        int bx = x + (LG_BW - BAND_W) / 2 + 1, by = y0 + 4;
+        for (int yy = 0; yy < BAND_H; yy++)
+            for (int xx = 0; xx < BAND_W; xx++) {
+                uint8_t v;
+                switch (band_buf ? band_buf[(i * BAND_H + yy) * BAND_W + xx] : '.') {
+                case 'S': v = C_BUBED; break;
+                case 'K': v = C_TEXT; break;
+                case 'R': v = C_BD_R; break;
+                case 'W': v = C_BD_W; break;
+                case 'B': v = C_BD_B; break;
+                case 'D': v = C_BD_D; break;
+                case 'Y': v = C_BD_Y; break;
+                case 'G': v = C_BD_G; break;
+                case 'A': v = C_BD_B; break;
+                case 'O': v = C_TEXT; break;          /* o brasao da Espanha */
+                default: continue;
+                }
+                px(bx + xx, by + yy, v);
+            }
+        {   /* o botao i: os idiomas na ordem LINGUA_*, menos o 繁體 (no 中文) */
+            int n = i <= 2 ? i : i + 1;
+            if (i == 2) { rot_desenha(sub_gfx, ROT_CN, x + (LG_BW - rot_w[ROT_CN]) / 2, y0 + 41, C_TEXT); continue; }
+            lg_nome(sub_gfx, n, x + LG_BW / 2, y0 + 41, C_TEXT);
+        }
+    }
+    if (!lg_sub) {
+        lg_botao(LG_MX, LG_MY, LG_MW, LG_MH, lg_sel == LG_MORE);
+        const char *mm = lg_pag ? "BACK" : "MORE";
+        text_b(sub_gfx, LG_MX + (LG_MW - 4 * FONT_W) / 2, LG_MY + 3, mm, C_TEXT);
+        if (lg_sel == 3) {                    /* o credito da traducao */
+            const char *cr = "Portugu\x93s (Por Fepulo)";
+            for (int k = 0; cr[k]; k++)
+                draw_char_b(sub_gfx, (256 - (int)strlen(cr) * FONT_W) / 2 + k * FONT_W, 181, cr[k], C_PANELBG);
+        }
+        return;
+    }
+    for (int i = 0; i < 2; i++) {             /* 简体中文 / 繁體中文 */
+        int x = lg_sx(i);
+        lg_botao(x, LG_SY, LG_SW, LG_SH, lg_cn == i);
+        lg_nome(sub_gfx, i ? LINGUA_TW : LINGUA_CN, x + LG_SW / 2, LG_SY + 7, C_TEXT);
+    }
+}
+
+static void lg_comeca(void)
+{
+    state = ST_LINGUA; t = 0;
+    // as bandeiras (16 KB) so moram na RAM enquanto esta tela existe
+    if (!band_buf) {
+        FILE *f = fs_mount() ? fopen("bandeiras.dat", "rb") : NULL;
+        band_buf = (uint8_t *)malloc(BAND_N * BAND_H * BAND_W);
+        if (!f || !band_buf || fread(band_buf, 1, BAND_N * BAND_H * BAND_W, f) != BAND_N * BAND_H * BAND_W) {
+            free(band_buf); band_buf = NULL;
+        }
+        if (f) fclose(f);
+    }
+    lg_sel = lingua == LINGUA_TW ? 2 : lingua == LINGUA_PT ? 3 : lingua == LINGUA_ES ? 4
+           : lingua == LINGUA_KO ? 5 : lingua >= LINGUA_IT ? lingua - 1 : lingua;
+    lg_pag = lg_sel >= LG_PAG2;
+    lg_cn = lingua == LINGUA_TW;
+    lg_sub = 0;
+    pal_login[C_BD_R] = ARGB16(1, 25, 4, 7);
+    pal_login[C_BD_W] = ARGB16(1, 31, 31, 31);
+    pal_login[C_BD_B] = ARGB16(1, 5, 6, 15);
+    pal_login[C_BD_D] = ARGB16(1, 29, 5, 4);
+    pal_login[C_BD_Y] = ARGB16(1, 31, 27, 0);
+    pal_login[C_BD_G] = ARGB16(1, 0, 19, 9);
+    pal_login[C_BD_R] = ARGB16(1, 25, 4, 7);
+    dmaCopy(kk(pal_login), BG_PALETTE, 256 * 2);
+    dmaCopy(kk(pal_login), BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(login_setup, main_gfx, 256 * 192);   /* em cima, so o fundo */
+    draw_lingua();
+    bgm_outra("bgm_op.raw");  // BGM_OP_PV: Approval desire
+}
+
+/* Troca o idioma no ar: a fonte e o texto do antigo saem; o proximo texto
+   abre os do novo. */
+static void lingua_troca(int nova)
+{
+    if (lingua == nova) return;
+    if (fjp_dat) { free(fjp_dat); fjp_dat = NULL; fjp_n = 0; }
+    if (tjp_idx) { free(tjp_idx); tjp_idx = NULL; tjp_n = 0; }
+    if (tjp_f) { fclose(tjp_f); tjp_f = NULL; }
+    memset(tr_c, 0, sizeof tr_c);
+    tr_pos = 0;
+    lingua = nova; sav_salva();
+}
+
+/* A tela de idioma so aparece ate a primeira escolha desde que o DS ligou: a
+   volta de um final (e o Restart) vai direto ao aviso. Trocar depois e no
+   Control Panel. */
+static int lg_feito = 0;
+static void lg_aviso(void);
+static void lg_pula(void)
+{
+    dmaCopy(kk(pal_login), BG_PALETTE, 256 * 2);
+    dmaCopy(kk(pal_login), BG_PALETTE_SUB, 256 * 2);
+    dmaCopy(login_setup, main_gfx, 256 * 192);
+    bgm_outra("bgm_op.raw");  // BGM_OP_PV: Approval desire
+    lg_aviso();
+}
+
+/* Escolhido: grava e segue para o aviso, como o fim da abertura fazia. */
+static void lg_confirma(void)
+{
+    sfx(SND_UI_CONFIRM);
+    free(band_buf); band_buf = NULL;
+    int nova = lg_sel == 2 ? (lg_cn ? LINGUA_TW : LINGUA_CN)
+             : lg_sel == 3 ? LINGUA_PT : lg_sel == 4 ? LINGUA_ES
+             : lg_sel == 5 ? LINGUA_KO : lg_sel >= LG_PAG2 ? lg_sel + 1 : lg_sel;
+    lg_sub = 0;
+    lingua_troca(nova);
+    lg_feito = 1;
+    lg_aviso();
+}
+
+/* Do idioma para o aviso (Caution). */
+static void lg_aviso(void)
+{
+    state = ST_CAUTION; t = 0;
+    slot_sel = 0; day_sel = 0; day_top = 0; day_open = 0;
+    draw_caution();
+    draw_caution_bottom();
+    sfx(SND_BOOT_CAUTION);
 }
 
 static void fill_b(uint8_t *b, int x, int y, int w, int h, uint8_t c)
@@ -9540,9 +10782,8 @@ static void draw_jine(void)
             char b[12];
             const char *t;
             if (jn_kind[r] == JK_SEPDAY) {
-                b[0] = 'D'; b[1] = 'A'; b[2] = 'Y'; b[3] = ' ';
-                utoa_r((unsigned)jn_txt[r], b + 4);
-                t = b;
+                t = dia_txt(jn_txt[r]);
+                (void)b;
             } else if (jn_kind[r] == JK_EV2SEP) {
                 t = ev2_txt[jn_txt[r]];  /* Jine_Label_Status_*: o porque da conversa */
             } else if (jn_txt[r] == 0) {
@@ -9556,16 +10797,18 @@ static void draw_jine(void)
             } else {
                 t = DAYPART[jn_txt[r] - 1];
             }
+            t = tr(t);
             int n = 0; while (t[n]) n++;
-            int w = n * FONT_W + 14, sx = (256 - w) / 2;
-            jn_fill(sx, y + 1, w, 10, C_SEL);
+            int ph = (CJK) ? 14 + VLP : 10;   /* a celula japonesa tem 12 */
+            int w = texto_px(t, n) + 14, sx = (256 - w) / 2;
+            jn_fill(sx, y + 1, w, ph, C_SEL);
             for (int e = 0; e < 2; e++) {   /* cantinhos arredondados */
                 jn_px(sx + e, y + 1, C_PANELBG);
                 jn_px(sx + w - 1 - e, y + 1, C_PANELBG);
-                jn_px(sx + e, y + 10, C_PANELBG);
-                jn_px(sx + w - 1 - e, y + 10, C_PANELBG);
+                jn_px(sx + e, y + ph, C_PANELBG);
+                jn_px(sx + w - 1 - e, y + ph, C_PANELBG);
             }
-            jn_text_at(sx + 7, y + 3, t, n, C_BAR);
+            jn_text_at(sx + 7, (CJK) ? y + 2 : y + 3, t, n, C_BAR);
             continue;
         }
         if (jn_who[r] == 1 && jn_kind[r] != JK_STAMP) {
@@ -9577,10 +10820,11 @@ static void draw_jine(void)
             const char *p = m;
             for (int l = 0; l < lines && *p; l++) {
                 int w = wrap_one(p, JN_COLS);
-                if (w > wmax) wmax = w;
+                int pw = texto_px(p, w);
+                if (pw > wmax) wmax = pw;
                 p += w; while (*p == ' ') p++;
             }
-            int bw = wmax * FONT_W + 8;
+            int bw = wmax + 8;
             if (bw > JN_BUB_W) bw = JN_BUB_W;
             int bx = JN_BUB_R - bw;
             jn_fill(bx, y, bw, h, C_OPCV);
@@ -9597,13 +10841,20 @@ static void draw_jine(void)
                 jn_text_at(bx + 4, y + 3 + l * JN_LINE, p, w, C_TEXT);
                 p += w; while (*p == ' ') p++;
             }
-            if (jn_read[r])
-                jn_text_at(bx - 28, y + h - 9, "Read", 4, C_PANELED);
+            if (jn_read[r]) {
+                const char *rd = tr("Read");
+                int rn = (int)strlen(rd);
+                jn_text_at(bx - 4 - texto_px(rd, rn), y + h - (CJK ? 13 + VLP : 9),
+                           rd, rn, C_PANELED);
+            }
         } else if (jn_who[r] == 1) {          // jogador: figurinha a direita
             draw_sprite(JN_BUB_R - STAMP_SZ, y, jn_sp[r], STAMP_SZ, 1);
-            if (jn_read[r])
-                jn_text_at(JN_BUB_R - STAMP_SZ - 28, y + STAMP_SZ - 9, "Read", 4,
-                           C_PANELED);
+            if (jn_read[r]) {
+                const char *rd = tr("Read");
+                int rn = (int)strlen(rd);
+                jn_text_at(JN_BUB_R - STAMP_SZ - 4 - texto_px(rd, rn),
+                           y + STAMP_SZ - (CJK ? 13 + VLP : 9), rd, rn, C_PANELED);
+            }
         } else if (jn_kind[r] == JK_FOTO) {   // a foto da fala (JineCell2D)
             draw_sprite(JN_AVA_X, y + h - AV_SZ, SP_AVATAR, AV_SZ, 1);
             const uint8_t *f = jf_pix[jn_txt[r]];
@@ -9621,10 +10872,11 @@ static void draw_jine(void)
             const char *p = m;
             for (int l = 0; l < lines && *p; l++) {
                 int w = wrap_one(p, JN_COLS);
-                if (w > wmax) wmax = w;
+                int pw = texto_px(p, w);
+                if (pw > wmax) wmax = pw;
                 p += w; while (*p == ' ') p++;
             }
-            int bw = wmax * FONT_W + 8;
+            int bw = wmax + 8;
             if (bw > JN_BUB_W) bw = JN_BUB_W;
             jn_bubble(JN_BUB_X, y, bw, h);
             p = m;
@@ -9704,14 +10956,18 @@ static void draw_jine(void)
                 for (int i = 0; i < 3 - j; i++)
                     jn_px(OPC_X + 9 + i, y + 15 + j, C_OPCB);
             {
-                char cut[OPC_COLS + 1];
-                const char *m = cop[b];
-                int i = 0;
-                while (m[i] && i < OPC_COLS) { cut[i] = m[i]; i++; }
-                if (m[i]) { cut[OPC_COLS - 3] = cut[OPC_COLS - 2] =
-                            cut[OPC_COLS - 1] = '.'; cut[OPC_COLS] = 0; }
-                else cut[i] = 0;
-                jn_text_at(OPC_X + 24, y + 7, cut, (int)strlen(cut), C_TEXT);
+                char cut[OPC_COLS * 3 + 8];
+                const char *m = tr(cop[b]);
+                if (CJK) {
+                    opc_texto(NULL, OPC_X + 24, y, m);
+                } else {
+                    int i = 0;
+                    while (m[i] && i < OPC_COLS) { cut[i] = m[i]; i++; }
+                    if (m[i]) { cut[OPC_COLS - 3] = cut[OPC_COLS - 2] =
+                                cut[OPC_COLS - 1] = '.'; cut[OPC_COLS] = 0; }
+                    else cut[i] = 0;
+                    jn_text_at(OPC_X + 24, y + 7, cut, (int)strlen(cut), C_TEXT);
+                }
             }
         }
     } else if (rot_opc >= 0) {
@@ -9744,6 +11000,7 @@ static void draw_jine(void)
             {
                 char cut[OPC_COLS + 1];
                 const char *m = rot_fala[rot_opc + b];
+                if (CJK) { opc_texto(jn_buf, OPC_X + 24, y, tr(m)); continue; }
                 int i = 0;
                 while (m[i] && i < OPC_COLS) { cut[i] = m[i]; i++; }
                 if (m[i]) { cut[OPC_COLS - 3] = cut[OPC_COLS - 2] =
@@ -9824,7 +11081,7 @@ static void ky_vermelho(int fase)
 static int jn_lines(const char *m)
 {
     int n = 0;
-    while (*m && n < 12) {
+    while (*m && n < (CJK ? 40 : 12)) {
         m += wrap_one(m, JN_COLS);
         while (*m == ' ') m++;
         n++;
@@ -9834,6 +11091,7 @@ static int jn_lines(const char *m)
 
 static void jn_text_at(int x, int y, const char *t, int n, uint8_t c)
 {
+    if (CJK) { jp_desenha(NULL, x, y, t, n, c); return; }
     for (int j = 0; j < n && t[j]; j++) {
         char ch = t[j];
         int gi = (unsigned char)ch;   /* emoji sao 127+: com char
@@ -9858,9 +11116,33 @@ static void jn_text_at(int x, int y, const char *t, int n, uint8_t c)
     }
 }
 
+/* A tira de figurinhas do idioma: no japones, a do cartao (stamp_jp.dat,
+   mesma grade e paleta do stamp_pix). */
+static const uint8_t *stamp_src(void)
+{
+    /* memoria jp: a tira japonesa e gravada por cima da inglesa - o idioma so
+       muda na abertura, e um malloc de 23 KB a partida inteira tirava o
+       espaco das telas grandes (o Dinder e a viagem saiam em chuvisco) */
+    static int tentou = 0;
+    if ((CJK || (LATINO && lingua != LINGUA_PT)) && !tentou) {   /* o mod nao traz figurinhas */
+        tentou = 1;
+        FILE *f = fs_mount() ? fopen(lingua == LINGUA_VN ? "stamp_vn.dat" : lingua == LINGUA_RU ? "stamp_ru.dat" : lingua == LINGUA_IT ? "stamp_it.dat" : lingua == LINGUA_DE ? "stamp_de.dat" :
+          lingua == LINGUA_FR ? "stamp_fr.dat" : lingua == LINGUA_KO ? "stamp_ko.dat" : lingua == LINGUA_ES ? "stamp_es.dat" : lingua == LINGUA_TW ? "stamp_tw.dat" : lingua == LINGUA_CN ? "stamp_cn.dat" : "stamp_jp.dat", "rb") : NULL;
+        if (f) {
+            fseek(f, 0, SEEK_END);
+            if (ftell(f) == STRIP_W * STRIP_H) {
+                fseek(f, 0, SEEK_SET);
+                fread((uint8_t *)stamp_pix, 1, STRIP_W * STRIP_H, f);
+            }
+            fclose(f);
+        }
+    }
+    return stamp_pix;
+}
+
 static void draw_sprite(int x0, int y0, int i, int sz, int clip)
 {
-    const uint8_t *p = stamp_pix + i * STAMP_SZ;
+    const uint8_t *p = stamp_src() + i * STAMP_SZ;
     for (int y = 0; y < sz; y++)
         for (int x = 0; x < sz; x++) {
             uint8_t v = p[y * STRIP_W + x];
@@ -9911,7 +11193,7 @@ static void jn_foto_fala(int e)
             { "rorshach test", FOTO_INK },                  /* Event_Test */
             { "im happy, life is good, and its all thanks", FOTO_HAPPY_END },
         };
-        const char *tx = jn_text(e);
+        const char *tx = jn_text_en(e);
         for (unsigned i = 0; tx && i < sizeof COM_FOTO / sizeof COM_FOTO[0]; i++)
             if (strstr(tx, COM_FOTO[i].t)) {
                 ft_marca(COM_FOTO[i].f);
@@ -9963,8 +11245,17 @@ static int toque_fecha(int k)
     return tp.px >= XB_X - 5 && tp.py >= 0 && tp.py < XB_Y + XB_SZ + 3;
 }
 
+/* O texto tem UTF-8 (so o japones tem; o ingles do port e ASCII e emoji
+   127..141)? */
+static int tem_u8(const char *t, int n)
+{
+    for (int j = 0; j < n && t[j]; j++) if ((uint8_t)t[j] >= 0xC0) return 1;
+    return 0;
+}
+
 static void tw_str(uint8_t *d, int x, int y, const char *t, int n, uint8_t c)
 {
+    if (CJK && tem_u8(t, n)) { jp_desenha(d, x, y - 2, t, n, c); return; }
     for (int j = 0; j < n && t[j]; j++) {
         char ch = t[j];
         int gi = (unsigned char)ch;   /* emoji sao 127+: com char
@@ -10019,22 +11310,30 @@ static void tw_draw_post(uint8_t *d, int i, int bottom, int idade)
     // diz onde o jogador esta. O X so na tela de baixo, que e a que responde.
     fill_b(d, 3, 3, 250, TW_TITLE, C_PANEL);
     for (int x = 3; x < 253; x++) pxb(d, x, 3 + TW_TITLE - 1, C_SEL);
-    tw_str(d, 7, 3, "Tweeter", 7, C_BAR);
+    {
+        const char *tt = tr("Tweeter");
+        tw_str(d, 7, (CJK && tem_u8(tt, 99)) ? 4 : 3, tt, (int)strlen(tt), C_BAR);
+    }
     if (bottom) botao_x(d, 240, 3, C_BAR);
 
     if (idade == -2) {
         // Dupla sem post da conta privada: a conta dela, sem nada novo.
         fill_b(d, 3, 3 + TW_TITLE, 250, TW_HEAD, C_PANEL);
         tw_sprite(d, 6, 3 + TW_TITLE, TWO_AV(1), TW_AV, TW_AV);
-        int n = 0; while (TW_NAME[1][n]) n++;
-        tw_str(d, 22, 5 + TW_TITLE, TW_NAME[1], n, C_BAR);
-        tw_str(d, 22 + (n + 1) * FONT_W, 5 + TW_TITLE, TW_HANDLE[1], 20, C_PANELBG);
-        tw_str(d, 128 - 13 * FONT_W / 2, 100, "No new posts.", 13, C_PANELED);
+        const char *nm = tr(TW_NAME[1]);
+        int n = (int)strlen(nm);
+        tw_str(d, 22, 5 + TW_TITLE, nm, n, C_BAR);
+        tw_str(d, 22 + texto_px(nm, n) + FONT_W, 5 + TW_TITLE, TW_HANDLE[1], 20, C_PANELBG);
+        const char *nn = tr("No new posts.");
+        int k = (int)strlen(nn);
+        tw_str(d, 128 - texto_px(nn, k) / 2, 100, nn, k, C_PANELED);
         return;
     }
     if (idade < 0) {                       // rodinha do icon_loading_poketter
         tw_sprite(d, 119, 88, TWO_LOAD((tw_spin / 7) % 8), TW_LOAD, TW_LOAD);
-        tw_str(d, 96, 112, "loading...", 10, C_PANELED);
+        const char *ld = tr("loading...");
+        int k = (int)strlen(ld);
+        tw_str(d, 128 - texto_px(ld, k) / 2, 112, ld, k, C_PANELED);
         return;
     }
 
@@ -10045,28 +11344,82 @@ static void tw_draw_post(uint8_t *d, int i, int bottom, int idade)
         const char *dica = !bottom ? "(Press Y to enlarge)"
                          : (tw_page == TWP_MV) ? "(Tap photo to play)"
                                                : "(Tap photo to enlarge)";
+        const char *tt = tr("Tweeter");
+        dica = tr(dica);
         int nd = 0; while (dica[nd]) nd++;
-        tw_str(d, 7 + 8 * FONT_W, 3, dica, nd, C_PANELBG);
+        tw_str(d, 7 + texto_px(tt, (int)strlen(tt)) + FONT_W, (CJK && tem_u8(dica, nd)) ? 4 : 3,
+               dica, nd, C_PANELBG);
     }
     fill_b(d, 3, 3 + TW_TITLE, 250, TW_HEAD, C_PANEL);
     tw_sprite(d, 6, 3 + TW_TITLE, TWO_AV(p->who), TW_AV, TW_AV);
-    int n = 0; while (TW_NAME[p->who][n]) n++;
-    tw_str(d, 22, 5 + TW_TITLE, TW_NAME[p->who], n, C_BAR);
-    tw_str(d, 22 + (n + 1) * FONT_W, 5 + TW_TITLE, TW_HANDLE[p->who], 20,
+    const char *nm = tr(TW_NAME[p->who]);
+    int n = (int)strlen(nm);
+    tw_str(d, 22, 5 + TW_TITLE, nm, n, C_BAR);
+    tw_str(d, 22 + texto_px(nm, n) + FONT_W, 5 + TW_TITLE, TW_HANDLE[p->who], 20,
            C_PANELBG);
 
     // texto
-    const char *m = p->body;
-    int lines = tw_lines(m, (p->img >= 0) ? TW_MAXLF : TW_MAXL2);
+    const char *m = tr(p->body);
+    int maxl = (p->img >= 0) ? TW_MAXLF : TW_MAXL2;
+    // No japones, se nao cabe, as quebras manuais do jogo saem e ele e quebrado
+    // de novo pela largura
+    static char tw_jbuf[768];
+    if (CJK && strchr(m, '\n') && tw_lines(m, 99) > maxl) {
+        int k = 0;
+        for (const char *q = m; *q && k < (int)sizeof tw_jbuf - 1; q++)
+            if (*q != '\n') tw_jbuf[k++] = *q;
+        tw_jbuf[k] = 0;
+        m = tw_jbuf;
+    }
+    int lines = tw_lines(m, maxl);
+    // O comentario, no japones, cabe inteiro: ate 3 linhas, e a foto encolhe
+    // para abrir a faixa dele.
+    static char tw_cbuf[512];
+    const char *cj = NULL;
+    int cn = 2, com_y = TW_COM_Y;
+    if (p->com >= 0) {
+        cj = tr(tw_coms[p->com].body);
+        if (CJK) {
+            int k = 0;
+            for (const char *q = cj; *q && k < (int)sizeof tw_cbuf - 1; q++)
+                if (*q != '\n') tw_cbuf[k++] = *q;
+            tw_cbuf[k] = 0;
+            cj = tw_cbuf;
+            cn = 0;
+            for (const char *q = cj; *q && cn < 3; cn++) {
+                q += wrap_one(q, 34);
+                while (*q == ' ') q++;
+            }
+            if (cn < 1) cn = 1;
+            com_y = 179 - cn * TW_LINE;
+        }
+    }
     // Onde a foto comeca: logo abaixo do texto, se ele passou das 4 linhas. A
     // base nao muda; o que se perde e o alto e o baixo da foto, por igual.
     int iy = TW_BODY + lines * TW_LINE + 2;
     if (iy < TW_IMG_Y) iy = TW_IMG_Y;
     // Sem comentario a foto pode descer ate o rodape.
     int ibase = (p->com >= 0) ? TW_IMG_Y + TW_IMG_H : TW_IMG_BOT;
+    if (p->com >= 0 && CJK && ibase > com_y - 4) ibase = com_y - 4;
     int ih = ibase - iy;
     if (ih > TW_IMG_H) { iy += (ih - TW_IMG_H) / 2; ih = TW_IMG_H; }
     int icorte = (TW_IMG_H - ih) / 2;
+    /* a foto grande */
+    int iw = TW_IMG_W, ix = TW_IMG_X;
+    const uint8_t *gsrc = NULL;
+    {
+        int topo = TW_BODY + lines * TW_LINE + 2;
+        // Cabe a pequena inteira (100 px)? Entao entra a grande, na largura
+        // dela, com o alto que houver (ate 112): o que falta sai de cima e de
+        // baixo por igual, como a pequena ja fazia.
+        int livre = ibase - topo - 2;
+        if (p->img >= 0 && livre >= TW_IMG_H && (gsrc = tw_img_g(p->img))) {
+            iw = TWG_W; ix = (256 - TWG_W) / 2;
+            ih = livre < TWG_H ? livre : TWG_H;
+            icorte = (TWG_H - ih) / 2;
+            iy = topo + 1 + (livre - ih) / 2;
+        }
+    }
     if (bottom) { tw_iy_b = iy; tw_ih_b = ih; }
     int ty = TW_BODY;
     for (int l = 0; l < lines && *m; l++) {
@@ -10083,21 +11436,20 @@ static void tw_draw_post(uint8_t *d, int i, int bottom, int idade)
     int cy = (p->img >= 0) ? iy + ih / 2
                            : TW_BODY + lines * TW_LINE + 24;
     if (p->img >= 0) {
-        const uint8_t *src = tw_img(p->img);
+        const uint8_t *src = gsrc ? gsrc : tw_img(p->img);
         for (int y = 0; y < ih; y++)
-            memcpy(d + (iy + y) * 256 + TW_IMG_X,
-                   src + (y + icorte) * TW_IMG_W, TW_IMG_W);
-        for (int x = -1; x <= TW_IMG_W; x++) {
-            pxb(d, TW_IMG_X + x, iy - 1, C_PANELED);
-            pxb(d, TW_IMG_X + x, iy + ih, C_PANELED);
+            memcpy(d + (iy + y) * 256 + ix, src + (y + icorte) * iw, iw);
+        for (int x = -1; x <= iw; x++) {
+            pxb(d, ix + x, iy - 1, C_PANELED);
+            pxb(d, ix + x, iy + ih, C_PANELED);
         }
         for (int y = -1; y <= ih; y++) {
-            pxb(d, TW_IMG_X - 1, iy + y, C_PANELED);
-            pxb(d, TW_IMG_X + TW_IMG_W, iy + y, C_PANELED);
+            pxb(d, ix - 1, iy + y, C_PANELED);
+            pxb(d, ix + iw, iy + y, C_PANELED);
         }
     }
     if (cy > 150) cy = 150;
-    int lx = TW_IMG_X / 2, rx = TW_IMG_X + TW_IMG_W + TW_IMG_X / 2;
+    int lx = ix / 2, rx = ix + iw + ix / 2;
     tw_sprite(d, lx - TW_IC / 2, cy - 12, TWO_IC(0), TW_IC, TW_IC);
     tw_num(d, lx, cy + 2, tw_ramp(p->rt, idade), C_GOOD_BLUE);
     tw_sprite(d, rx - TW_IC / 2, cy - 12, TWO_IC(1), TW_IC, TW_IC);
@@ -10105,16 +11457,17 @@ static void tw_draw_post(uint8_t *d, int i, int bottom, int idade)
 
     // comentario: chega 1 s depois do post
     int sep = (p->img >= 0) ? TW_IMG_Y + TW_IMG_H + 1 : TW_COM_Y - 4;
+    if (CJK && p->com >= 0) sep = com_y - 3;
     // Sem comentario e com foto, a foto ja ocupa a faixa: nada de risco no meio.
     if (p->img < 0 || p->com >= 0)
         for (int x = TW_X; x < 248; x++) pxb(d, x, sep, C_PANELED);
     if (p->com >= 0 && idade >= TW_D_COM) {
         const twcom_t *cm = &tw_coms[p->com];
-        tw_sprite(d, TW_X + 2, TW_COM_Y, TWO_COM(cm->icon), TW_COM_AV, TW_COM_AV);
-        const char *t = cm->body;
-        for (int l = 0; l < 2 && *t; l++) {
+        tw_sprite(d, TW_X + 2, com_y, TWO_COM(cm->icon), TW_COM_AV, TW_COM_AV);
+        const char *t = cj ? cj : cm->body;
+        for (int l = 0; l < cn && *t; l++) {
             int w = wrap_one(t, 34);
-            tw_str(d, TW_X + 24, TW_COM_Y + 1 + l * TW_LINE, t, w, C_TEXT);
+            tw_str(d, TW_X + 24, com_y + 1 + l * TW_LINE, t, w, C_TEXT);
             t += w; while (*t == ' ') t++;
         }
     }
@@ -10123,13 +11476,15 @@ static void tw_draw_post(uint8_t *d, int i, int bottom, int idade)
     char b[12];
     // O dia em que ESTE post saiu, nao o de hoje: da para descer a linha do
     // tempo e ver os antigos.
-    tw_str(d, 196, 182, "DAY", 3, C_PANELED);
     int dd = tw_dia[tw_page] ? tw_dia[tw_page] : day;
     // Os posts do INTERNET OVERDOSE sao postados pela cena, na hora: o dia e o
     // dela, nao o do save.
     if (io_on && tw_ov_k >= 0) dd = dia_tela();
-    utoa_r((unsigned)dd, b);
-    tw_str(d, 196 + 4 * FONT_W, 182, b, 3, C_PANELED);
+    {
+        const char *ds = dia_txt(dd);
+        tw_str(d, 196, 182, ds, (int)strlen(ds), C_PANELED);
+    }
+    (void)b;
     if (bottom) {
         // A posicao do "/" era fixa e supunha um digito so. Com 158 paginas
         // o numero da pagina passava por cima dele.
@@ -10319,7 +11674,7 @@ static void draw_trip(void)
 
     fill_b(tr_buf, 0, 0, 256, 12, C_PANEL);
     text_b(tr_buf, 4, 2, "Travel", C_BAR);
-    text_b(tr_buf, 180, 2, "touch skip", C_BAR);
+    text_b(tr_buf, 252 - textw("touch skip"), 2, "touch skip", C_BAR);   /* japones mais largo */
     tr_pend = 1;
 }
 
@@ -10472,9 +11827,67 @@ static void enter_trip(void)
     // sprites extraidos); o corte para o trem vem depois, junto com a paleta.
 }
 
+/* Os clipes dela no quarto (nao as lives da KAngel nem os finais). */
+static int live_quarto(int c)
+{
+    return (c >= CLIP_STREAM_AME_OUT_A && c <= CLIP_STREAM_AME_EGOSEARCHING) ||
+           (c >= CLIP_STREAM_AME_GAME_B && c <= CLIP_STREAM_AME_OUT_G);
+}
+
+/* Ela saindo do quarto passa NA FRENTE do monitor, e o secret.txt fica atras
+   dela: o icone so e desenhado onde o quadro mostra o quarto vazio. A
+   referencia e o ultimo quadro do clipe de saida (ela ja foi), lida uma vez por
+   clipe - as cores em RGB, porque cada quadro tem a sua paleta. */
+static int sx_saida(int c)
+{
+    return c == CLIP_STREAM_AME_OUT_A || c == CLIP_STREAM_AME_OUT_E ||
+           (c >= CLIP_STREAM_AME_OUT_B && c <= CLIP_STREAM_AME_OUT_G);
+}
+static uint16_t sx_ref[16 * 16];
+static int sx_ref_clip = -1;
+static void sx_ref_le(int frame)
+{
+    int nk = live_clip_nkeys(live_clip), tk, ult;
+    if (nk <= 0) return;
+    live_clip_key(live_clip, nk - 1, &tk, &ult);
+    live_prepare(ult);
+    const uint16_t *p = live_frame_pal(ult);
+    const uint8_t *f = frame_ram();
+    for (int r = 0; r < 16; r++)
+        for (int c = 0; c < 16; c++)
+            sx_ref[r * 16 + c] = p ? (p[f[(SX_QY + r) * 256 + SX_QX + c]] & 0x7FFF) : 0;
+    sx_ref_clip = live_clip;
+    live_prepare(frame);                     /* de volta ao quadro pedido */
+}
+static int sx_perto(uint16_t a, uint16_t b)
+{
+    int dr = (a & 31) - (b & 31), dg = ((a >> 5) & 31) - ((b >> 5) & 31),
+        db = ((a >> 10) & 31) - ((b >> 10) & 31);
+    return dr * dr + dg * dg + db * db <= 12;
+}
+
 static void live_show_frame(int frame)
 {
     live_prepare(frame);
+    // o secret.txt que ela escondeu fica no monitor tambem nos clipes dela
+    int sx_no_quadro = sx_escondido && !ad_fim && live_quarto(live_clip) && !id_espaco;
+    if (sx_no_quadro) {
+        static const uint8_t COR_CIMA[5] = { 0, IO_AGUA, C_TEXT, C_PANELED, C_TRACK };
+        if (sx_saida(live_clip)) {
+            if (sx_ref_clip != live_clip) sx_ref_le(frame);
+            const uint16_t *p = live_frame_pal(frame);
+            uint8_t *d = (uint8_t *)frame_ram();
+            for (int r = 0; r < 16; r++)
+                for (int c = 0; c < 16; c++) {
+                    uint8_t v = ico_txt16[r * 16 + c];
+                    if (!v) continue;
+                    uint8_t o = d[(SX_QY + r) * 256 + SX_QX + c];
+                    if (p && !sx_perto(p[o] & 0x7FFF, sx_ref[r * 16 + c])) continue;   /* ela na frente */
+                    pxb(d, SX_QX + c, SX_QY + r, COR_CIMA[v]);
+                }
+        } else
+        ico_txt(frame_ram(), SX_QX, SX_QY, COR_CIMA);
+    }
     if (id_espaco) id_encolhe();
     const uint16_t *p = live_frame_pal(frame);
     if (p) {
@@ -10492,6 +11905,7 @@ static void live_show_frame(int frame)
         pal_top[C_SUBW]    = ARGB16(1, 31, 31, 31);  /* legenda: branco */
         pal_top[C_SUBK]    = ARGB16(1, 2, 1, 6);     /* legenda: quase preto */
         pal_top[C_SUBP]    = ARGB16(1, 31, 11, 23);  /* legenda: rosa */
+        if (sx_no_quadro) pal_top[IO_AGUA] = ARGB16(1, 31, 31, 31);   /* o secret.txt */
         if (id_espaco) {
             // o espaco em volta da live e os raios do ide_invoke
             pal_top[ID_NAVY]  = ARGB16(1, 2, 3, 9);
@@ -10552,6 +11966,21 @@ static void escurecer_desktop(void)
 static void tw_draw_zoom(uint8_t *d, int img)
 {
     memset(d, 0, 256 * 192);
+    // a versao grande (twimg_g.dat), quando existe: esticada daqui ela perde
+    // menos detalhe que a de 184x100
+    const uint8_t *g = tw_img_g(img);
+    if (g) {
+        const int H3 = 256 * TWG_H / TWG_W, Y3 = (192 - H3) / 2 + 6;
+        for (int y = 0; y < H3; y++) {
+            const uint8_t *l = g + (y * TWG_H / H3) * TWG_W;
+            uint8_t *o = d + (Y3 + y) * 256;
+            for (int x = 0; x < 256; x++) o[x] = l[x * TWG_W / 256];
+        }
+        fill_b(d, 0, 0, 256, 12, C_PANEL);
+        text_b(d, 4, 2, "photo", C_BAR);
+        text_b(d, 176, 2, "close", C_BAR);
+        return;
+    }
     const uint8_t *src = tw_img(img);
     const int W2 = 256, H2 = 152, Y0 = (192 - H2) / 2;
     for (int y = 0; y < H2; y++) {
@@ -10567,6 +11996,22 @@ static void tw_draw_zoom(uint8_t *d, int img)
 // Quebra por palavra; devolve quantas linhas escreveu.
 static int text_wrap(int x, int y, int cols, const char *t, uint8_t c)
 {
+    if (TRAD) {            /* text_wrap no japones (e a frase traduzida) */
+        const char *j = tr(t);
+        if (j != t && tem_jp_u8(j)) {
+            int line = 0, py = 0;
+            while (*j && line < 7) {
+                int n = jp_quebra(j, cols * FONT_W);
+                jp_desenha(sub_gfx, x, y + py - 3, j, n, c);
+                j += n;
+                while (*j == ' ' || *j == '\n') j++;
+                line++;
+                py += 12 + VLP;
+            }
+            return (py + 8) / 9;            /* em linhas de 9 px, para cima */
+        }
+        t = j;
+    }
     int line = 0;
     while (*t && line < 7) {
         int n = 0, brk = 0;
@@ -10583,6 +12028,11 @@ static int text_wrap(int x, int y, int cols, const char *t, uint8_t c)
 
 static int textw(const char *t)
 {
+    if (TRAD) {
+        const char *j = tr(t);
+        if (tem_jp_u8(j)) return text_u8(NULL, 0, 0, j, 0);   /* do dicionario ou ja em japones */
+        t = j;
+    }
     int w = 0;
     for (; *t; t++) w += FONT_W;
     return w;
@@ -10632,7 +12082,7 @@ static void draw_hang_top(void)
     text_b(mt_buf, 118, 152, ">>", C_PANEL);
     int n = 0; while (MT_PARTE[para][n]) n++;
     text_b(mt_buf, 246 - n * FONT_W, 152, MT_PARTE[para], C_SEL);
-    text_b(mt_buf, 214, 168, "A go", C_PANELED);
+    text_b(mt_buf, 246 - textw("A go"), 168, "A go", C_PANELED);   /* avulsos 1 */
     mt_pend = 1;
 }
 
@@ -10680,12 +12130,8 @@ static void draw_hang(void)
 static void draw_result(void)
 {
     if (t == 2) {              /* depois que o quadro do fim chegou na VRAM */
-        /* so a arte e o cartao: o quadro do fim ja cobriu a tela inteira */
-        fill_b(main_gfx, 168, 84, 84, 14, C_PANELBG);
-        // No Fallen Angel nao houve live nenhuma - a janela de resultado so
-        // abre para mostrar os 50 mil entrando -, entao a despedida da stream
-        // nao tem o que despedir.
-        if (!av_on) text_b(main_gfx, 174, 87, "SEE YOU...", C_TEXT);
+        /* so a arte e o cartao: o quadro do fim ja cobriu a tela inteira.
+           O "SEE YOU..." e o da propria arte (mkstream.py, monta_fim). */
     }
 
     // Monta em RAM sobre o retrato do chat: desenhar 22 mil pixels direto na
@@ -10725,7 +12171,7 @@ static void tw_draw_priv(uint8_t *d, int idade)
     memcpy(d, tweet_bg, 256 * 192);
     if (idade < 0) {
         tw_sprite(d, 119, 84, TWO_LOAD((tw_spin / 7) % 8), TW_LOAD, TW_LOAD);
-        tw_str(d, 96, 108, "loading...", 10, C_PANELED);
+        text_b(d, 126 - textw("loading...") / 2, 108, "loading...", C_PANELED);
         return;
     }
     fill_b(d, 3, 3, 250, TW_HEAD, C_PANEL);
@@ -10746,7 +12192,7 @@ static void tw_draw_priv(uint8_t *d, int idade)
                 if (v) pxb(d, ax + x, 56 + y, v);
             }
     }
-    tw_str(d, (256 - 15 * FONT_W) / 2, 96, "Private account", 15, C_TEXT);
+    text_b(d, (256 - textw("Private account")) / 2, 96, "Private account", C_TEXT);
     tw_str(d, (256 - 27 * FONT_W) / 2, 110,
            "Nothing went to the timeline", 27, C_PANELED);
     for (int x = 40; x < 216; x++) pxb(d, x, 128, C_PANELED);
@@ -10838,6 +12284,19 @@ static void mv_comeca(void)
 static void mv_tarja(int i)
 {
     fill_b(dt_buf, 4, MV_LEG_Y, 248, MV_LEG_H, MV_C_TARJA);
+    if (lingua == LINGUA_JP) {             /* a legenda japonesa (letra_mv_jp) */
+        const char *j = (i >= 0 && i < N_LETRA_JP) ? letra_mv_jp[i].txt : "";
+        for (int lin = 0; *j && lin < 2; lin++) {
+            int w = jp_quebra(j, 240);
+            int px = texto_px(j, w);
+            jp_desenha(dt_buf, (256 - px) / 2, MV_LEG_Y + 4 + lin * 14, j, w, MV_C_TXT);
+            j += w;
+            while (*j == ' ' || *j == '\n') j++;
+        }
+        dt_pend = 1;
+        dt_pal = pal_bottom;
+        return;
+    }
     const char *txt = (i >= 0 && i < N_LETRA) ? letra_mv[i].txt : "";
     int n = 0;
     while (txt[n]) n++;
@@ -10881,8 +12340,10 @@ static void mv_tick(void)
     // tempo ja passou - e so redesenhar quando ela TROCA.
     {
         int li = -1;
-        for (int i = 0; i < N_LETRA; i++) {
-            if (letra_mv[i].vbl > dt_v) break;
+        const letra_t *tab = lingua == LINGUA_JP ? letra_mv_jp : letra_mv;
+        int nt = lingua == LINGUA_JP ? N_LETRA_JP : N_LETRA;
+        for (int i = 0; i < nt; i++) {
+            if (tab[i].vbl > dt_v) break;
             li = i;
         }
         if (li != mv_leg) { mv_leg = li; mv_tarja(li); }
@@ -11030,6 +12491,10 @@ static void io_janela(uint8_t *d, int i, int com_texto)
         return;
     }
     const char *m = io_jan[i % N_IO_JAN];
+    if ((m = trl(m)), CJK && tem_jp_u8(tr(m))) {
+        io_quebra(d, x + 4, y + 13, m, IO_JCOLS, (IO_JH - 16) / 10, IO_TXT);
+        return;
+    }
     int n = 0;
     while (m[n]) n++;
     int ini = 0, lin = 0;
@@ -11128,6 +12593,18 @@ static void io_pulso(uint8_t *d)
 static int io_quebra(uint8_t *d, int x, int y, const char *m, int cols,
                      int maxlin, uint8_t cor)
 {
+    if ((m = trl(m)), CJK && tem_jp_u8(tr(m))) {   /* io no japones */
+        const char *j = tr(m);
+        int lin = 0;
+        while (*j && lin < maxlin) {
+            int w = jp_quebra(j, cols * FONT_W);
+            if (d) jp_desenha(d, x, y + lin * 10 - 2, j, w, cor);
+            j += w;
+            while (*j == ' ' || *j == '\n') j++;
+            lin++;
+        }
+        return lin ? lin : 1;
+    }
     int n = 0;
     while (m[n]) n++;
     int ini = 0, lin = 0;
@@ -11406,6 +12883,18 @@ static void io_rede(uint8_t *d, int t)
 /* Um poema, escrito linha a linha sobre a rede. */
 static void io_escreve(uint8_t *d, const char *m, int quantos)
 {
+    if ((m = trl(m)), CJK && tem_jp_u8(tr(m))) {
+        const char *j = tr(m);
+        int fim = u8_chars(j, quantos, (int)strlen(j));
+        for (int lin = 0, o = 0; o < fim && lin < 14; lin++) {
+            int w = jp_quebra(j + o, 40 * FONT_W);
+            if (o + w > fim) w = fim - o;
+            jp_desenha(d, 8, 22 + lin * 11 - 2, j + o, w, IO_BORDA);
+            o += w;
+            while (o < fim && (j[o] == ' ' || j[o] == '\n')) o++;
+        }
+        return;
+    }
     int n = 0;
     while (m[n]) n++;
     if (quantos > n) quantos = n;
@@ -11801,6 +13290,7 @@ static void om_mypics(void)
 
 static void om_comeca(void)
 {
+    if (tilt) tilt_set(0);       /* o GAME OVER do Needy e torto; as pastas nao */
     om_zip = 0; om_sel = -1; om_nova = 0; om_nl = om_vistas = 0;
     // EndingManager: checkAllZipUnlocked() ? "BiosToLoad" : "ChooseZip"
     if (!om_modo && om_zips == OM_TODAS) { state = ST_BIOS; t = 0; return; }
@@ -12032,7 +13522,7 @@ static void mg_tick(void)
         mg_fase = 4; mg_vbl = vbl_count;
         state = ST_JINE; t = 0;
         jn_pal_load();
-        dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+        jn_pal_agora();
         setBrightness(2, 0);
         jn_add(0, JK_SEP, 0, 0, 0);
         jn_scroll = 0;
@@ -12093,6 +13583,10 @@ static void io_desenha(void)
                     | ((((c >> 5) & 31) * 2 / 5) << 5) | ((c & 31) * 2 / 5));
             }
             pal_poema[IO_BORDA] = pal_bottom[IO_BORDA];
+            if ((m = trl(m)), CJK && tem_jp_u8(tr(m))) {
+                const char *j = tr(m);
+                jp_desenha(dt_buf, 8, 97, j, u8_chars(j, io_pch, (int)strlen(j)), IO_BORDA);
+            } else
             text_n(dt_buf, 8, 100, m, io_pch, IO_BORDA);
             dt_pend = 1; dt_pal = pal_poema;
             return;
@@ -12261,7 +13755,7 @@ static void io_tl_jine(void)
     tl_on = 0; tl_rep_post = -1;
     state = ST_JINE; t = 0;
     jn_pal_load();
-    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+    jn_pal_agora();
     set_top_pal(ame_anims[anim_i].pal);
     anim_k = -1;
     jn_scroll = 0;
@@ -12306,6 +13800,7 @@ static void io_live_musica(void)
 #define SOM_CRAZY 2
 #define SOM_PSY   3
 #define SOM_WRIST 4                          /* o ramo WristCut */
+#define SOM_WEED  5                          /* Master_Pitch 1 - w/1,5 */
 #define SOM_CALMO 960                        /* 16 s */
 static int som_tipo = 0, som_p0 = 0, som_p1 = 0, som_dur = 0, som_espera = 0;
 static unsigned som_vbl = 0;
@@ -12330,7 +13825,9 @@ static void som_tick(void)
 {
     if (!som_tipo) return;
     int tt = (int)(vbl_count - som_vbl), w;
-    if (tt < som_dur) {
+    if (som_tipo == SOM_KYOU) {
+        w = 0;
+    } else if (tt < som_dur) {
         int f = (tt * 1000) / som_dur;               /* 0..1000 */
         int e = f;                                   /* t^5, em 1/1000 */
         for (int i = 0; i < 4; i++) e = (e * f) / 1000;
@@ -12360,6 +13857,16 @@ static void som_tick(void)
         audio_fx(256 - (230 * w) / 1000, 256 + (256 * w) / 1000, (128 * w) / 1000,
                  150 - (10 * w) / 1000, 154,
                  256 - (256 * w) / 1000, (256 * w) / 1000, 10 + (3000 * w) / 1000);
+        break;
+    case SOM_WEED:
+        audio_fx(256 - (171 * w) / 1000, 256, 0, 0, 0, 256, 0, 0);
+        break;
+    case SOM_KYOU:                    /* o ramo GoCrazy/Kyouizon, peso em dente de serra */
+        w = tt <= 1000 ? tt : 800 + ((tt - 1000) % 200);
+        som_w = w;
+        audio_fx(256 + (26 * w) / 1000, 256 + (512 * w) / 1000, (64 * w) / 1000,
+                 150 - (10 * w) / 1000, 154,
+                 256 - (256 * w) / 1000, (256 * w) / 1000, 10 + (5000 * w) / 1000);
         break;
     case SOM_PSY:
         audio_fx(256 + (256 * w) / 1000, 256 + (512 * w) / 1000, 0,
@@ -12394,7 +13901,7 @@ static void io_cartao_fim(void)
     if (io_card_jine) {
         state = ST_JINE; t = 0;
         jn_pal_load();
-        dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+        jn_pal_agora();
         jn_scroll = 0;
         draw_jine();
     } else {
@@ -12471,7 +13978,7 @@ static void io_comeca(void)
     state = ST_JINE; t = 0;
     jn_add(0, JK_SEP, 0, 0, 0);
     jn_pal_load();
-    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+    jn_pal_agora();
     jn_scroll = 0;
     draw_jine();
 }
@@ -12632,7 +14139,7 @@ static void sr_fala(int kind, int i)
         state = ST_JINE; t = 0;
         jn_duplo = 0;
         jn_pal_load();
-        dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+        jn_pal_agora();
     }
     jn_scroll = 0;
     if (state == ST_JINE) draw_jine();
@@ -12953,7 +14460,7 @@ static void id_posts_desenha(void)
             y += hr;
         }
     }
-    tw_str(d, 256 - 13 * FONT_W - 4, 183, "touch: next >", 13, IB_ED);
+    text_b(d, 256 - textw("touch: next >") - 4, 183, "touch: next >", IB_ED);
     dt_pal = id_pb;
     dt_pend = 1;
 }
@@ -13056,6 +14563,16 @@ static void id_pag_desenha(void)
         // embaixo - o que couber; o resto segue na tela de baixo.
         const char *m = p->titulo;
         ty = 18;
+        if ((m = trl(m)), CJK && tem_jp_u8(tr(m))) {   /* titulo do /st/ no japones */
+            const char *j = tr(m);
+            while (*j && ty < 160) {
+                int w = jp_quebra(j, 120);
+                text_u8_esc(d, 8, ty + 6, j, w, IC_TX, 2);
+                j += w; while (*j == ' ' || *j == '\n') j++;
+                ty += 26;
+            }
+            m = "";
+        }
         while (*m && ty < 170) {
             char lin[24];
             int w = wrap_one(m, 20);
@@ -13069,7 +14586,7 @@ static void id_pag_desenha(void)
             int h = dy_texto(NULL, 0, 0, p->txt[i], 40, 0) + 16;
             if (ty + h > 190) break;
             for (int yy = ty; yy < ty + h - 2; yy++) memset(d + yy * 256 + 3, IC_BRANCO, 250);
-            tw_str(d, 8, ty + 3, p->nome[i], 40, IC_TX2);
+            text_b(d, 8, ty + 3, p->nome[i], IC_TX2);   /* traduz o nome */
             dy_texto(d, 8, ty + 13, p->txt[i], 40, IC_TX);
             ty += h;
             id_topo_n = i + 1;
@@ -13099,7 +14616,7 @@ static void id_pag_desenha(void)
         if (y + h > 166 && i > id_rol) { id_rol_prox = i; break; }
         for (int yy = y; yy < y + h - 2 && yy < 192; yy++) memset(b + yy * 256 + 3, IB_CARD, 250);
         int yt = y + 3;
-        if (p->nome[i][0]) { tw_str(b, 8, yt, p->nome[i], 40, IB_NOME); yt += 10; }
+        if (p->nome[i][0]) { text_b(b, 8, yt, p->nome[i], IB_NOME); yt += 10; }
         dy_texto(b, 8, yt, p->txt[i], 40, IB_TX);
         y += h;
     }
@@ -13531,7 +15048,7 @@ static void ns_desenha(void)
         }
         y += h;
     }
-    if (ns_fase == 1) tw_str(d, 256 - 13 * FONT_W - 4, 183, "touch: next >", 13, NS_ED);
+    if (ns_fase == 1) text_b(d, 256 - textw("touch: next >") - 4, 183, "touch: next >", NS_ED);
     dt_pend = 1;
 }
 
@@ -14508,7 +16025,7 @@ static void io_tick(void)
 {
     if (io_pend && state != ST_TIMELINE) { io_pend = 0; io_comeca(); return; }
     if (!io_on) return;
-    som_tick();                          /* o mixer anda ate durante o cartao */
+    /* o som_tick roda no laco principal (vale para o Surto tambem) */
     if (io_card_on) return;              /* o cartao de virada esta no ar */
     // A webcam escreve no mesmo buffer da tela de cima; com o retrato no ar,
     // deixa-la correr o apagaria no primeiro piscar dela.
@@ -14823,7 +16340,7 @@ static void io_tick(void)
             state = ST_JINE; t = 0;
             jn_add(0, JK_SEP, 0, 0, 0);
             jn_pal_load();
-            dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+            jn_pal_agora();
             jn_scroll = 0;
             draw_jine();
         }
@@ -14967,7 +16484,7 @@ static void io_tick(void)
             io_jvbl = vbl_count;
             state = ST_JINE; t = 0;
             jn_pal_load();
-            dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+            jn_pal_agora();
             jn_scroll = 0;
             draw_jine();
         }
@@ -15164,11 +16681,11 @@ static void enter_drug(void)
     pv_on = 0; pv_q = 0; pv_pix = 0;
     if (dr_od && dr_fx == FX_PSY) {
         // Random.Range(1,33): o original sorteia entre 32 videos. Aqui sao os
-        // cinco que couberam - ver tools/mkpsyche.py.
+        // 32 tambem (tools/mkpsyche.py; eram cinco ate a ROM passar de 64 MB).
 #if PSY_DEMO
-        pv_on = psy_vid_abre(n_psy % 5, pv_pal) > 0;
+        pv_on = psy_vid_abre(n_psy % 32, pv_pal) > 0;
 #else
-        pv_on = psy_vid_abre(rand() % 5, pv_pal) > 0;
+        pv_on = psy_vid_abre(rand() % 32, pv_pal) > 0;   /* Random.Range(1, 33): os 32 */
 #endif
         pv_vbl = vbl_count + DR_ANIM + DR_RAMP;
     }
@@ -15204,6 +16721,7 @@ static void end_drug(void)
         tm_queue(d2);
     }
     jn_recv();
+    gl_t = (dr_od && dr_fx != FX_PSY) ? GL_FADE : 0;   /* antes da pose nova */
     anim_randomize();
     dirty = 1;
     dt_pal = bottom_pal;
@@ -15214,6 +16732,7 @@ static void end_drug(void)
     // do Poketter, e a paleta dele deixaria o Tweeter ilegivel. Os outros
     // seguem, que e o ResetShaderCalmly do jogo.
     gl_t = (dr_od && dr_fx != FX_PSY) ? GL_FADE : 0;
+    gl_pico = dr_od ? dr_pico() : 0;   /* o mesmo peso da cena, nao 255 */
     // O Magic Paper e o unico que deixa marca na MUSICA. O ramo Psyche do
     // ShaderAudioFader nao volta ao neutro com o peso em zero: o passa-baixa
     // fica em 2 kHz e o passa-alta em 1 kHz, fixos. So o ResetShader - a virada
@@ -15314,12 +16833,15 @@ static void draw_pill(void)
     fill_b(sub_gfx, 0, PL_BAR_Y, 256, 14, C_PANEL);
     text_b(sub_gfx, 4, PL_BAR_Y + 3, "DOSE", C_BAR);
     utoa_r((unsigned)pl_dose, b);
-    text_b(sub_gfx, 4 + 5 * FONT_W, PL_BAR_Y + 3, b, C_BAR);
-    if (pl_dose) text_b(sub_gfx, 60, PL_BAR_Y + 3, "A take", C_BAR);
+    int dx = 4 + textw("DOSE") + FONT_W;          /* "のむかず" e mais largo */
+    text_b(sub_gfx, dx, PL_BAR_Y + 3, b, C_BAR);
+    int ax = dx + textw(b) + 10;
+    if (ax < 60) ax = 60;
+    if (pl_dose) text_b(sub_gfx, ax, PL_BAR_Y + 3, "A take", C_BAR);
     {   // quantos remedios estao destravados
         int n = 0;
         for (int i = 0; i < PILL_N; i++) if (pill_livre(i)) n++;
-        if (n > 1) text_b(sub_gfx, 130, PL_BAR_Y + 3, "Y next", C_BAR);
+        if (n > 1) text_b(sub_gfx, 130, PL_BAR_Y + 3, "L R  pick", C_BAR);
         utoa_r((unsigned)(pl_sel + 1), b);
         text_b(sub_gfx, 210, PL_BAR_Y + 3, b, C_BAR);
         text_b(sub_gfx, 210 + FONT_W, PL_BAR_Y + 3, "/", C_BAR);
@@ -15372,14 +16894,17 @@ static void fx_pal(uint16_t *dst, const uint16_t *src, int g)
             // franja de cor: vermelho e azul vem de indices vizinhos da arte,
             // que e o mais perto de aberracao cromatica que da para fazer com
             // uma paleta so
-            if (i >= 1 && i < 235) {
+            if (i >= 1 && i < 235) {         /* revamp das drogas 3 */
+                // o desvio cresce e some com o peso (era inteiro ate o fim)
                 int k = 6 + (g >> 6);
-                r  =  src[1 + ((i - 1 + 234 - k) % 234)] & 31;
-                b  = (src[1 + ((i - 1 + k) % 234)] >> 10) & 31;
+                int r2 =  src[1 + ((i - 1 + 234 - k) % 234)] & 31;
+                int b2 = (src[1 + ((i - 1 + k) % 234)] >> 10) & 31;
+                r += (r2 - r) * g / 255;
+                b += (b2 - b) * g / 255;
             }
-            r  += (31 - r)  * g / 300;      /* estoura para o branco */
-            gg += (31 - gg) * g / 300;
-            b  += (31 - b)  * g / 300;
+            r  += (31 - r)  * g / 460;      /* clareia (ate ~55%) */
+            gg += (31 - gg) * g / 460;
+            b  += (31 - b)  * g / 460;
             break;
         case FX_OD2: {
             int y = (r * 77 + gg * 151 + b * 28) >> 8;
@@ -15405,6 +16930,11 @@ static void fx_pal(uint16_t *dst, const uint16_t *src, int g)
         if (r < 0) r = 0; if (gg < 0) gg = 0; if (b < 0) b = 0;
         dst[i] = (uint16_t)(0x8000 | (b << 10) | (gg << 5) | r);
     }
+    if (dr_fx == FX_WEED) {              /* revamp das drogas 4: os quadradinhos */
+        dst[C_HEART]     = ARGB16(1, 31, 21, 27);   /* rosa */
+        dst[C_GOOD_BLUE] = ARGB16(1, 22, 30, 21);   /* verde */
+        dst[C_SEL]       = ARGB16(1, 26, 23, 31);   /* lilas */
+    }
 }
 
 // A geometria: cada linha da imagem sai de um lugar um pouco diferente.
@@ -15413,15 +16943,15 @@ static void fx_warp(uint8_t *dst, const uint8_t *src, int g, int t)
     for (int y = 0; y < 192; y++) {
         int off = 0, sy = y;
         switch (dr_fx) {
-        case FX_OD:
-            off = SN(t * 3 + y * 3) * g / (127 * 14);
+        case FX_OD:                          /* uma volta da onda na tela */
+            off = SN(t * 3 + y / 3) * g / (127 * 14);
             break;
         case FX_OD2:
             off = ((int)(rand() & 3) - 1) * (g > 120 ? 1 : 0);
             break;
-        case FX_OD3:                        /* entorta de verdade */
-            off = SN(t * 2 + y * 4) * g / (127 * 4);
-            sy  = y + SN(t * 3 + y * 2) * g / (127 * 22);
+        case FX_OD3:                        /* a tela se curva: onda longa */
+            off = SN(t + y / 3) * g / (127 * 11);
+            sy  = y + SN(t + y / 2 + 16) * g / (127 * 32);
             break;
         case FX_WEED:
             off = SN(t + y * 2) * g / (127 * 20);
@@ -15450,12 +16980,15 @@ static void fx_blocos(uint8_t *d, int g, int t)
             for (int r = 0; r < h; r++) memset(d + (y + r) * 256 + x, c, w);
         }
     } else if (dr_fx == FX_WEED) {
-        for (int i = 0; i < 12; i++) {
+        for (int i = 0; i < 12 * g / 255; i++) {     /* menos, com o peso */
             int sz = 10 + ((i * 7) % 12);
             int x = (i * 53 + (SN(t + i * 9) >> 4)) % (256 - sz);
             int y = 190 - ((t * 2 + i * 61) % (190 + sz));
             if (y < 0 || y + sz > 192) continue;
-            uint8_t c = (uint8_t)(1 + ((i * 37 + t / 40) % 200));
+            // pastel, como os do jogo: cores fixas da interface, que o
+            // efeito clareia (sorteadas da paleta, saiam pretas no Poketter)
+            static const uint8_t PASTEL[3] = { C_HEART, C_GOOD_BLUE, C_SEL };
+            uint8_t c = PASTEL[(i + t / 40) % 3];
             for (int r = 0; r < sz; r++) memset(d + (y + r) * 256 + x, c, sz);
         }
     }
@@ -15713,7 +17246,9 @@ static void fx_quadro(int g)
     fx_pal(pal_gl_a, pal_top, g);
     fx_pal(pal_gl_b, pal_bottom, g);
     dt_pal = pal_gl_b;
-    dmaCopy(kk(pal_gl_a), BG_PALETTE, 256 * 2);
+    // No vblank, junto com a imagem: copiada aqui, a paleta do quadro novo da
+    // webcam pegava a imagem velha por um quadro e a Ame piscava.
+    mt_pal = pal_gl_a;
 }
 
 // A cortina: as duas telas descem juntas ate quase o preto e voltam.
@@ -15858,8 +17393,10 @@ static void na_lista(int topo, int fim, int n, int rank)
             cab[0] = 0;
             corpo = egosa[i % N_EGOSA];
         }
+        corpo = tr(corpo);                       /* st no japones */
+        const int lp = CJK ? 12 + VLP : 9;
         int linhas = tw_lines(corpo, 3);
-        int alt = linhas * 9 + (na_modo == NA_ST ? 10 : 12);
+        int alt = linhas * lp + (na_modo == NA_ST ? 10 : 12);
         y -= alt + 3;
         if (y + alt < topo) break;
         if (na_modo == NA_ST) {
@@ -15872,8 +17409,8 @@ static void na_lista(int topo, int fim, int n, int rank)
         const char *m = corpo;
         for (int l = 0; l < linhas && *m; l++) {
             int w = wrap_one(m, 39);
-            tw_str(sub_gfx, 10, y + (na_modo == NA_ST ? 10 : 12) + l * 9, m, w, C_TEXT);
-            m += w; while (*m == ' ') m++;
+            tw_str(sub_gfx, 10, y + (na_modo == NA_ST ? 10 : 12) + l * lp, m, w, C_TEXT);
+            m += w; while (*m == ' ' || *m == '\n') m++;
         }
     }
 }
@@ -15999,7 +17536,8 @@ static void draw_netapp(void)
         } else {
             int y = 34;
             for (int i = 0; i < na_n; i++) {
-                const char *corpo = egosa[(na_ego0 + i) % N_EGOSA];
+                const char *corpo = tr(egosa[(na_ego0 + i) % N_EGOSA]);
+                const int lp = CJK ? 12 + VLP : 9;
                 int linhas = tw_lines(corpo, 3);
                 // Cada anonimo tem a mesma fotinha de ovo que usa nos
                 // comentarios do Tweeter; antes era so um quadrado rosa.
@@ -16015,10 +17553,10 @@ static void draw_netapp(void)
                 const char *m = corpo;
                 for (int l = 0; l < linhas && *m; l++) {
                     int w = wrap_one(m, 39);
-                    tw_str(sub_gfx, 10, y + 12 + l * 9, m, w, C_TEXT);
-                    m += w; while (*m == ' ') m++;
+                    tw_str(sub_gfx, 10, y + 12 + l * lp, m, w, C_TEXT);
+                    m += w; while (*m == ' ' || *m == '\n') m++;
                 }
-                y += 12 + linhas * 9 + 5;
+                y += 12 + linhas * lp + 5;
             }
             if (na_n >= EGO_MOSTRA) {
                 fill_b(sub_gfx, 0, 176, 256, 16, C_PANEL);
@@ -16079,10 +17617,12 @@ static int st_desenha(int medir)
             utoa_r((unsigned)tab[i].num, cab);
             corpo = tab[i].body;
         }
+        corpo = tr(corpo);
+        const int lp = CJK ? 12 + VLP : 9;
         int c = 0; while (cab[c]) c++;
         cab[c++] = ':'; cab[c] = 0;
         int linhas = tw_lines(corpo, 3);
-        int alt = 10 + linhas * 9 + 4;
+        int alt = 10 + linhas * lp + 4;
         if (!medir && y + alt > st_y0 && y < st_y1) {
             // O cabecalho tambem tem de respeitar o topo da janela: as
             // linhas do corpo ja respeitavam, mas ele nao, e um post rolado
@@ -16094,10 +17634,10 @@ static int st_desenha(int medir)
             const char *m = corpo;
             for (int l = 0; l < linhas && *m; l++) {
                 int w = wrap_one(m, 39);
-                int ly = y + 10 + l * 9;
+                int ly = y + 10 + l * lp;
                 if (ly >= st_y0 && ly + 8 < st_y1)
                     tw_str(sub_gfx, 12, ly, m, w, C_TEXT);
-                m += w; while (*m == ' ') m++;
+                m += w; while (*m == ' ' || *m == '\n') m++;
             }
         }
         y += alt; total += alt;
@@ -16129,12 +17669,15 @@ static void draw_map_top(void)
     text_b(mt_buf, 10, 10, p->nome, C_SEL);
     for (int x = 10; x < 246; x++) pxb(mt_buf, x, 22, C_PANEL);
 
-    const char *m = p->desc;
+    const char *m = tr(p->desc);
     for (int l = 0; l < 3 && *m; l++) {
         int w = wrap_one(m, 40);
+        if (CJK)
+            jp_desenha(mt_buf, 10, 30 + l * (12 + VLP) - 3, m, w, C_TEXT);
+        else
         for (int j = 0; j < w; j++)
             draw_char_b(mt_buf, 10 + j * FONT_W, 30 + l * 10, m[j], C_TEXT);
-        m += w; while (*m == ' ') m++;
+        m += w; while (*m == ' ' || *m == '\n') m++;
     }
 
     int y = 72;
@@ -16157,7 +17700,7 @@ static void draw_map_top(void)
                         : (para == 1 ? "The time will change to dusk."
                                      : "The time will change to night.");
     text_b(mt_buf, 10, 168, aviso, C_PANELED);
-    text_b(mt_buf, 214, 168, "A go", C_PANELED);
+    text_b(mt_buf, 246 - textw("A go"), 168, "A go", C_PANELED);   /* avulsos 1 */
     mt_pend = 1;
 }
 
@@ -16622,12 +18165,28 @@ static void cf_para(void)
     bgHide(2);
     REG_BLDALPHA = (4 << 8) | 12;    /* o normal da legenda */
 }
+static void cf_comeca(void)
+{
+    cf_t = 0;
+    bgShow(2);
+    cf_desenha();
+}
 static void cf_nade(void)
 {
     // Nade: nada no horror, com o h_heart, com ela escondida ou saindo
     if (io_on || sr_rosto() || sl_vazio || state != ST_DESKTOP) return;
     sfx(SND_NADENADE);               /* SE_nadenade_1 */
-    if (anim_i < 5 || anim_i > 8) { anim_set(1); dirty = 1; }   /* happy(); o penteado fica */
+    if (anim_i < 5 || anim_i > 8) {  /* happy(); o penteado fica */
+        // WebCamManager.happy: a pose feliz pela escuridao e pelo amor - o
+        // estresse NAO entra (pelo anim_set, com estresse alto, saia a pose de
+        // ansiedade, ela segurando o braco). Sem conjunto, o sorriso.
+        int y = darkness, l = affection, a = AM_SMILE;
+        if (y >= 80 && l >= 80) a = AM_HAPPY_G;
+        else if (l >= y) { if (l >= 80) a = AM_HAPPY_F; else if (l >= 60) a = AM_HAPPY_E; }
+        else { if (y >= 80) a = AM_HAPPY_C; else if (y >= 60) a = AM_HAPPY_B; }
+        anim_forca(a);
+        dirty = 1;
+    }
     cf_t = 0;
     bgShow(2);
     cf_desenha();
@@ -16635,7 +18194,7 @@ static void cf_nade(void)
 static void cf_tick(void)
 {
     if (cf_t < 0) return;
-    if (state != ST_DESKTOP || ++cf_t >= CF_VIDA) { cf_para(); return; }
+    if ((state != ST_DESKTOP && state != ST_CUDDLE) || ++cf_t >= CF_VIDA) { cf_para(); return; }
     cf_desenha();
 }
 
@@ -16812,7 +18371,9 @@ static void draw_net(void)
 
     fill_b(sub_gfx, 0, 178, 256, 14, C_PANEL);
     text_b(sub_gfx, 8, 181, "A go", C_BAR);
-    text_b(sub_gfx, 70, 181, "L R  pick", C_BAR);
+    {   int lx = 8 + textw("A go") + 14;
+        if (lx < 70) lx = 70;
+        text_b(sub_gfx, lx, 181, "L R  pick", C_BAR); }
     utoa_r((unsigned)(nt_sel + 1), b);
     text_b(sub_gfx, 218, 181, b, C_BAR);
     text_b(sub_gfx, 218 + FONT_W, 181, "/5", C_BAR);
@@ -17006,8 +18567,20 @@ static void draw_pick_top(void)
 
     // a chamada da live e, embaixo, a descricao do comando
     text_b(mt_buf, 10, 18, live_title[L], C_TEXT);
-    {
-        const char *d = live_desc[L];
+    {   /* pick no japones */
+        const char *d = tr(live_desc[L]);
+        if (CJK && tem_jp_u8(d))
+            jp_desenha(mt_buf, 10, 27, d, jp_quebra(d, 236), C_PANELED);
+        else if (LATINO && (int)strlen(d) > 39) {
+            int n = (int)strlen(d), k = n;
+            while (k > 0 && fe_w(d, k) > 236) {     /* o que cabe numa linha */
+                k--;
+                while (k > 0 && d[k] != ' ') k--;
+            }
+            if (k <= 0) k = n;
+            fe_txt(mt_buf, 10, k < n ? 27 : 30, d, k, C_PANELED);
+            if (k < n) fe_txt(mt_buf, 10, 36, d + k + 1, n - k - 1, C_PANELED);
+        } else
         for (int i = 0; i < 41 && d[i]; i++)
             draw_char_b(mt_buf, 10 + i * FONT_W, 30, d[i], C_PANELED);
     }
@@ -17023,14 +18596,14 @@ static void draw_pick_top(void)
         for (int i = 0; i < ns; i++) mt_seta(150 + i * 8, y - 3, 1, C_GOOD_BLUE);
         y += 18;
 
-        pk_mult(y, "Stream Streak Bonus", (bn_streak + 1) * 100); y += 9;
-        if (bn_sns) { pk_mult(y, "Pre-Stream Alert Bonus", 120); y += 9; }
-        if (t == 1) { pk_mult(y, "Gamer Girl Bonus", bn_game * 50 + 100); y += 9; }
-        if (t == 2) { pk_mult(y, "Cinephile Bonus", bn_cine * 50 + 100); y += 9; }
-        if (t == 9) { pk_mult(y, "Impact Bonus", bn_impact * 50 + 100); y += 9; }
-        if (t == 5 || t == 6) { pk_mult(y, "Experience Bonus", bn_exp * 50 + 100); y += 9; }
-        pk_mult(y, "Communication Bonus", bn_comm * 10 + 100); y += 9;
-        if (bn_haru) { pk_mult(y, "Rabbit Hole Bonus", 100 - bn_haru); y += 9; }
+        pk_mult(y, "Stream Streak Bonus", (bn_streak + 1) * 100); y += PK_LP;
+        if (bn_sns) { pk_mult(y, "Pre-Stream Alert Bonus", 120); y += PK_LP; }
+        if (t == 1) { pk_mult(y, "Gamer Girl Bonus", bn_game * 50 + 100); y += PK_LP; }
+        if (t == 2) { pk_mult(y, "Cinephile Bonus", bn_cine * 50 + 100); y += PK_LP; }
+        if (t == 9) { pk_mult(y, "Impact Bonus", bn_impact * 50 + 100); y += PK_LP; }
+        if (t == 5 || t == 6) { pk_mult(y, "Experience Bonus", bn_exp * 50 + 100); y += PK_LP; }
+        pk_mult(y, "Communication Bonus", bn_comm * 10 + 100); y += PK_LP;
+        if (bn_haru) { pk_mult(y, "Rabbit Hole Bonus", 100 - bn_haru); y += PK_LP; }
         y += 6;
     }
 
@@ -17053,8 +18626,7 @@ static void draw_pick_top(void)
     int de = daypart % 3, para = (daypart + 1) % 3;
     text_b(mt_buf, 10, 178, MT_PARTE[de], C_SEL);
     text_b(mt_buf, 118, 178, ">>", C_PANEL);
-    int n = 0; while (MT_PARTE[para][n]) n++;
-    text_b(mt_buf, 246 - n * FONT_W, 178, MT_PARTE[para], C_SEL);
+    text_b(mt_buf, 246 - textw(MT_PARTE[para]), 178, MT_PARTE[para], C_SEL);
     mt_pend = 1;
 }
 
@@ -17082,8 +18654,16 @@ static int pk_pode(int t) { return chip_lv[t] && !pk_usada(t); }
 // Texto da ficha, cortado no que cabe: o nome inteiro fica no painel de cima.
 static void pk_texto(int x, int y, const char *s, uint8_t cor)
 {
+    if ((s = trl(s)), CJK && tem_jp_u8(tr(s))) {
+        char tc[160];
+        jp_corta(tr(s), CHIP_W - 14, tc, sizeof tc);
+        jp_desenha(dt_buf, x, y - 3, tc, (int)strlen(tc), cor);
+        return;
+    }
     int max = (CHIP_W - 14) / FONT_W, n = 0;
     while (s[n]) n++;
+    // nao cabe: a letra estreita antes de cortar com ".."
+    if (n > max && fe_w(s, n) <= CHIP_W - 14) { fe_txt(dt_buf, x, y, s, n, cor); return; }
     for (int i = 0; i < max && s[i]; i++) {
         char ch = (n > max && i >= max - 2) ? '.' : s[i];
         draw_char_b(dt_buf, x + i * FONT_W, y, ch, cor);
@@ -17176,16 +18756,19 @@ static void draw_live_bottom(void)
     // conforme a paleta que estivesse no ar.
     fill_b(sub_gfx, 0, 0, 256, 192, C_PANELBG);
     fill_b(sub_gfx, 0, 0, 256, 12, C_PANEL);
-    text_b(sub_gfx, 4, 2, "* live", C_TEXT);
+    lt_b(sub_gfx, 4, 2, "* live", C_TEXT);
     if (scr_live != LIVE_IDEON && !ad_live_on) text_b(sub_gfx, 220, 2, "SKIP", C_TEXT);
 
-    text_b(sub_gfx, 4, 15, live_title[scr_live], C_TEXT);
+    lt_b(sub_gfx, 4, 15, live_title[scr_live], C_TEXT);
     utoa_r((unsigned)live_watch, b);
     int w = textw(b);
     text_b(sub_gfx, 4, 25, b, C_TEXT);
-    text_b(sub_gfx, 8 + w, 25, "watching now  -  DAY", C_TEXT);
-    utoa_r((unsigned)dia_tela(), b);
-    text_b(sub_gfx, 8 + w + 21 * FONT_W, 25, b, C_TEXT);
+    if (CJK) {             /* "1234人が視聴中  -  DAY 5" */
+        int x2 = lt_b(sub_gfx, 5 + w, 25, "watching now", C_TEXT);
+        text_b(sub_gfx, x2 + FONT_W, 25, com_dia("-  DAY", dia_tela()), C_TEXT);
+    } else {
+    text_b(sub_gfx, 8 + w, 25, com_dia("watching now  -  DAY", dia_tela()), C_TEXT);
+    }
 
     // As duas vagas de comentario escolhido, que antes ficavam por cima da arte.
     // Na live travada (_Live.isUncontrollable) nao ha o que escolher: as caixas
@@ -17201,8 +18784,29 @@ static void draw_live_bottom(void)
             pxb(sub_gfx, x, BOX_Y + k, C_PANELED);
             pxb(sub_gfx, x + BOX_W - 1, BOX_Y + k, C_PANELED);
         }
-        if (live_slot[i] >= 0) {
-            const char *c = SCR(live_slot[i]).text;
+        if (live_slot[i] >= 0 && CJK) {
+            // duas linhas de 11 px; o que sobra da segunda vira "..."
+            const char *c = tr(SCR(live_slot[i]).text);
+            for (int r = 0; r < 2 && *c; r++) {
+                int n = wrap_one(c, 19);
+                const char *d2 = c + n;
+                while (*d2 == ' ' || *d2 == '\n') d2++;
+                if (r == 1 && *d2) {
+                    char cb[160];
+                    int k = 0;
+                    for (const char *q = c; *q && k < (int)sizeof cb - 1; q++)
+                        if (*q != '\n') cb[k++] = *q;
+                    cb[k] = 0;
+                    char cc[160];
+                    jp_corta(cb, 19 * FONT_W, cc, sizeof cc);
+                    jp_desenha(sub_gfx, x + 4, BOX_Y + r * 11, cc, (int)strlen(cc), C_TEXT);
+                    break;
+                }
+                jp_desenha(sub_gfx, x + 4, BOX_Y + r * 11, c, n, C_TEXT);
+                c = d2;
+            }
+        } else if (live_slot[i] >= 0) {
+            const char *c = trl(SCR(live_slot[i]).text);
             for (int r = 0; r < 2 && *c; r++) {
                 int n = wrap_one(c, 19);
                 for (int j = 0; j < n; j++)
@@ -17212,7 +18816,7 @@ static void draw_live_bottom(void)
                 while (*c == ' ') c++;
             }
         } else {
-            text_b(sub_gfx, x + 5, BOX_Y + 9, "pick a comment", C_TRACK);
+            text_cabe(sub_gfx, x + 4, BOX_Y + 9, "pick a comment", BOX_W - 8, C_TRACK, 0);
         }
     }
 
@@ -17225,7 +18829,8 @@ static void draw_live_bottom(void)
     for (int r = LIVE_ROWS - 1; r >= 0; r--) {
         int idx = live_row[r];
         if (idx < 0) continue;
-        const char *c = SCR(idx).text;
+        int jp = CJK;
+        const char *c = TRAD ? tr(SCR(idx).text) : SCR(idx).text;
         int nl = 0, off = 0;
         if (live_hot[r] == 3) {                  /* uma barra do rainbow */
             if (fy - 13 < ((live_uncontrol[scr_live] || live_sem_ler) ? FEED_TRAVADO : FEED_Y0)) break;
@@ -17240,7 +18845,7 @@ static void draw_live_bottom(void)
             while (c[off] == ' ') off++;
             nl++;
         }
-        int h = nl * 9 + 4;
+        int h = jp ? nl * (12 + VLP) + 3 : nl * 9 + 4;
         if (fy - h < ((live_uncontrol[scr_live] || live_sem_ler) ? FEED_TRAVADO : FEED_Y0)) break;
         fy -= h;
         live_ry[r] = fy;
@@ -17258,6 +18863,8 @@ static void draw_live_bottom(void)
         off = 0;
         for (int i = 0; i < nl; i++) {
             int w2 = wrap_one(c + off, FEED_COLS);
+            if (jp) jp_desenha(sub_gfx, 14, fy + i * (12 + VLP), c + off, w2, C_TEXT);
+            else
             for (int j = 0; j < w2; j++)
                 draw_char_b(sub_gfx, 14 + j * FONT_W, fy + 2 + i * 9,
                             c[off + j], C_TEXT);
@@ -17268,13 +18875,14 @@ static void draw_live_bottom(void)
 
     // _Live.isUncontrollable: nas lives que sao cena de final nao ha o que
     // escolher, entao prometer "pick / delete" so engana.
-    if (!ad_live_on) text_b(sub_gfx, 4, 164,
+    if (!ad_live_on) lt_b(sub_gfx, 4, 164,
            live_uncontrol[scr_live] ? "she's not taking comments"
            : live_sem_ler ? "we're not reading comments"
            : live_reading ? "reading the picked comments"
                           : "touch  pick / delete",
            C_TEXT);
-    if (scr_live != LIVE_IDEON && !ad_live_on) text_b(sub_gfx, 196, 164, "A  skip", C_TEXT);
+    if (scr_live != LIVE_IDEON && !ad_live_on)
+        lt_b(sub_gfx, CJK ? 252 - lt_w("A  skip") : 196, 164, "A  skip", C_TEXT);
     fill_b(sub_gfx, 0, LB_BAR_Y, 256, 16, C_PANEL);
     // O nome curto da velocidade: "Stream Speed: Overexcited Rambler" nao cabe
     // junto com o estilo da legenda.
@@ -17282,12 +18890,12 @@ static void draw_live_bottom(void)
                                               "Blue Hedgehog" };
     if (scr_live != LIVE_IDEON && !ad_live_on) {   /* Ideon: a velocidade vem travada */
         text_b(sub_gfx, 4, LB_BAR_Y + 4, "Y", C_SEL);
-        text_b(sub_gfx, 4 + 2 * FONT_W, LB_BAR_Y + 4, SPD_CURTO[live_speed], C_TEXT);
+        lt_b(sub_gfx, 4 + 2 * FONT_W, LB_BAR_Y + 4, SPD_CURTO[live_speed], C_TEXT);
     }
-    int sx = 250 - textw(SUB_NOME[sub_estilo]);
+    int sx = 250 - lt_w(SUB_NOME[sub_estilo]);
     if (!ad_live_on) {
         text_b(sub_gfx, sx - 14, LB_BAR_Y + 4, "X", C_SEL);
-        text_b(sub_gfx, sx, LB_BAR_Y + 4, SUB_NOME[sub_estilo], C_TEXT);
+        lt_b(sub_gfx, sx, LB_BAR_Y + 4, SUB_NOME[sub_estilo], C_TEXT);
     }
     sub_gfx = vram;
     dt_pend = 1;
@@ -17387,41 +18995,70 @@ static void draw_live_overlay(void)
         for (int x = 0; x < 256; x++)
             pxb(main_gfx, x, y, x < p ? C_DOWN : C_TRACK);
 
-    // A camada da faixa e limpa inteira: um pedaco mais curto que o anterior
-    // deixava o resto do texto velho aparecendo por cima do novo. Vai de 0 e
-    // nao do BAND_TOP porque no Angel Explains a faixa fica em cima.
-    fill_b(band_gfx, 0, 0, 256, 192, 0);
-    if (!live_pg || !live_pglen) return;
+    // A faixa e montada na RAM (band_rt) e vai para a camada numa copia so.
+    // Letra por letra - com contorno sao nove desenhos por letra - direto na
+    // VRAM passava do vblank quando o chat tambem mexia, e a legenda piscava.
+    // So as linhas da faixa (a velha e a nova) sao tocadas na camada.
+    static uint8_t band_rt[256 * 48];
+    int jp = CJK;          /* linha de 13 px, 3 linhas = 44 */
+    static int band_ant_y = 0, band_ant_h = 0;
+    int nl = 0, off = 0, h = 0, y0 = 0;
     const char *ini[SUB_PGL];
     int len[SUB_PGL];
-    int nl = 0, off = 0;
-    while (off < live_pglen && nl < SUB_PGL) {
-        int w = wrap_one(live_pg + off, SUB_COLS);
-        if (off + w > live_pglen) w = live_pglen - off;
-        ini[nl] = live_pg + off;
-        len[nl] = w;
-        nl++;
-        off += w;
-        while (off < live_pglen && live_pg[off] == ' ') off++;
-    }
-    // O Angel Explains poe os dois yukkuri no rodape da arte; ali embaixo a
-    // faixa taparia a cara dos dois, entao nessa live ela sobe.
-    int h = nl * 9 + 7;
-    int y0 = (live_topic[scr_live] == 7) ? 6 : SUB_BOT - h;
-    band_y0 = y0; band_h = h;
-    fill_b(band_gfx, 0, y0, 256, h, C_PANEL);
-    for (int i = 0; i < nl; i++)
-        for (int j = 0; j < len[i]; j++) {
-            if ((ini[i] - live_pg) + j >= live_rev) return;   /* ainda digitando */
-            int cx = 5 + j * FONT_W, cyy = y0 + 4 + i * 9;
+    if (live_pg && live_pglen) {
+        while (off < live_pglen && nl < SUB_PGL) {
+            int w = wrap_one(live_pg + off, SUB_COLS);
+            if (off + w > live_pglen) w = live_pglen - off;
+            ini[nl] = live_pg + off;
+            len[nl] = w;
+            nl++;
+            off += w;
+            while (off < live_pglen && live_pg[off] == ' ') off++;
+        }
+        // O Angel Explains poe os dois yukkuri no rodape da arte; ali embaixo a
+        // faixa taparia a cara dos dois, entao nessa live ela sobe.
+        h = jp ? nl * 13 + 5 : nl * 9 + 7;
+        if (h > (jp ? 48 : 40)) h = jp ? 48 : 40;
+        y0 = (live_topic[scr_live] == 7) ? 6 : SUB_BOT - h;
+        memset(band_rt, C_PANEL, 256 * h);
+        int para = 0;
+        for (int i = 0; jp && i < nl; i++) {
+            int n0 = (int)(ini[i] - live_pg), k = len[i];
+            if (n0 >= live_rev) break;               /* ainda digitando */
+            if (n0 + k > live_rev) k = live_rev - n0;
             uint8_t ed = SUB_EDGE[sub_estilo];
+            int cyy = 2 + i * 13;
             if (ed != 255)
                 for (int dy = -1; dy <= 1; dy++)
                     for (int dx = -1; dx <= 1; dx++)
-                        if (dx || dy)
-                            draw_char_b(band_gfx, cx + dx, cyy + dy, ini[i][j], ed);
-            draw_char_b(band_gfx, cx, cyy, ini[i][j], SUB_FILL[sub_estilo]);
+                        if (dx || dy) { emoji_mono = ed; jp_desenha(band_rt, 5 + dx, cyy + dy, ini[i], k, ed); }
+            emoji_mono = SUB_FILL[sub_estilo];
+            jp_desenha(band_rt, 5, cyy, ini[i], k, SUB_FILL[sub_estilo]);
+            emoji_mono = 0;
         }
+        for (int i = 0; !jp && i < nl && !para; i++)
+            for (int j = 0; j < len[i]; j++) {
+                if ((ini[i] - live_pg) + j >= live_rev) { para = 1; break; }   /* ainda digitando */
+                int cx = 5 + j * FONT_W, cyy = 4 + i * 9;
+                uint8_t ed = SUB_EDGE[sub_estilo];
+                if (ed != 255)
+                    for (int dy = -1; dy <= 1; dy++)
+                        for (int dx = -1; dx <= 1; dx++)
+                            if (dx || dy) {
+                                emoji_mono = ed;
+                                draw_char_b(band_rt, cx + dx, cyy + dy, ini[i][j], ed);
+                            }
+                emoji_mono = SUB_FILL[sub_estilo];
+                draw_char_b(band_rt, cx, cyy, ini[i][j], SUB_FILL[sub_estilo]);
+                emoji_mono = 0;
+            }
+    }
+    band_y0 = y0; band_h = h;
+    // a faixa velha sai onde a nova nao cobre
+    if (band_ant_h && (band_ant_y != y0 || band_ant_h > h || !h))
+        dmaFillHalfWords(0, band_gfx + band_ant_y * 256, band_ant_h * 256);
+    if (h) dmaCopy(band_rt, band_gfx + y0 * 256, 256 * h);
+    band_ant_y = y0; band_ant_h = h;
 }
 
 // LiveScenario.Play: a fala segura STARTSPEED inteiro; o comentario segura
@@ -17433,8 +19070,16 @@ static int live_dur(const script_t *e)
     int base = LIVE_SPD_MS[live_speed] * 60 / 1000;
     if (e->kind != SC_COMMENT && e->kind != SC_RAINBOW) return base;
     int n = 0;
-    while (e->text[n]) n++;
-    int d = base * n / 35;
+    int d;
+    if (CJK) {             /* o jogo: STARTSPEED/14 por caractere */
+        const char *jt = tr(e->text);
+        for (; *jt; jt++) if (((uint8_t)*jt & 0xC0) != 0x80) n++;
+        d = base * n / 14;
+    } else {
+        const char *et = trl(e->text);     /* o portugues pelo tamanho dele */
+        while (et[n]) n++;
+        d = base * n / 35;
+    }
     if (d < base / 4) d = base / 4;
     // LiveScenario: em ingles o BASESPEED desta live e dividido por 2.
     if (scr_live == LIVE_GINGA) d = (d + 1) / 2;
@@ -17446,6 +19091,7 @@ static int live_dur(const script_t *e)
 // Uma linha de texto cortada na largura pedida, sem quebrar palavra.
 static int wrap_one(const char *t, int cols)
 {
+    if (CJK) return jp_quebra(t, cols * FONT_W);
     int n = 0;
     while (t[n] && n < cols) n++;
     if (t[n]) {
@@ -17501,8 +19147,15 @@ static void live_page(const char *t)
 }
 
 // Comeca uma fala nova pelo primeiro pedaco.
+static char live_jbuf[1024];
 static void live_diz(const char *t)
 {
+    if (TRAD && t && *t) {
+        const char *j = tr(t);
+        strncpy(live_jbuf, j, sizeof live_jbuf - 1);
+        live_jbuf[sizeof live_jbuf - 1] = 0;
+        t = live_jbuf;
+    }
     live_say = t;
     if (t && *t) live_page(t);
     else { live_pg = 0; live_pglen = 0; live_rev = 0; live_more = 0; }
@@ -17529,7 +19182,7 @@ static int emoji_blit(uint8_t *b, int x, int y, int gi)
     for (int r = 0; r < EMOJI_H; r++)
         for (int i = 0; i < EMOJI_W; i++) {
             uint8_t v = e[r * EMOJI_W + i];
-            if (v) pxb(b, x + i, y + r, (uint8_t)(C_EMOJI0 + v - 1));
+            if (v) pxb(b, x + i, y + r, emoji_mono ? emoji_mono : (uint8_t)(C_EMOJI0 + v - 1));
         }
     return 1;
 }
@@ -17546,8 +19199,63 @@ static void draw_char_b(uint8_t *b, int x, int y, char ch, uint8_t c)
             if (g[r] & (1 << i)) pxb(b, x + i, y + r, c);
 }
 
+#include "fonte_estreita.h"
+/* A fonte estreita: a mesma letra com uma coluna a menos e avanco proporcional.
+   Os emoji (127..141) continuam com o desenho e a largura de sempre. */
+static int fe_w(const char *s, int n)
+{
+    int w = 0;
+    for (int i = 0; i < n && s[i]; i++) {
+        int g = (unsigned char)s[i];
+        w += (g >= 32 && g <= FE_ULT && !(g >= 127 && g <= 141)) ? fe_adv[g - 32] : FONT_W;
+    }
+    return w;
+}
+static void fe_txt(uint8_t *b, int x, int y, const char *s, int n, uint8_t c)
+{
+    for (int i = 0; i < n && s[i]; i++) {
+        int g = (unsigned char)s[i];
+        if (g < 32 || g > FE_ULT || (g >= 127 && g <= 141)) {
+            draw_char_b(b, x, y, (char)g, c);
+            x += FONT_W;
+            continue;
+        }
+        const uint8_t *p = fe_px[g - 32];
+        for (int r = 0; r < 8; r++)
+            for (int k = 0; k < 6; k++)
+                if (p[r] >> k & 1) pxb(b, x + k, y + r, c);
+        x += fe_adv[g - 32];
+    }
+}
+/* O rotulo (traduzido pelo tr) numa largura: a letra normal se cabe, a
+   estreita se nao cabe. centro: x e o comeco da faixa de maxw, e o texto sai
+   centralizado nela. Devolve a largura desenhada. */
+static int text_cabe(uint8_t *b, int x, int y, const char *s, int maxw, uint8_t c, int centro)
+{
+    const char *t = TRAD ? tr(s) : s;
+    if (tem_jp_u8(t)) {
+        int w = text_u8(NULL, 0, 0, t, c);
+        if (b) text_u8(b, centro ? x + (maxw - w) / 2 : x, y, t, c);
+        return w;
+    }
+    int n = (int)strlen(t);
+    if (n * FONT_W <= maxw) {
+        if (b) for (int i = 0; i < n; i++)
+            draw_char_b(b, (centro ? x + (maxw - n * FONT_W) / 2 : x) + i * FONT_W, y, t[i], c);
+        return n * FONT_W;
+    }
+    int w = fe_w(t, n);
+    if (b) fe_txt(b, centro ? x + (maxw - w) / 2 : x, y, t, n, c);
+    return w;
+}
+
 static void text_b(uint8_t *b, int x, int y, const char *s, uint8_t c)
 {
+    if (TRAD) {            /* o rotulo traduzido, se houver */
+        const char *t = tr(s);
+        if (tem_jp_u8(t)) { text_u8(b, x, y, t, c); return; }   /* do dicionario ou ja em japones */
+        s = t;                              /* "Tweeter" -> "Poketter" */
+    }
     for (; *s; s++, x += FONT_W) draw_char_b(b, x, y, *s, c);
 }
 
@@ -17582,9 +19290,24 @@ static int tip_linhas(const char *t)
 static void draw_tip(void)
 {
     if (tip_qual < 0) return;
-    const char *t = tip_body[tip_qual];
+    const char *t = tr(tip_body[tip_qual]);   /* dica no japones */
+    const int lp = CJK ? 12 + VLP : 9;
     int nl = tip_linhas(t);
-    int h = nl * 9 + 9 + (tip_rosto ? 10 : 0);
+    int h = nl * lp + 9 + (tip_rosto ? 10 : 0);
+    // No japones as quebras do jogo deixam pontas curtas: se o balao nao
+    // cabe acima da taskbar, as quebras simples saem (ficam as de paragrafo).
+    if (CJK && h + (tip_rosto ? 4 : CAT_SZ + 9) > TASKBAR_Y - 2 - 9) {
+        static char tip_jbuf[1024];
+        int k = 0;
+        for (const char *q = t; *q && k < (int)sizeof tip_jbuf - 1; q++) {
+            if (*q == '\n' && q[1] != '\n' && (q == t || q[-1] != '\n')) continue;
+            tip_jbuf[k++] = *q;
+        }
+        tip_jbuf[k] = 0;
+        t = tip_jbuf;
+        nl = tip_linhas(t);
+        h = nl * lp + 9 + (tip_rosto ? 10 : 0);
+    }
     int x = 6, y = tip_y;
     // O gatinho mora ABAIXO do balao, entao o espaco dele entra na conta: sem
     // isso ele era empurrado para dentro da caixa e ficava por cima do texto.
@@ -17651,21 +19374,23 @@ static void draw_tip(void)
         ty += 12;
     }
     while (*t) {
-        if (*t == '\n') { t++; ty += 9; continue; }
+        if (*t == '\n') { t++; ty += lp; continue; }
         int w = wrap_one(t, TIP_COLS);
         int q = 0;
         while (q < w && t[q] != '\n') q++;
+        if (CJK) jp_desenha(sub_gfx, x + 6, ty - 3, t, q, C_BUBED);
+        else
         for (int i = 0; i < q; i++)
             draw_char_b(sub_gfx, x + 6 + i * FONT_W, ty, t[i], C_BUBED);
         t += q;
         while (*t == ' ') t++;
-        ty += 9;
+        ty += lp;
     }
 }
 
 
 /* --- o menu Start (ngov3.StartMenuView) ------------------------------------ */
-#define SM_W     104              /* a largura do menu */
+#define SM_W     (CJK ? 112 : LATINO ? 122 : 104)   /* a largura do menu (コントロールパネル: 90 px) */
 #define SM_FAIXA 12               /* a faixa com o logo, na esquerda */
 #define SM_ITEM  22
 #define SM_N     6
@@ -17681,6 +19406,8 @@ static int sm_f = 0, sm_toque = -1;
 static int sm_jan = 0;            /* 1 Control Panel, 2 Restart, 3 Shut Down */
 static int cp_bgm = 100, cp_se = 100, cp_net = 1;     /* os valores no ar (e no cartao) */
 static int cp_bgm0, cp_se0, cp_net0, cp_dica = 0;     /* para o Cancel */
+static int cp_lg = 0;                                  /* o idioma escolhido ali */
+#define CP_Y_LG 102                /* a fileira do idioma: < nome > */
 static int boot_direto = 0;       /* 1 Load Game, 2 New Game: pula o boot */
 static int cp_solta = 0;          /* espera o dedo sair antes de ler de novo */
 static int novo_jogo = 0;         /* New Game: o dia 1 com os status do comeco */
@@ -17716,7 +19443,7 @@ static void sm_letra_deitada(int x, int y, char ch, uint8_t c)
 // afundado (start_pressed) e o conteudo um pixel para baixo e para a direita.
 static void sm_botao(void)
 {
-    int x0 = 2, y0 = TASKBAR_Y + 2, w = 48, h = 15;
+    int x0 = 2, y0 = TASKBAR_Y + 2, w = 48 + sm_dl(), h = 15;
     int baixo = sm_estado == 1 || sm_estado == 2;
     uint8_t claro = baixo ? C_PANELED : C_PANEL, escuro = baixo ? C_PANEL : C_PANELED;
     fill_b(sub_gfx, x0, y0, w, h, C_BUB);
@@ -17728,9 +19455,20 @@ static void sm_botao(void)
             uint8_t v = sm_logo[r * SM_LOGO_W + c];
             if (v) pxb(sub_gfx, x0 + 2 + c + d, y0 + 2 + r + d, v);
         }
-    // "START" com as letras juntas (5 px), para caber ao lado do logo
-    static const char T[] = "START";
+    // "START" com as letras juntas (5 px), para caber ao lado do logo; no
+    // idioma do jogo, a palavra dele (o botao cresce: sm_dl)
+    const char *T = TRAD ? tr("START") : "START";
+    if (tem_jp_u8(T)) { text_u8(sub_gfx, x0 + 20 + d, y0 + 4 + d, T, C_TEXT); return; }
     for (int j = 0; T[j]; j++) draw_char_b(sub_gfx, x0 + 20 + j * 5 + d, y0 + 4 + d, T[j], C_TEXT);
+}
+/* Quanto o botao START passa dos 48 px de sempre com a palavra traduzida. */
+static int sm_dl(void)
+{
+    if (!TRAD) return 0;
+    const char *T = tr("START");
+    int tw = tem_jp_u8(T) ? text_u8(NULL, 0, 0, T, 0) : (int)strlen(T) * 5;
+    int w = 20 + tw + 3;
+    return w > 48 ? w - 48 : 0;
 }
 
 static void sm_desenha(void)
@@ -17763,10 +19501,11 @@ static void sm_desenha(void)
         }
         for (int x = SM_FAIXA + 2; x < SM_W - 2; x++) sm_px(x, iy + SM_ITEM - 1, C_PANELED);
         const char *t = SM_TXT[i];
-        int tx = SM_FAIXA + 2 + (SM_W - SM_FAIXA - 4 - textw(t)) / 2;
         int ty = iy + (SM_ITEM - 8) / 2 - 1;
+        // centralizado na faixa do item; o que nao cabe vai na letra estreita
         if (ty + 8 <= TASKBAR_Y)
-            text_b(sub_gfx, tx, ty, t, sm_toque == i ? C_PANEL : C_BUBED);
+            text_cabe(sub_gfx, SM_FAIXA + 2, ty, t, SM_W - SM_FAIXA - 4,
+                      sm_toque == i ? C_PANEL : C_BUBED, 1);
     }
 }
 
@@ -17836,47 +19575,21 @@ static void sm_janela_desenha(void)
         text_esc(sub_gfx, 12, CP_Y_SE - 4, b, C_BUBED, 2);
         cp_barra(CP_Y_SE, cp_se);
         text_b(sub_gfx, 12, 88, "Language", C_BUBED);
-        cp_caixa(24, 100, 1);
-        text_b(sub_gfx, 40, 102, "English", C_BUBED);
-        text_b(sub_gfx, 12, CP_Y_NET - 14, "Internet", C_BUBED);
-        cp_caixa(24, CP_Y_NET, cp_net);
-        text_b(sub_gfx, 40, CP_Y_NET + 2, "Connected", C_BUBED);
-        cp_caixa(122, CP_Y_NET, !cp_net);
-        text_b(sub_gfx, 138, CP_Y_NET + 2, "Disconnected", C_BUBED);
-        // o P-chan, que explica a opcao da internet
-        for (int cy = 0; cy < CAT_SZ; cy++)
-            for (int cx = 0; cx < CAT_SZ; cx++) {
-                uint8_t v = cat_pix[cy * CAT_SZ + cx];
-                if (v) pxb(sub_gfx, 224 + cx, CP_Y_NET - 30 + cy, CAT_SLOT[v - 1]);
-            }
+        // < nome >: as setas trocam, o OK aplica
+        for (int sd = 0; sd < 2; sd++) {
+            int bx = sd ? 216 : 24;
+            fill_b(sub_gfx, bx, CP_Y_LG - 3, 16, 14, C_PANELBG);
+            for (int i = 0; i < 16; i++) { pxb(sub_gfx, bx + i, CP_Y_LG - 3, C_PANELED);
+                                           pxb(sub_gfx, bx + i, CP_Y_LG + 10, C_PANELED); }
+            for (int i = 0; i < 14; i++) { pxb(sub_gfx, bx, CP_Y_LG - 3 + i, C_PANELED);
+                                           pxb(sub_gfx, bx + 15, CP_Y_LG - 3 + i, C_PANELED); }
+            for (int r = 0; r < 4; r++)               /* o triangulo */
+                for (int i = -r; i <= r; i++)
+                    pxb(sub_gfx, bx + (sd ? 9 - r : 6 + r), CP_Y_LG + 3 + i, C_BUBED);
+        }
+        lg_nome(sub_gfx, cp_lg, 128, CP_Y_LG, C_BUBED);
         cp_botao(20, 100, "Cancel");
         cp_botao(136, 100, "OK");
-        if (cp_dica) {
-            static const char *const DICA =
-                "This one doesn't do much... unless you are heading for a very "
-                "special ending. Only then will it matter whether she is still "
-                "connected. I won't say which one, P-chan.";
-            int x = 8, y = 36, h = 0;
-            const char *t = DICA;
-            while (*t) { int w = wrap_one(t, 36); t += w; while (*t == ' ') t++; h += 9; }
-            h += 10;
-            fill_b(sub_gfx, x, y, 240, h, C_BUB);
-            for (int i = 0; i < 240; i++) { pxb(sub_gfx, x + i, y, C_BUBED); pxb(sub_gfx, x + i, y + h - 1, C_BUBED); }
-            for (int i = 0; i < h; i++) { pxb(sub_gfx, x, y + i, C_BUBED); pxb(sub_gfx, x + 239, y + i, C_BUBED); }
-            // o rabinho, descendo para o gatinho
-            for (int i = 0; i < 7; i++) {
-                for (int j = 0; j <= 6 - i; j++) pxb(sub_gfx, 230 + j, y + h + i, C_BUB);
-                pxb(sub_gfx, 230, y + h + i, C_BUBED); pxb(sub_gfx, 237 - i, y + h + i, C_BUBED);
-            }
-            t = DICA;
-            int ty = y + 5;
-            while (*t) {
-                int w = wrap_one(t, 36);
-                for (int i = 0; i < w; i++) draw_char_b(sub_gfx, x + 8 + i * FONT_W, ty, t[i], C_BUBED);
-                t += w; while (*t == ' ') t++;
-                ty += 9;
-            }
-        }
     } else {
         // RebootDialog / ShutDownDialog
         const char *m = sm_jan == 2 ? "Return to Title Screen?" : "Goodbye!";
@@ -17893,6 +19606,7 @@ static void sm_janela_abre(int j)
 {
     sm_jan = j;
     cp_bgm0 = cp_bgm; cp_se0 = cp_se; cp_net0 = cp_net; cp_dica = 0;
+    cp_lg = lingua;
     cp_solta = 1;
     state = ST_SMJAN; t = 0;
     sm_janela_desenha();
@@ -17947,7 +19661,7 @@ static int sm_desk(int k)
     if (!(k & KEY_TOUCH)) return 0;
     touchPosition tp;
     touchRead(&tp);
-    int no_start = tp.py >= TASKBAR_Y && tp.px < 52;
+    int no_start = tp.py >= TASKBAR_Y && tp.px < 52 + sm_dl();
     if (sm_estado == 2) {
         if (tp.px < SM_W && tp.py >= SM_Y + 6 && tp.py < TASKBAR_Y) {
             int i = (tp.py - SM_Y - 6) / SM_ITEM;
@@ -18002,14 +19716,17 @@ static void sm_janela_input(int k)
                 return;
             }
         }
-        if (k & KEY_TOUCH) {
-            if (tp.py >= CP_Y_NET - 2 && tp.py < CP_Y_NET + 14) {
-                int n = tp.px < 118 ? 1 : 0;
-                if (n != cp_net) { cp_net = n; sfx(SND_UI_SELECT); sm_janela_desenha(); }
-                return;
+        {   /* o idioma: as setas (botao ou cruz) andam pela lista */
+            int d = 0;
+            if (k & KEY_LEFT) d = -1;
+            if (k & KEY_RIGHT) d = 1;
+            if ((k & KEY_TOUCH) && tp.py >= CP_Y_LG - 5 && tp.py < CP_Y_LG + 13) {
+                if (tp.px < 48) d = -1;
+                else if (tp.px >= 208) d = 1;
             }
-            if (tp.px >= 222 && tp.py >= CP_Y_NET - 32 && tp.py < CP_Y_NET - 2) {
-                cp_dica = 1; sfx(SND_UI_CLICK); sm_janela_desenha();
+            if (d) {
+                cp_lg = (cp_lg + d + N_LINGUA + 1) % (N_LINGUA + 1);
+                sfx(SND_UI_SELECT); sm_janela_desenha();
                 return;
             }
         }
@@ -18043,7 +19760,13 @@ static void sm_janela_input(int k)
             state = ST_BIOS; t = 0;
             return;
         }
-        if (sm_jan == 1) sav_salva();
+        if (sm_jan == 1) {
+            if (cp_lg != lingua) {
+                lingua_troca(cp_lg);                   /* ja grava */
+                if (cp_boot) draw_caution();           /* o aviso de cima, no novo */
+            }
+            else sav_salva();
+        }
         sm_janela_fecha();
     }
 }
@@ -18274,7 +19997,8 @@ static void jn_tick(void)
 
 static int jn_height(int r)
 {
-    if (jn_kind[r] == JK_SEP || jn_kind[r] == JK_SEPDAY || jn_kind[r] == JK_EV2SEP) return 12;
+    if (jn_kind[r] == JK_SEP || jn_kind[r] == JK_SEPDAY || jn_kind[r] == JK_EV2SEP)
+        return (CJK) ? 16 : 12;
     if (jn_kind[r] == JK_STAMP) return STAMP_SZ + 2;
     if (jn_kind[r] == JK_FOTO) return JF_H + 4;
     int h = jn_lines(jn_text(r)) * JN_LINE + 6;
@@ -18404,16 +20128,121 @@ static void box(int x, int y, int w, int h, uint8_t c)
     for (int i = 0; i < h; i++) { px(x, y + i, c); px(x + w - 1, y + i, c); }
 }
 
+/* O aviso inteiro: as linhas do caution_text juntas com um espaco. */
+static const char *caution_todo(void)
+{
+    static char todo[900];
+    int n = 0;
+    for (int i = 0; i < N_CAUTION; i++) {
+        const char *l = caution_text[i];
+        if (!l[0]) continue;
+        if (n && n < (int)sizeof(todo) - 2) todo[n++] = ' ';
+        for (int j = 0; l[j] && n < (int)sizeof(todo) - 1; j++) todo[n++] = l[j];
+    }
+    todo[n] = 0;
+    return todo;
+}
+
+/* o titulo do aviso (System_caution_title): no .c, para o mktexto o achar */
+static const char CAUTION_TIT[] = "! WARNING !";
 static void draw_caution(void)
 {
     dmaCopy(login_setup, main_gfx, 256 * 192);
+    if (CJK) {
+        const char *en = caution_todo(), *jp = tr(en);
+        if (jp != en) {
+            // os paragrafos juntos: 12 linhas de 12 px numa janela mais alta
+            static char jb[1024];
+            int k = 0;
+            for (const char *q = jp; *q && k < (int)sizeof jb - 1; q++)
+                if (*q != '\n') jb[k++] = *q;
+            jb[k] = 0;
+            fill_b(main_gfx, 12, 6, 232, 180, C_PANELBG);
+            fill_b(main_gfx, 12, 6, 232, 10, C_PANEL);
+            text_b(main_gfx, 16, 8, "Caution", C_PANELBG);
+            text_b(main_gfx, 20, 20, CAUTION_TIT, C_DOWN);
+            const char *m = jb;
+            if (lingua == LINGUA_VN) {
+                // o vietnamita: linha de 14 px e texto longo (14 linhas na
+                // largura toda). A tela de cima leva o que couber; o resto
+                // continua na de baixo, acima dos botoes (draw_caution_bottom)
+                int lp = 12 + VLP, cabe = (192 - 26) / lp;
+                dmaCopy(login_setup, main_gfx, 256 * 192);
+                fill_b(main_gfx, 4, 0, 248, 192, C_PANELBG);
+                fill_b(main_gfx, 4, 0, 248, 10, C_PANEL);
+                text_b(main_gfx, 8, 2, "Caution", C_PANELBG);
+                text_b(main_gfx, 10, 14, CAUTION_TIT, C_DOWN);
+                for (int i = 0; *m && i < cabe; i++) {
+                    int w = jp_quebra(m, 244);
+                    jp_desenha(main_gfx, 8, 25 + i * lp, m, w, C_TEXT);
+                    m += w;
+                    while (*m == ' ') m++;
+                }
+                cau_resto = *m ? m : NULL;
+                return;
+            }
+            for (int y = 30; *m && y <= 30 + 11 * 12; y += 12) {
+                int w = jp_quebra(m, 222);
+                jp_desenha(main_gfx, 17, y, m, w, C_TEXT);
+                m += w;
+            }
+            return;
+        }
+    }
+
+    if (LATINO) {
+        // o portugues e mais comprido: a janela alta do japones, em linhas de 8 px
+        const char *en = caution_todo(), *pt = tr(en);
+        if (pt != en) {
+            // A janela quase da largura da tela, com a altura do texto: barra,
+            // o titulo ("! WARNING !" traduzido) e logo abaixo as linhas de 8 px.
+            // Na letra normal se couber em 20 linhas de 40; senao a estreita
+            // (o russo da 21). O bloco inteiro fica centralizado na tela.
+            static const char *ini[24];
+            static int len[24];
+            int nl = 0, estreita = 0;
+            for (const char *q = pt; *q && nl < 24; nl++) {
+                int w = wrap_one(q, 40);
+                q += w; while (*q == ' ') q++;
+            }
+            estreita = nl > 20;
+            nl = 0;
+            for (const char *q = pt; *q && nl < 24; nl++) {
+                int k;
+                if (estreita) {
+                    int n = (int)strlen(q);
+                    k = n;
+                    while (k > 0 && fe_w(q, k) > 238) {
+                        k--;
+                        while (k > 0 && q[k] != ' ') k--;
+                    }
+                    if (k <= 0) k = n;
+                } else k = wrap_one(q, 40);
+                ini[nl] = q; len[nl] = k;
+                q += k; while (*q == ' ') q++;
+            }
+            int h = 10 + 2 + 8 + 1 + nl * 8 + 2;          /* barra, titulo, linhas */
+            int y0 = (192 - h) / 2;
+            if (y0 < 0) y0 = 0;
+            fill_b(main_gfx, 6, y0, 244, h, C_PANELBG);
+            fill_b(main_gfx, 6, y0, 244, 10, C_PANEL);
+            text_b(main_gfx, 10, y0 + 2, "Caution", C_PANELBG);
+            text_b(main_gfx, 12, y0 + 13, CAUTION_TIT, C_DOWN);
+            for (int i = 0; i < nl; i++) {
+                int y = y0 + 22 + i * 8;
+                if (estreita) fe_txt(main_gfx, 9, y, ini[i], len[i], C_TEXT);
+                else text_n(main_gfx, 9, y, ini[i], len[i], C_TEXT);
+            }
+            return;
+        }
+    }
 
     // janela centralizada, com barra de titulo rosa
     fill_b(main_gfx, 12, 16, 232, 158, C_PANELBG);
     fill_b(main_gfx, 12, 16, 232, 10, C_PANEL);
     text_b(main_gfx, 16, 18, "Caution", C_PANELBG);
 
-    text_b(main_gfx, 20, 30, CAUTION_TITLE, C_DOWN);
+    text_b(main_gfx, 20, 30, CAUTION_TIT, C_DOWN);
     // As linhas vem quebradas para a largura do jogo, bem maior que a nossa, e
     // sobrava coisa do lado de fora da janela. Aqui elas sao emendadas e
     // requebradas na largura que cabe - assim o aviso inteiro entra.
@@ -18429,7 +20258,11 @@ static void draw_caution(void)
         todo[n] = 0;
         const char *m = todo;
         int y = 40;
-        while (*m && y < 170) {
+        if (LATINO) {
+            const char *en = caution_todo(), *pt = tr(en);
+            if (pt != en) m = pt;
+        }
+        while (*m && y < 172) {
             int w = wrap_one(m, 37);
             text_n(main_gfx, 16, y, m, w, C_TEXT);
             m += w;
@@ -18571,13 +20404,101 @@ static void enter_pick(void)
     draw_pick_top();
 }
 
+/* O contador do carinho: um coracao por carinho que falta, escuro; cada
+   carinho enche o seguinte de rosa, com um pulo e quatro faiscas. Desenhado
+   no dt_buf por cima de uma copia da faixa do desktop apagado. */
+static const char *const PH_DES[11] = {
+    "..KKK...KKK..",
+    ".KfhfK.KfffK.",
+    "KfhfffffffffK",
+    "KfffffffffffK",
+    "KfffffffffffK",
+    ".KfffffffffK.",
+    "..KfffffffK..",
+    "...KfffffK...",
+    "....KfffK....",
+    ".....KfK.....",
+    "......K......",
+};
+#define PH_W 13
+#define PH_H 11
+#define PH_Y 177                   /* o centro da fileira, na barra de tarefas */
+#define PH_X0 80                   /* a faixa guardada: x 80..207, y 160..191 */
+#define PH_FW 128
+#define PH_FY 160
+#define PH_PULO 16                 /* quadros do pulo */
+#define PH_FIM 36                  /* 0,6 s com todos cheios antes de voltar */
+static uint8_t ph_fundo[PH_FW * (192 - PH_FY)];
+static int8_t ph_t[PET_GOAL];      /* quadros desde que encheu; -1 vazio */
+static int ph_fim = 0;
+static uint8_t ph_c[4];            /* indices livres: rosa, brilho, escuro, brilho escuro */
+static int pet_meta(void) { return ev2_nade ? 3 : PET_GOAL; }
+static void ph_desenha(void)
+{
+    for (int y = PH_FY; y < 192; y++)
+        memcpy(dt_buf + y * 256 + PH_X0, ph_fundo + (y - PH_FY) * PH_FW, PH_FW);
+    int n = pet_meta();
+    for (int i = 0; i < n; i++) {
+        /* no vao da barra de tarefas, entre o Tweeter e o icone do dia */
+        int dl = sm_dl(), meio = (97 + dl + 195) / 2, pa = dl > 8 ? 9 : 10;
+        int cx = meio + (2 * i - (n - 1)) * pa, cy = PH_Y;
+        int cheio = i < pet_n;
+        int e = 256;                             /* a escala, em 1/256 */
+        if (cheio && ph_t[i] >= 0 && ph_t[i] < PH_PULO)
+            e = 256 + 120 * SN(ph_t[i] * 32 / PH_PULO) / 127;   /* SN: volta inteira em 64 */
+        if (ph_fim) e = 256 + 40 * SN((PH_FIM - ph_fim) * 4) / 127;
+        int w = PH_W * e / 256, h = PH_H * e / 256;
+        for (int r = 0; r < h; r++)
+            for (int c = 0; c < w; c++) {
+                char ch = PH_DES[r * PH_H / h][c * PH_W / w];
+                if (ch == '.') continue;
+                uint8_t v = ch == 'K' ? C_TEXT
+                          : ch == 'h' ? (cheio ? ph_c[1] : ph_c[3])
+                                      : (cheio ? ph_c[0] : ph_c[2]);
+                pxb(dt_buf, cx - w / 2 + c, cy - h / 2 + r, v);
+            }
+        if (cheio && ph_t[i] >= 0 && ph_t[i] < PH_PULO) {   /* as faiscas */
+            int d = 6 + ph_t[i] * 10 / PH_PULO;
+            for (int q = 0; q < 4; q++) {
+                int sx = cx + ((q & 1) ? d : -d), sy = cy + ((q & 2) ? d : -d) * 2 / 3;
+                if (sy < PH_FY || sy > 190) continue;
+                pxb(dt_buf, sx, sy, ph_c[1]);
+                if (ph_t[i] < PH_PULO / 2) {
+                    pxb(dt_buf, sx + 1, sy, ph_c[1]); pxb(dt_buf, sx - 1, sy, ph_c[1]);
+                    pxb(dt_buf, sx, sy + 1, ph_c[1]); pxb(dt_buf, sx, sy - 1, ph_c[1]);
+                }
+            }
+        }
+    }
+    dt_pal = pal_dim;
+    dt_pend = 1;
+}
+/* saindo: a faixa volta a ser so o desktop, sem os coracoes */
+static void ph_limpa(void)
+{
+    for (int y = PH_FY; y < 192; y++)
+        memcpy(dt_buf + y * 256 + PH_X0, ph_fundo + (y - PH_FY) * PH_FW, PH_FW);
+    dmaCopy(dt_buf, sub_gfx, 256 * 192);
+}
 static void draw_cuddle_side(void)
 {
-    draw_desktop();            /* o desktop, so que apagado */
-    for (int i = 0; i < PET_GOAL; i++) {
-        int x = 84 + i * 18;
-        fill_b(sub_gfx, x, 176, 12, 8, i < pet_n ? C_SEL : C_TRACK);
-    }
+    draw_desktop();            /* o desktop, so que apagado (no dt_buf) */
+    for (int y = PH_FY; y < 192; y++)
+        memcpy(ph_fundo + (y - PH_FY) * PH_FW, dt_buf + y * 256 + PH_X0, PH_FW);
+    // quatro cores que o desktop nao usa, para nao acender nada dele
+    static const uint8_t cand[] = { 234, 235, 236, 237, 238, 239, 247, 248, 255, 233, 232, 231 };
+    static uint32_t usado[8];
+    memset(usado, 0, sizeof usado);
+    for (int k = 0; k < 256 * 192; k++) usado[dt_buf[k] >> 5] |= 1u << (dt_buf[k] & 31);
+    int j = 0;
+    for (unsigned q = 0; q < sizeof cand && j < 4; q++)
+        if (!(usado[cand[q] >> 5] >> (cand[q] & 31) & 1)) ph_c[j++] = cand[q];
+    while (j < 4) { ph_c[j] = C_SEL; j++; }
+    pal_dim[ph_c[0]] = ARGB16(1, 31, 10, 20);    /* rosa */
+    pal_dim[ph_c[1]] = ARGB16(1, 31, 31, 31);    /* o brilho */
+    pal_dim[ph_c[2]] = ARGB16(1, 7, 4, 11);      /* escuro */
+    pal_dim[ph_c[3]] = ARGB16(1, 12, 9, 17);
+    ph_desenha();
 }
 
 // --- a cena do *** --------------------------------------------------------
@@ -18929,13 +20850,15 @@ static void dim_pal(void)
         pal_dim[i] = (uint16_t)(0x8000 | (((c >> 10) & 31) / 2) << 10 |
                                 (((c >> 5) & 31) / 2) << 5 | ((c & 31) / 2));
     }
-    pal_dim[C_SEL] = pal_bottom[C_SEL];      /* os marcadores seguem vivos */
+    /* tudo apaga junto: o contador do carinho tem cores proprias (ph_c) */
 }
 
 static void enter_cuddle(void)
 {
     pet_n = 0;
     pet_flash = 0;
+    ph_fim = 0;
+    for (int i = 0; i < PET_GOAL; i++) ph_t[i] = -1;
     lcdSwap();                 /* a Ame desce para a tela de toque */
     pet_swap = 1;
     anim_set(0);
@@ -19113,9 +21036,16 @@ int main(void)
     // O soundbank sao 1085 KB num pedaco so - se os pequenos vierem antes,
     // sobra espaco total mas nao um buraco desse tamanho.
     audio_init();
+    // A tampa nao dorme sozinha: o laco toca o carinho primeiro e so entao
+    // libera o sono (ver Event_WebCamAngry no laco).
+    disableSleep();
     // A linha de atraso do eco dos efeitos do final mora no buffer do mapa do
     // Go Out: o final nunca o abre, e a heap nao tem 10 KB de folga (ver audio.c).
-    audio_fx_mem(mp_buf, (int)sizeof mp_buf);
+    {   /* revamp das drogas 5: o eco tem memoria propria - no mp_buf ele
+           escrevia por cima da imagem que o Surto entorta */
+        static int8_t eco_mem[10240];
+        audio_fx_mem(eco_mem, (int)sizeof eco_mem);
+    }
     sav_carrega();                   /* finais vistos, volumes, internet */
     scanKeys();
     if ((keysHeld() & (KEY_L | KEY_R | KEY_SELECT)) == (KEY_L | KEY_R | KEY_SELECT) && adieu) {
@@ -19143,10 +21073,12 @@ int main(void)
             } else {
                 dmaCopy(jn_buf, sub_gfx, 256 * 192);
                 if (jn_pal_pend) dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+                jn_na_tela = 1;
             }
             jn_pal_pend = 0;
             jn_pend = 0;
         }
+        if (state != ST_JINE) jn_na_tela = 0;
         if (dt_pend) {
             dmaCopy(dt_buf, sub_gfx, 256 * 192);
             // a paleta viaja junto: senao a do Tweeter ficava no ar e o
@@ -19214,7 +21146,7 @@ int main(void)
 #if IO_SOM_SONDA
         // SONDA DE TESTE: a faixa no ar, o arrasto e o filtro, no canto da tela
         // de baixo. Desenhada logo depois das copias do vblank, dura o quadro.
-        if (io_on || state == ST_LIVE) {
+        if (io_on || state == ST_LIVE || som_tipo) {
             char sb[32];
             const char *a = bgm_atual ? bgm_atual : "-";
             if (a[0] == 'b' && a[1] == 'g' && a[2] == 'm' && a[3] == '_') a += 4;
@@ -19225,7 +21157,7 @@ int main(void)
             for (int i = 0; num[i]; i++) sb[n++] = num[i];
             sb[n++] = ' '; sb[n++] = 'b'; sb[n++] = (char)('0' + (bgm_band ? 1 : 0));
             if (som_tipo) {                      /* o efeito do mixer e o peso */
-                sb[n++] = ' '; sb[n++] = "-ocp"[som_tipo];
+                sb[n++] = ' '; sb[n++] = "-ocpwg"[som_tipo];
                 utoa_r((unsigned)som_w, num);
                 for (int i = 0; num[i] && n < 30; i++) sb[n++] = num[i];
             }
@@ -19297,6 +21229,7 @@ int main(void)
         id_tick();
         ns_tick();
         ad_tick();
+        som_tick();   /* o mixer de efeitos: antes so dentro do io_tick, e o Surto ficava mudo */
         io_tick();
         ym_tick();
         gd_tick();
@@ -19332,12 +21265,53 @@ int main(void)
             // a VRAM sao imediatas, entao nada fica pendurado no vblank.
             static state_t cena_ant = ST_BIOS;
             if (state == ST_DESKTOP && cena_ant != ST_DESKTOP) cena_solta_todas();
+            // O efeito do remedio so e desenhado no Poketter. Saindo dele por
+            // outro caminho (o JINE, a barra de tarefas), a tela de cima ficava
+            // presa na paleta do efeito: ele acaba ali, e a webcam volta inteira.
+            if (gl_t > 0 && state != ST_TWEET && state != ST_DRUG) {
+                gl_t = 0; bgm_warp = 0;
+                mt_pal = 0;
+                if (!sl_vazio) set_top_pal(ame_anims[anim_i].pal);
+                anim_k = -1;                 /* o anim_tick redesenha o quadro */
+                dirty = 1;
+            }
             cena_ant = state;
         }
 
         scanKeys();
         int k = keysDown();
         t++;
+        {   // Event_WebCamAngry: a tampa fechou e abriu de novo. No jogo ela
+            // fica 1,8 s emburrada (depois de 0,3 s); aqui ela ja fica no
+            // instante em que a tampa fecha, e ao abrir segura 3 s - o
+            // bastante para quem abriu perceber.
+            // Com a tampa fechada ela ainda faz o carinho uma vez (SE_nadenade_1,
+            // 0,47 s); so depois o sono e liberado e o ARM7 poe o DS para dormir.
+            static int tampa = 0, hn_t = 0, zz_t = 0;
+            int fechada = (keysHeld() & (TAMPA_TESTE ? KEY_X : KEY_LID)) != 0;
+            if (TAMPA_TESTE) setBrightness(3, fechada ? -16 : 0);   /* teste: "tampa fechada" apaga */
+            if (fechada && !tampa) {
+                tampa = 1;
+                zz_t = 1;
+                if (state == ST_DESKTOP && !sl_vazio && !sr_rosto() && fim_atual < 0 &&
+                    !io_on && !rot_on && !cena_roteiro()) {
+                    if (anim_i != ANIM_HENOJI) { anim_forca(ANIM_HENOJI); dirty = 1; }
+                    hn_t = -1;                  /* segura enquanto estiver fechada */
+                    sfx(SND_NADENADE);
+                    zz_t = 45;                  /* o som inteiro e uma folga */
+                }
+            } else if (!fechada && tampa) {
+                tampa = 0;
+                if (zz_t == 0) disableSleep();  /* acordou: volta a segurar */
+                zz_t = 0;
+                if (hn_t == -1) hn_t = 180;     /* 3 s depois de abrir */
+            }
+            if (zz_t > 0 && --zz_t == 0 && !TAMPA_TESTE) enableSleep();
+            if (hn_t > 0) {
+                if (state != ST_DESKTOP) hn_t = 1;   /* saiu da mesa: acaba ja */
+                if (--hn_t == 0 && anim_i == ANIM_HENOJI) { anim_set(anim_base_i); dirty = 1; }
+            }
+        }
         // A conversa do JINE nao para quando a janela fecha: ela le e responde
         // do mesmo jeito, e o jogador recebe a notificacao onde estiver.
         jn_tick();
@@ -19459,14 +21433,85 @@ int main(void)
                 dmaCopy(kk(pal_fade), BG_PALETTE, 256 * 2);
             }
             if (t > SPLASH_IN + SPLASH_HOLD || (k & KEY_A)) {
-                state = ST_CAUTION; t = 0;
-                dmaCopy(kk(pal_login), BG_PALETTE, 256 * 2);
-                dmaCopy(kk(pal_login), BG_PALETTE_SUB, 256 * 2);
-                slot_sel = 0; day_sel = 0; day_top = 0; day_open = 0;
-                draw_caution();
-                draw_caution_bottom();
-                sfx(SND_BOOT_CAUTION);
-                bgm_outra("bgm_op.raw");  // BGM_OP_PV: Approval desire
+                if (lg_feito) lg_pula();  /* ja escolhido: direto ao aviso */
+                else lg_comeca();         /* o idioma, antes do aviso e do save */
+            }
+            break;
+
+        case ST_LINGUA:
+            if (t < 8) break;             /* o A que pulou a abertura nao confirma */
+            // a escolha do chines: seta troca, A confirma, B volta as bandeiras
+            if (lg_sub) {
+                if (k & (KEY_LEFT | KEY_RIGHT)) {
+                    int c = (k & KEY_RIGHT) ? 1 : 0;
+                    if (c != lg_cn) { lg_cn = c; sfx(SND_UI_SELECT); draw_lingua(); }
+                }
+                if (k & KEY_B) { lg_sub = 0; sfx(SND_UI_CANCEL); draw_lingua(); break; }
+                if (k & KEY_TOUCH) {
+                    touchPosition tp;
+                    touchRead(&tp);
+                    int c = -1;
+                    for (int i = 0; i < 2; i++)
+                        if (tp.px >= lg_sx(i) && tp.px < lg_sx(i) + LG_SW &&
+                            tp.py >= LG_SY && tp.py < LG_SY + LG_SH) c = i;
+                    if (c >= 0) {
+                        if (c != lg_cn) { lg_cn = c; sfx(SND_UI_SELECT); draw_lingua(); }
+                        else lg_confirma();
+                        break;
+                    }
+                    // tocou noutra bandeira: fecha a escolha e segue abaixo
+                    if (tp.py >= LG_Y && tp.py < LG_Y + LG_BH) lg_sub = 0;
+                    else break;
+                } else {
+                    if (k & KEY_A) lg_confirma();
+                    break;
+                }
+            }
+            // as setas andam na pagina; embaixo da ultima fileira fica o MORE
+            // (BACK na segunda pagina), que troca de pagina
+            if (k & (KEY_LEFT | KEY_RIGHT | KEY_UP | KEY_DOWN)) {
+                int ini = lg_ini(lg_pag), fim = lg_fim(lg_pag), s = lg_sel;
+                if (lg_sel == LG_MORE) {
+                    if (k & KEY_UP) s = fim - 1 - (fim - ini > 3 ? 1 : (fim - ini) / 2);
+                } else {
+                    int slot = lg_sel - ini;
+                    if (k & KEY_RIGHT) s++;
+                    if (k & KEY_LEFT) s--;
+                    if (k & KEY_DOWN) s = (slot < 3 && ini + slot + 3 < fim) ? lg_sel + 3 : LG_MORE;
+                    if (k & KEY_UP) s = slot >= 3 ? lg_sel - 3 : lg_sel;
+                    if (s != LG_MORE) {
+                        if (s < ini) s = ini;
+                        if (s > fim - 1) s = fim - 1;
+                    }
+                }
+                if (s != lg_sel) { lg_sel = s; sfx(SND_UI_SELECT); draw_lingua(); }
+            }
+            if (k & KEY_TOUCH) {
+                touchPosition tp;
+                touchRead(&tp);
+                int s = -1;
+                for (int i = lg_ini(lg_pag); i < lg_fim(lg_pag); i++) {
+                    int slot = i - lg_ini(lg_pag);
+                    if (tp.px >= lg_bx(slot) && tp.px < lg_bx(slot) + LG_BW &&
+                        tp.py >= lg_by(slot) && tp.py < lg_by(slot) + LG_BH) s = i;
+                }
+                if (tp.px >= LG_MX && tp.px < LG_MX + LG_MW && tp.py >= LG_MY && tp.py < LG_MY + LG_MH)
+                    s = LG_MORE;
+                if (s == LG_MORE) {                 /* o toque no MORE ja troca a pagina */
+                    lg_pag ^= 1; lg_sel = lg_ini(lg_pag); sfx(SND_UI_SELECT); draw_lingua();
+                    break;
+                }
+                if (s >= 0) {
+                    if (s != lg_sel) { lg_sel = s; sfx(SND_UI_SELECT); draw_lingua(); }
+                    else if (s == 2) { lg_sub = 1; sfx(SND_UI_SELECT); draw_lingua(); }
+                    else lg_confirma();
+                    break;
+                }
+            }
+            if (k & KEY_A) {
+                if (lg_sel == LG_MORE) { lg_pag ^= 1; lg_sel = lg_ini(lg_pag); sfx(SND_UI_SELECT); draw_lingua(); }
+                else if (lg_sel == 2) { lg_sub = 1; sfx(SND_UI_SELECT); draw_lingua(); }
+                else lg_confirma();
             }
             break;
 
@@ -19935,7 +21980,7 @@ int main(void)
                     dmaCopy(kk(pal_top), BG_PALETTE, 256 * 2);
                     anim_set(anim_i);
                     jn_pal_load();
-                    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+                    jn_pal_agora();
                     ev2_depois = 1;
                     ev2_comeca(EV2_MISSINGWIG);
                     jn_scroll = 0;
@@ -20027,6 +22072,7 @@ int main(void)
                 // 13/16 nas velocidades rapidas (0,020 s), como no jogo
                 live_revq += live_speed ? 13 : 5;
                 int nr = live_revq >> 4;
+                if (CJK) nr = u8_chars(live_pg, nr, live_pglen);
                 if (nr > live_pglen) nr = live_pglen;
                 if (nr != live_rev) { live_rev = nr; live_redraw = 1; }
                 live_t = 0;
@@ -20092,6 +22138,10 @@ int main(void)
                 for (int i = 0; i < LIVE_ROWS; i++)
                     if (live_rh[i] && !live_off[i] && tp.py >= live_ry[i] &&
                         tp.py < live_ry[i] + live_rh[i]) { r = i; break; }
+                // Acabado o roteiro ela ja esta lendo as vagas: um destaque
+                // escolhido agora nunca seria lido - o toque nao faz nada (antes
+                // tocava o som do superchat e o comentario sumia a toa).
+                if (r >= 0 && live_hot[r] && live_hot[r] != 3 && live_step >= N_SCRIPT) r = -1;
                 if (r >= 0 && live_row[r] >= 0 && live_hot[r] != 3) {
                     if (live_hot[r] && live_sem_ler) {
                         // Live.hirowareta: vai para as vagas escondidas - o
@@ -20350,7 +22400,7 @@ int main(void)
                         if (ev_pend < 0) ev_on = 0;
                         anim_set(anim_i);    /* a webcam volta para cima */
                         jn_pal_load();
-                        dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+                        jn_pal_agora();
                     }
                     jn_scroll = 0;
                     draw_jine();
@@ -20376,7 +22426,10 @@ int main(void)
             // rodava DUAS vezes por quadro em toda conversa do final, e a
             // animacao dela ia em velocidade dupla - o gesto de baixar a mao,
             // que no jogo vem a cada 0,93 s, vinha a cada 0,45 e parecia piscada.
-            if (!mail_fase && !ov_on && !bd_on && !jk_on && !bz_zoom &&
+            // Nos dois finais a webcam so e do clipe da saida DEPOIS da ultima
+            // fala; nas falas ela esta no celular, animando.
+            if (!mail_fase && !ov_on && (!bd_on || bd_fase == 0) &&
+                (!jk_on || jk_f < N_JIKKA) && !bz_zoom &&
                 !jn_duplo && !io_on && !jf_aberta)
                 anim_tick();
             {
@@ -20391,7 +22444,7 @@ int main(void)
                 if (rot_opc >= 0 || wk_opc >= 0 || ky_perg >= 0 || ev_opc >= 0 || ev2_opc >= 0)
                     f = 24 + (sinLerp((int16_t)((vbl_count % 128) * 512)) * 22) / 4096;
                 pal_jn[C_OPCB] = ARGB16(1, 4 + f / 8, 20 + f / 4, 8 + f / 8);
-                dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+                jn_pal_agora();
                 // No modo duplo a conversa e as DUAS telas.
                 if (jn_duplo) dmaCopy(kk(pal_jn), BG_PALETTE, 256 * 2);
             }
@@ -20903,7 +22956,7 @@ int main(void)
             tw_t++;
             tw_frame(0);
             // Nas duplas so da conta privada a tela de cima e a webcam dela.
-            if (tw_pairs[tw_page].k == TW_SO_URA) anim_tick();
+            if (tw_pairs[tw_page].k == TW_SO_URA && gl_t <= 0) anim_tick();
             // O ResetShaderCalmly continua rodando por cima do Poketter, entao
             // o Tweeter herda o MESMO efeito da droga - se a tela ficou cinza,
             // ela continua cinza; se nada tremia, nada treme. Antes eu sacudia
@@ -20911,21 +22964,43 @@ int main(void)
             if (gl_t > 0) {
                 int g = gl_pico * gl_t / GL_FADE;
                 int T = (int)vbl_count;
-                bgm_warp = g;
-                fx_pal(pal_gl_a, pal_tw_top, g);
-                dmaCopy(kk(pal_gl_a), BG_PALETTE, 256 * 2);
+                /* revamp das drogas 2 */
+                if (tw_pairs[tw_page].k == TW_SO_URA) {
+                    // Em cima e a webcam: o quadro dela e montado no mp_buf
+                    // (a animacao segue) e entortado inteiro, como no jogo.
+                    /* revamp das drogas 7: ela no celular, como sem efeito */
+                    if (!anim_e_talk(anim_i)) anim_set(ame_talk());
+                    anim_avanca();
+                    anim_compoe(mp_buf);
+                    fx_pal(pal_gl_a, pal_top, g);
+                    mt_pal = pal_gl_a;
+                    fx_warp(mt_buf, mp_buf, g, T);
+                    fx_blocos(mt_buf, g, T);
+                    mt_pend = 1;
+                } else {
+                    fx_pal(pal_gl_a, pal_tw_top, g);
+                    mt_pal = pal_gl_a;          /* no vblank, com a imagem */
+                    fx_warp(mt_buf, tw_top, g, T);
+                    fx_blocos(mt_buf, g, T);
+                    mt_pend = 1;
+                }
                 fx_pal(pal_gl_b, pal_tw, g);
-                fx_warp(mt_buf, tw_top, g, T);
-                fx_blocos(mt_buf, g, T);
                 fx_warp(dt_buf, tw_buf, g, T + 11);
                 fx_blocos(dt_buf, g, T + 11);
-                mt_pend = 1;
                 dt_pend = 1;
                 dt_pal = pal_gl_b;
                 tw_pend = tw_top_pend = 0;   /* os limpos nao vao para a tela */
                 if (--gl_t == 0) {
                     bgm_warp = 0;
-                    dmaCopy(kk(pal_tw_top), BG_PALETTE, 256 * 2);
+                    anim_k = -1;                 /* o anim_tick repoe a webcam */
+                    if (tw_pairs[tw_page].k == TW_SO_URA)
+                    {
+                        if (anim_e_talk(anim_i))
+                            anim_set(anim_base_i);              /* larga o celular */
+                        set_top_pal(ame_anims[anim_i].pal);   /* a pose nova */
+                    }
+                    else
+                        dmaCopy(kk(pal_tw_top), BG_PALETTE, 256 * 2);
                     dmaCopy(kk(pal_tw), BG_PALETTE_SUB, 256 * 2);
                     tw_frame(1);
                 }
@@ -21230,7 +23305,8 @@ int main(void)
         case ST_PILL: {
             if (pl_shake > 0 && --pl_shake >= 0) draw_pill();
             int prox = 0;
-            if (k & KEY_Y) prox = 1;
+            if (k & (KEY_Y | KEY_R)) prox = 1;
+            if (k & KEY_L) prox = -1;
             if (k & KEY_TOUCH) {
                 touchPosition tp;
                 touchRead(&tp);
@@ -21250,12 +23326,12 @@ int main(void)
                     }
                 }
             }
-            if (prox) {                      // proximo remedio destravado
+            if (prox) {                      // remedio destravado ao lado (R/Y: proximo, L: anterior)
                 int n = pl_sel;
-                for (int i = 1; i <= PILL_N; i++)
-                    if (pill_livre((pl_sel + i) % PILL_N)) {
-                        n = (pl_sel + i) % PILL_N; break;
-                    }
+                for (int i = 1; i <= PILL_N; i++) {
+                    int c = (pl_sel + prox * i + PILL_N * PILL_N) % PILL_N;
+                    if (pill_livre(c)) { n = c; break; }
+                }
                 if (n != pl_sel) {
                     pl_sel = n; pl_dose = 0; pl_shake = 0;
                     sfx(SND_UI_SELECT);
@@ -21305,7 +23381,15 @@ int main(void)
             }
 
             int g = dr_peso();
-            bgm_warp = g;
+            // ShaderAudioFader: o som segue o shader - sobe com ele (1,2 s),
+            // segura o auge e desce nos 16 s do ResetShaderCalmly, sozinho.
+            if (dr_od && dr_t == DR_ANIM) {
+                int w = dr_pico() * 1000 / 255;
+                int hold = (dr_fx == FX_PSY) ? DR_PSY_HOLD : DR_HOLD;
+                som_efeito(dr_fx == FX_PSY ? SOM_PSY : dr_fx == FX_WEED ? SOM_WEED : SOM_OD,
+                           0, w, DR_RAMP, hold);
+                if (dr_fx == FX_PSY) bgm_band = 1;
+            }
             if (g) { pend = 0; fx_quadro(g); }
             if (dr_t >= fim) end_drug();
             break;
@@ -21813,9 +23897,36 @@ int main(void)
             break;
         }
 
-        case ST_CUDDLE:
+        case ST_CUDDLE: {
             anim_tick();
-            if (pet_flash > 0 && --pet_flash == 0) draw_cuddle_side();
+            int anda = 0;                            /* os pulos dos coracoes */
+            for (int i = 0; i < PET_GOAL; i++)
+                if (ph_t[i] >= 0 && ph_t[i] < PH_PULO) { ph_t[i]++; anda = 1; }
+            if (ph_fim > 0) {
+                anda = 1;
+                if (--ph_fim == 0) {
+                    ph_limpa();
+                    lcdSwap();
+                    pet_swap = 0;
+                    // NadeNade: tres carinhos e a conversa segue
+                    if (ev2_nade) { ev2_nade = 0; ev2_t = 0; sfx(SND_NADENADE2); }
+                    else {
+                        // CommandManager: o amor escolhe qual (antes da acao)
+                        int l = affection;
+                        run_action(1);
+                        tw_out = l < 40  ? tw_grupo(TWP_AME_TALK, TWP_AME_TALK_N)
+                               : l >= 80 ? tw_grupo(TWP_AME_KIZU, TWP_AME_KIZU_N)
+                                         : tw_grupo(TWP_AME_ICHA, TWP_AME_ICHA_N);
+                    }
+                    state = ST_DESKTOP; t = 0; dirty = 1;
+                    dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
+                    dt_pal = pal_bottom;
+                    if (tw_out) enter_tweet();   /* o post do carinho */
+                    break;
+                }
+            }
+            if (anda) ph_desenha();
+            if (ph_fim) break;                       /* cheio: so a festa */
             if (k & KEY_TOUCH) {
                 touchPosition tp;
                 touchRead(&tp);
@@ -21823,34 +23934,22 @@ int main(void)
                     tp.py >= HEAD_Y0 && tp.py < HEAD_Y1) {
                     sfx(pet_n & 1 ? SND_NADENADE2 : SND_NADENADE);
                     if (pet_n == 0) anim_set(1);           /* o idle feliz */
+                    if (pet_n < PET_GOAL) ph_t[pet_n] = 0;
                     pet_n++;
-                    pet_flash = 6;
-                    draw_cuddle_side();
-                    if (pet_n >= (ev2_nade ? 3 : PET_GOAL)) {
-                        lcdSwap();
-                        pet_swap = 0;
-                        // NadeNade: tres carinhos e a conversa segue
-                        if (ev2_nade) { ev2_nade = 0; ev2_t = 0; sfx(SND_NADENADE2); }
-                        else {
-                            // CommandManager: o amor escolhe qual (antes da acao)
-                            int l = affection;
-                            run_action(1);
-                            tw_out = l < 40  ? tw_grupo(TWP_AME_TALK, TWP_AME_TALK_N)
-                                   : l >= 80 ? tw_grupo(TWP_AME_KIZU, TWP_AME_KIZU_N)
-                                             : tw_grupo(TWP_AME_ICHA, TWP_AME_ICHA_N);
-                        }
-                        state = ST_DESKTOP; t = 0; dirty = 1;
-                        dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
-                        if (tw_out) enter_tweet();   /* o post do carinho */
-                    }
+                    cf_comeca();                           /* os coracoes do X */
+                    if (pet_n >= pet_meta()) ph_fim = PH_FIM;
+                    ph_desenha();
                 }
             }
             if ((k & KEY_B) && !ev2_nade) {     /* o NadeNade nao deixa fechar */
+                ph_limpa();
                 if (pet_swap) { lcdSwap(); pet_swap = 0; }
                 state = ST_DESKTOP; t = 0; dirty = 1;
                 dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
+                dt_pal = pal_bottom;
             }
             break;
+        }
 
         case ST_DESKTOP:
             // Enquanto as janelas do e-mail estao subindo, a tela de baixo esta
@@ -21862,7 +23961,7 @@ int main(void)
             }
             if (sm_desk(k)) break;          /* o menu Start */
             if (dr_toque(k)) break;         /* o secret.txt e o Diary */
-            if (k & KEY_X) { cf_nade(); break; }   /* App_Webcam.Nade */
+            if ((k & KEY_X) && !TAMPA_TESTE) { cf_nade(); break; }   /* App_Webcam.Nade */
             // DEBUG (tirar no fim): Y (fora do roteiro) puxa uma conversa ev2_ de teste.
             if (MG_TESTE && (k & KEY_Y)) { mg_comeca(); break; }
 #define DR_TESTE 0   /* 1: o Y libera os diarios (so teste) */
@@ -21915,13 +24014,13 @@ int main(void)
             }
             // DEBUG: L enche a afeicao e anoitece, que e o caminho real do
             // final da overdose de amor.
-            if (k & KEY_L) {
+            if (0 && (k & KEY_L)) {         /* desligada: tecla de depuracao */
                 affection = 120; daypart = 1; time_pend = 1;
                 go_avancar();
                 break;
             }
             // DEBUG: X dispara o e-mail do aluguel sem ter de chegar ao Dia 3.
-            if (k & KEY_X) {
+            if ((k & KEY_X) && !TAMPA_TESTE) {
                 rot_on = 1; rot_i = ROT_DIA3; rot_t = -1;
             }
             // DEBUG: Y dispara a revelacao dos atalhos sem ter de jogar o
@@ -22019,12 +24118,18 @@ int main(void)
                         }
                     if (tip_qual >= 0) break;
                 }
+                // o monitor da barra: atalho para o Control Panel
+                if (tp.py >= TASKBAR_Y && tp.px - sm_dl() >= 52 && tp.px - sm_dl() < 62) {
+                    sfx(SND_UI_CLICK);
+                    sm_janela_abre(1);
+                    break;
+                }
                 // icone de mensagem na taskbar, ou qualquer notificacao
-                if (tp.py >= TASKBAR_Y && tp.px >= 76 && tp.px < 96) {
+                if (tp.py >= TASKBAR_Y && tp.px - sm_dl() >= 76 && tp.px - sm_dl() < 96) {
                     enter_tweet();         // o passarinho da taskbar
                     break;
                 }
-                if ((tp.py >= TASKBAR_Y && tp.px >= 62 && tp.px < 78) ||
+                if ((tp.py >= TASKBAR_Y && tp.px - sm_dl() >= 62 && tp.px - sm_dl() < 78) ||
                     (n_toast && tp.px >= 120 && tp.py >= TASKBAR_Y - 14 - n_toast * 14
                      && tp.py < TASKBAR_Y)) {
                     n_toast = 0;
@@ -22047,7 +24152,7 @@ int main(void)
                     // conversa fosse aberta pelo atalho, e continuava preta ate
                     // alguma cena chamar o jn_pal_load de verdade.
                     jn_pal_load();
-                    dmaCopy(kk(pal_jn), BG_PALETTE_SUB, 256 * 2);
+                    jn_pal_agora();
                     draw_jine();
                     break;
                 }

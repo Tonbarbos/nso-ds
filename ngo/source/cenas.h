@@ -5,12 +5,16 @@
    volta a area de trabalho. Os nomes sao os de antes: trip_map[i] continua
    valendo, so que agora e uma macro. */
 #define CENA_BOOT 0
-#define CENA_TRIP 1
-#define CENA_NEEDY 2
-#define CENA_MAIL 3
-#define CENA_NET 4
-#define CENA_PILL 5
-#define N_CENA 6
+#define CENA_LSETUP 1
+#define CENA_LBG 2
+#define CENA_TMAP 3
+#define CENA_TSKY 4
+#define CENA_TPANEL 5
+#define CENA_NEEDY 6
+#define CENA_MAIL 7
+#define CENA_NET 8
+#define CENA_PILL 9
+#define N_CENA 10
 
 extern uint8_t *cena_base[N_CENA];
 const uint8_t *cena_carrega(int g);
@@ -27,13 +31,13 @@ extern const uint8_t *cena_pill_base[5];
 
 #define splash_pix         (cena_ptr(CENA_BOOT) + 0)   /* 49152 bytes */
 #define bios_logo_pix      (cena_ptr(CENA_BOOT) + 49152)   /* 8308 bytes */
-#define login_setup_pix    (cena_ptr(CENA_BOOT) + 57460)   /* 49152 bytes */
-#define login_pix_         (cena_ptr(CENA_BOOT) + 106612)   /* 49152 bytes */
-#define login_setup        (cena_ptr(CENA_BOOT) + 57460)
-#define login_bg           (cena_ptr(CENA_BOOT) + 106612)
-#define trip_map           (cena_ptr(CENA_TRIP) + 0)   /* 49152 bytes */
-#define trip_sky           (cena_ptr(CENA_TRIP) + 49152)   /* 49152 bytes */
-#define trip_panel         (cena_ptr(CENA_TRIP) + 98304)   /* 49152 bytes */
+#define login_setup_pix    (cena_ptr(CENA_LSETUP) + 0)   /* 49152 bytes */
+#define login_setup        (cena_ptr(CENA_LSETUP) + 0)
+#define login_pix_         (cena_ptr(CENA_LBG) + 0)   /* 49152 bytes */
+#define login_bg           (cena_ptr(CENA_LBG) + 0)
+#define trip_map           (cena_ptr(CENA_TMAP) + 0)   /* 49152 bytes */
+#define trip_sky           (cena_ptr(CENA_TSKY) + 0)   /* 49152 bytes */
+#define trip_panel         (cena_ptr(CENA_TPANEL) + 0)   /* 49152 bytes */
 #define needy_cima         (cena_ptr(CENA_NEEDY) + 0)   /* 49152 bytes */
 #define needy_baixo        (cena_ptr(CENA_NEEDY) + 49152)   /* 49152 bytes */
 #define mail_pix           (cena_ptr(CENA_MAIL) + 0)   /* 39424 bytes */

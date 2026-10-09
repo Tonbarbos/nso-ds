@@ -9,6 +9,7 @@ typedef struct {
     unsigned zips;              /* v2: as pastas zip ja abertas (bit z-1) */
     unsigned char himitu;       /* o secret.txt ja foi escondido no quarto */
     unsigned char fotos[16];    /* v3: as fotos de cena ja vistas (bit por foto) */
+    unsigned char lingua;       /* v4: o idioma - 0 ingles, 1 japones */
 } sav_t;
 int sav_le(sav_t *s);
 int sav_grava(const sav_t *s);

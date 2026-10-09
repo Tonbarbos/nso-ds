@@ -33,12 +33,13 @@ int sav_le(sav_t *s)
     if (!n) return 0;
     FILE *f = fopen(n, "rb");
     if (!f) return 0;
-    unsigned char b[36] = { 0 };
-    int lidos = (int)fread(b, 1, 36, f);
+    unsigned char b[37] = { 0 };
+    int lidos = (int)fread(b, 1, 37, f);
     fclose(f);
     if (lidos < 16) return 0;
     unsigned m = b[0] | (b[1] << 8) | (b[2] << 16) | ((unsigned)b[3] << 24);
-    if (m != SAV_MAGIC || b[4] < 1 || b[4] > 3) return 0;
+    if (m != SAV_MAGIC || b[4] < 1 || b[4] > 4) return 0;
+    s->lingua = (b[4] >= 4 && lidos >= 37) ? b[36] : 0;
     // v2: mais 4 bytes, as pastas zip abertas. O v1 fica com elas zeradas.
     for (int i = 0; i < 16; i++) s->fotos[i] = (b[4] >= 3 && lidos >= 36) ? b[20 + i] : 0;
     s->zips = (b[4] >= 2 && lidos >= 20)
@@ -53,20 +54,21 @@ int sav_grava(const sav_t *s)
 {
     const char *n = sav_nome();
     if (!n) return 0;
-    unsigned char b[36] = { 0 };
+    unsigned char b[37] = { 0 };
     unsigned m = SAV_MAGIC;
     for (int i = 0; i < 4; i++) {
         b[i] = (m >> (8 * i)) & 255;
         b[8 + i] = (s->endings >> (8 * i)) & 255;
         b[16 + i] = (s->zips >> (8 * i)) & 255;
     }
-    b[4] = 3;
+    b[4] = 4;
+    b[36] = s->lingua;
     for (int i = 0; i < 16; i++) b[20 + i] = s->fotos[i];
     b[12] = s->bgm; b[13] = s->se; b[14] = s->net; b[15] = s->adieu;
     b[5] = s->himitu;
     FILE *f = fopen(n, "wb");
     if (!f) return 0;
-    int ok = fwrite(b, 1, 36, f) == 36;
+    int ok = fwrite(b, 1, 37, f) == 37;
     fclose(f);
     return ok;
 }

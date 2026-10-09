@@ -8,6 +8,13 @@
  * nenhum gerador passar por cima.
  */
 
+/* A foto do post em tamanho maior (nitrofs/twimg_g.dat, tools/mkfotos_g.py),
+   para quando o texto e curto e sobra espaco. Mesma paleta da pequena
+   (tw_img_pal). Devolve NULL se o arquivo faltar. */
+#define TWG_W 200
+#define TWG_H 112
+const uint8_t *tw_img_g(int i);
+
 /* A motosserra do Nerdy Girl Overload, de nitrofs/chainsaw.dat. Dezessete
    quadros com UMA paleta: 0..4 o idle, 5..16 o fever. O ponteiro vale ate a
    proxima chamada. */
