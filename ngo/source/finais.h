@@ -96,6 +96,7 @@ extern const char *const fim_norm_op[N_NORM_OP];
 extern const char *const fim_carta[N_CARTA];
 extern const uint16_t carta_ini[6];
 extern const char *const fim_nome[N_FIM];
+extern const char *const fim_nome_k[N_FIM + 1];
 extern const char *const fim_razao[N_FIM][2];
 extern const char *const fim_frase[N_FIM];
 extern const char *const fim_creditos[N_CREDITO];

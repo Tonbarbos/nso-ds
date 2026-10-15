@@ -13,3 +13,6 @@ typedef struct {
 } sav_t;
 int sav_le(sav_t *s);
 int sav_grava(const sav_t *s);
+#include <stdio.h>
+/* O arquivo dos dias do Data n (0..3), aberto para ler e escrever. */
+FILE *dados_abre(int n);

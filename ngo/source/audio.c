@@ -359,59 +359,10 @@ void audio_init(void)
 
     mmInitDefaultMem((mm_addr)buf);
     ok = 1;
-    mmLoadEffect(SND_BOOT_PIKO);
-    mmLoadEffect(SND_BOOT_HDD);
-    mmLoadEffect(SND_BOOT_CAUTION);
-    mmLoadEffect(SND_BOOT_JINGLE);
-    mmLoadEffect(SND_DAY_START);
-    mmLoadEffect(SND_UI_CLICK);
-    mmLoadEffect(SND_UI_SELECT);
-    mmLoadEffect(SND_UI_CONFIRM);
-    mmLoadEffect(SND_UI_CANCEL);
-    mmLoadEffect(SND_UI_ERROR);
-    mmLoadEffect(SND_JINE_RECEIVE);
-    mmLoadEffect(SND_JINE_SEND);
-    mmLoadEffect(SND_NOTIFICATION);
-    mmLoadEffect(SND_STATUS_SHOWDIFF);
-    mmLoadEffect(SND_STATUS_UP);
-    mmLoadEffect(SND_STATUS_DOWN);
-    mmLoadEffect(SND_NADENADE);
-    mmLoadEffect(SND_NADENADE2);
-    mmLoadEffect(SND_SUPERCHAT);
-    mmLoadEffect(SND_TRASH);
-    mmLoadEffect(SND_STREAM_END);
-    mmLoadEffect(SND_RESULT_START);
-    mmLoadEffect(SND_RENEWAL);
-    mmLoadEffect(SND_STRESS_UP1);
-    mmLoadEffect(SND_STRESS_UP2);
-    mmLoadEffect(SND_STRESS_UP3);
-    mmLoadEffect(SND_STRESS_DOWN);
-    mmLoadEffect(SND_ZAZAZA);
-    mmLoadEffect(SND_PIYO);        /* Yusayusa: um por balanco da janela */
-    mmLoadEffect(SND_TETEHEN);     /* ChipGetCover: a janela de ideia nova */
-    mmLoadEffect(SND_PIEN);        /* cada atalho que aparece no Dia 2 */
-    mmLoadEffect(SND_MAIL);        /* o e-mail do aluguel, no Dia 3 */
-    mmLoadEffect(SND_BLUESCREEN);  /* o beep da tela de GAME OVER */
-    mmLoadEffect(SND_HEARTBEAT);   /* o quiz do Ending_Needy */
-    mmLoadEffect(SND_ZUGOZUGO);
-    mmLoadEffect(SND_ZUBASI);
-    mmLoadEffect(SND_BUGO);
-    mmLoadEffect(SND_SEX_ZUBA);
-    mmLoadEffect(SND_SEX_PERO);
-    mmLoadEffect(SND_GAMEPLAY);
-    mmLoadEffect(SND_TAKEPILL1);
-    mmLoadEffect(SND_TAKEPILL2);
-    mmLoadEffect(SND_TAKEPILL3);
-    mmLoadEffect(SND_TAKEPILL4);
-    mmLoadEffect(SND_PILL_SHAKE);
-    mmLoadEffect(SND_POKO);
-    mmLoadEffect(SND_ZUGYAAN);
-    mmLoadEffect(SND_GOSOGOSO);
-    mmLoadEffect(SND_KARI);        /* Ending_Ideon: cada janela que entra */
-    mmLoadEffect(SND_IDEON);       /* Ending_Ideon: o ide_invoke (16 s) */
-    mmLoadEffect(SND_KIRARIN);     /* o superchat numa live que nao le */
-    mmLoadEffect(SND_LINE_CALL);   /* Event_Amecalling: a ligacao por engano */
-    mmLoadEffect(SND_TWEET_LOAD);  /* EndingOmake: cada fanart da pasta */
+    // TODOS os efeitos do banco: a lista escrita a mao esquecia os novos (a
+    // lupa, os resultados da pesquisa, a regua de dias) - e um efeito nao
+    // carregado simplesmente nao toca, sem erro nenhum.
+    for (int i = 0; i < MSL_NSAMPS; i++) mmLoadEffect((mm_word)i);
 }
 
 /* A faixa que esta tocando, para as sondas de teste. Os nomes que chegam aqui
@@ -453,9 +404,22 @@ void bgm_stop(void)
     if (bgm_fh) { fclose(bgm_fh); bgm_fh = NULL; }
 }
 
+/* Os efeitos tocados no quadro corrente: a janela que abre ou fecha troca o
+   clique generico de quem a abriu pelo som do WindowManager. */
+static struct { int id; mm_sfxhand h; } sfx_log[8];
+static int sfx_n = 0;
 void sfx(int id)
 {
-    if (ok) mmEffect((mm_word)id);
+    if (!ok) return;
+    mm_sfxhand h = mmEffect((mm_word)id);
+    if (sfx_n < 8) { sfx_log[sfx_n].id = id; sfx_log[sfx_n].h = h; sfx_n++; }
+}
+void sfx_quadro(void) { sfx_n = 0; }
+void sfx_cala(const int *ids, int n)
+{
+    for (int i = 0; i < sfx_n; i++)
+        for (int k = 0; k < n; k++)
+            if (sfx_log[i].id == ids[k]) { mmEffectCancel(sfx_log[i].h); sfx_log[i].id = -1; }
 }
 
 // O maxmod exige mmStreamUpdate() uma vez por quadro; sem isso o stream

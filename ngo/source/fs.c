@@ -72,3 +72,18 @@ int sav_grava(const sav_t *s)
     fclose(f);
     return ok;
 }
+
+/* Os saves da partida (EventManager.Save): um arquivo por Data, com um bloco
+   de tamanho fixo por dia - o Data{N}_Day{M}.es3 do jogo vira o bloco M-1 de
+   ngo_ds_d{N}.sav. Abre para ler e escrever, criando se nao existir. */
+FILE *dados_abre(int n)
+{
+    const char *base = sav_nome();
+    if (!base || n < 0 || n > 3) return 0;
+    char nome[32];
+    snprintf(nome, sizeof nome, "%s:/ngo_ds_d%d.sav", isDSiMode() ? "sd" : "fat", n);
+    FILE *f = fopen(nome, "r+b");
+    if (!f) f = fopen(nome, "w+b");
+    return f;
+}
+
