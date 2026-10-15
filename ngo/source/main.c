@@ -3271,8 +3271,8 @@ static void bd_bloqueio(uint8_t *d, int quem)
         text_b(d, (256 - textw("Unable to view twits.")) / 2, 110, "Unable to view twits.", C_PANELED);
         return;
     }
-    int n = 0; while (t[n]) n++;
-    tw_str(d, (256 - n * FONT_W) / 2, 74, t, n, C_TEXT);
+    // pelo text_cabe, que traduz (o tw_str nao: saia em ingles nas latinas)
+    text_cabe(d, 8, 74, t, 240, C_TEXT, 1);
     text_cabe(d, 8, 110, "Unable to view twits.", 240, C_PANELED, 1);
 }
 
@@ -3321,6 +3321,12 @@ static void bd_tick(void)
         if (bd_t < jn_espera(fim_bad[bd_f]) && !jn_pula) return;
         bd_t = 0;
         if (bd_f == BD_ANTES) bgm_outra("bgm_eyami.raw");  /* BGM_event_yami */
+        // traduzido, o "goodbye" ja veio junto da fala anterior
+        if (TRAD && bd_f == N_BAD - 1 &&
+            strcmp(tr("Jine_Ending_bad002"), "Jine_Ending_bad002") != 0) {
+            bd_fase = 1; bd_t = 0;
+            return;
+        }
         jn_add(0, JK_BAD, bd_f, 0, 0);
         sfx(SND_JINE_RECEIVE);
         jn_scroll = 0;
@@ -9195,7 +9201,16 @@ static const char *jn_text_en(int r)
         const char *t = TRAD ? tr("JINE_Ending_Sukisuki002") : NULL;
         return (t && strcmp(t, "JINE_Ending_Sukisuki002") != 0) ? t : "I love you";
     }
-    if (jn_kind[r] == JK_BAD)   return fim_bad[jn_txt[r]];
+    if (jn_kind[r] == JK_BAD) {
+        // "and youre just a liar..." e o "goodbye" sao UMA fala no jogo
+        // (Jine_Ending_bad002): traduzida, ela vem inteira daqui, com o adeus
+        // junto - pela frase solta em ingles ela nao casava e saia em ingles
+        if (TRAD && jn_txt[r] == N_BAD - 2) {
+            const char *t = tr("Jine_Ending_bad002");
+            if (strcmp(t, "Jine_Ending_bad002") != 0) return t;
+        }
+        return fim_bad[jn_txt[r]];
+    }
     if (jn_kind[r] == JK_NEEDY) return fim_needy[jn_txt[r]];
     if (jn_kind[r] == JK_WORK)  return fim_work[jn_txt[r]];
     if (jn_kind[r] == JK_WOPC)  return fim_work_op[jn_txt[r]];
@@ -9209,7 +9224,15 @@ static const char *jn_text_en(int r)
     if (jn_kind[r] == JK_SUI)    return fim_sui[jn_txt[r]];
     if (jn_kind[r] == JK_NORM)   return fim_norm[jn_txt[r]];
     if (jn_kind[r] == JK_NOPC)   return fim_norm_op[jn_txt[r]];
-    if (jn_kind[r] == JK_CARTA)  return fim_carta[jn_txt[r]];
+    if (jn_kind[r] == JK_CARTA) {
+        // as cartas na lingua: os paragrafos dela repartidos pelos baloes do
+        // port (tools/cartas_linguas.py) - pela frase em ingles so alguns
+        // casavam, e a carta saia metade traduzida
+        static const char *const CK[N_CARTA] = { "CARTA:0","CARTA:1","CARTA:2","CARTA:3","CARTA:4","CARTA:5","CARTA:6","CARTA:7","CARTA:8","CARTA:9","CARTA:10","CARTA:11","CARTA:12","CARTA:13","CARTA:14","CARTA:15","CARTA:16","CARTA:17","CARTA:18","CARTA:19","CARTA:20","CARTA:21","CARTA:22","CARTA:23","CARTA:24","CARTA:25","CARTA:26","CARTA:27","CARTA:28","CARTA:29","CARTA:30","CARTA:31","CARTA:32","CARTA:33","CARTA:34","CARTA:35","CARTA:36","CARTA:37","CARTA:38","CARTA:39" };
+        if (TRAD) { const char *t = tr(CK[jn_txt[r]]);
+                    if (strcmp(t, CK[jn_txt[r]]) != 0) return t; }
+        return fim_carta[jn_txt[r]];
+    }
     if (jn_kind[r] == JK_GEDAT)  return fim_gedatsu[jn_txt[r]];
     if (jn_kind[r] == JK_YARI)   return fim_yari[jn_txt[r]];
     if (jn_kind[r] == JK_YOPC)   return fim_yari_op[jn_txt[r]];
@@ -9220,7 +9243,13 @@ static const char *jn_text_en(int r)
     if (jn_kind[r] == JK_KBTXT)  return kb_buf;
     if (jn_kind[r] == JK_HAPPY)  return fim_happy[jn_txt[r]];
     if (jn_kind[r] == JK_GRAND)  return fim_grand[jn_txt[r]];
-    if (jn_kind[r] == JK_GINGA)  return ginga_jine[jn_txt[r]];
+    if (jn_kind[r] == JK_GINGA) {
+        // a ultima fala do trem e uma so no jogo (After_netlore004): traduzida
+        // vai inteira no balao 3, e o 4 nem entra (ver o jn_add)
+        if (TRAD && jn_txt[r] == 3) { const char *t = tr("GINGA:3");
+                                      if (strcmp(t, "GINGA:3") != 0) return t; }
+        return ginga_jine[jn_txt[r]];
+    }
     if (jn_kind[r] == JK_WC)     return io_wc[jn_txt[r]];
     if (jn_kind[r] == JK_SURTO)  return surto_jine[jn_txt[r]];
     if (jn_kind[r] == JK_DA)     return da_jine[jn_txt[r]];
@@ -9887,7 +9916,8 @@ static void set_top_pal(const uint16_t *art)
 /* O comentario marcado pelas setas (-1 = nenhum); quando o chat sobe ele
    acompanha a linha, e some quando ela sai da tela. */
 static int live_cur = -1;
-static int lv_dica_x = 0;         /* onde terminou o "pick / delete" (as dicas vao ali) */
+static int lv_dica_x = 0;
+static int lv_vel_vis = 1;        /* o nome da velocidade esta na barra (o Y desenhado vai junto) */         /* onde terminou o "pick / delete" (as dicas vao ali) */
 static void live_feed_push(int idx, int hot)
 {
     if (live_cur >= 0) live_cur--;
@@ -18984,7 +19014,10 @@ static void go_avancar(void)
     // Event_OpenGinga: depois do NightKaiwaSeparator.
     if (gx_conta) {
         gx_conta = 0;
-        for (int i = 0; i < N_GINGA_JINE; i++) jn_add(0, JK_GINGA, i, 0, 0);
+        for (int i = 0; i < N_GINGA_JINE; i++) {
+            if (TRAD && i == 4 && strcmp(tr("GINGA:3"), "GINGA:3") != 0) continue;
+            jn_add(0, JK_GINGA, i, 0, 0);
+        }
         if (n_toast < 4) { toast_chip[n_toast] = 0;
                            toast_txt[n_toast++] = ginga_jine[0];
                            sfx(SND_NOTIFICATION); }
@@ -19996,16 +20029,26 @@ static void draw_live_bottom(void)
     // A barra: a velocidade (o Y desenhado antes) e, depois dela, o que o
     // jogador pode fazer com os comentarios - com as setas, o A e o toque.
     lv_dica_x = 0;
+    lv_vel_vis = 0;
+    int livre = !live_uncontrol[scr_live] && !live_sem_ler && !live_reading;
+    const char *m = live_uncontrol[scr_live] ? "she's not taking comments"
+                  : live_sem_ler ? "we're not reading comments"
+                  : live_reading ? "reading the picked comments"
+                                 : "pick / delete";
     int xb = 4;
     if (scr_live != LIVE_IDEON && !ad_live_on) {   /* Ideon: a velocidade vem travada */
-        xb = 18 + text_cabe(sub_gfx, 18, LB_BAR_Y + 4, SPD_CURTO[live_speed], 84, C_TEXT, 0) + 8;
+        int wv = text_cabe(NULL, 0, 0, SPD_CURTO[live_speed], 84, C_TEXT, 0);
+        int wm = text_cabe(NULL, 0, 0, m, 240, C_TEXT, 0);
+        // O aviso longo (alemao, frances, vietnamita) nao cabe ao lado da
+        // velocidade e passava da tela: ai a barra fica so com ele - o Y
+        // continua trocando a velocidade, so o nome dela sai da barra.
+        if (livre || 18 + wv + 8 + wm <= 252) {
+            text_cabe(sub_gfx, 18, LB_BAR_Y + 4, SPD_CURTO[live_speed], 84, C_TEXT, 0);
+            xb = 18 + wv + 8;
+            lv_vel_vis = 1;
+        }
     }
     if (!ad_live_on) {
-        int livre = !live_uncontrol[scr_live] && !live_sem_ler && !live_reading;
-        const char *m = live_uncontrol[scr_live] ? "she's not taking comments"
-                      : live_sem_ler ? "we're not reading comments"
-                      : live_reading ? "reading the picked comments"
-                                     : "pick / delete";
         int w = text_cabe(sub_gfx, xb, LB_BAR_Y + 4, m,
                           livre ? 256 - xb - 52 : 256 - xb - 4, C_TEXT, 0);
         if (livre) lv_dica_x = xb + w + 3;
@@ -22482,7 +22525,7 @@ static void bt_quadro(void)
     }
     if (state == ST_LIVE && !ad_live_on && !fim_dlg) {
         if (scr_live != LIVE_IDEON) bt_poe(BK_START, lv_skip_x - 34, -1);   /* antes do SKIP */
-        if (scr_live != LIVE_IDEON) bt_poe(BK_Y, 1, LB_BAR_Y);   /* a velocidade */
+        if (scr_live != LIVE_IDEON && lv_vel_vis) bt_poe(BK_Y, 1, LB_BAR_Y);   /* a velocidade */
         if (lv_dica_x) {                                         /* pick / delete */
             bt_poe(BK_DPADV, lv_dica_x, LB_BAR_Y);
             bt_poe(BK_A, lv_dica_x + 16, LB_BAR_Y);
