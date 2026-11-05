@@ -48,5 +48,8 @@ extern const char *const io_dk_tit;
 #define N_IO_CHOU 10
 extern const char *const io_chou[N_IO_CHOU];
 
+/* Os titulos das threads do /st/: d26a, d26b, d27a, d27b, d27c. */
+extern const char *const io_st_tit[5];
+
 /* Os dois poemas em tela cheia do dia 28. */
 extern const char *const io_poema[2];

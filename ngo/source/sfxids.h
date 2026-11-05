@@ -14,6 +14,7 @@
 #define SND_UI_CANCEL        SFX_WINDOW_CLOSE
 #define SND_UI_ERROR         SFX_ERROR
 #define SND_CHIME            SFX_CHIME
+#define SND_PER              SFX_PER
 #define SND_JINE_RECEIVE     SFX_JINE_RECIEVE
 #define SND_JINE_SEND        SFX_JINE_SEND_STAMP
 #define SND_NOTIFICATION     SFX_NSO_NOTIFICATION

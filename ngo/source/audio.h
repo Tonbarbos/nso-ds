@@ -7,6 +7,7 @@ void audio_init(void);
 void bgm_start(const char *file);
 void bgm_stop(void);
 void sfx(int id);
+void audio_vbl(void);           /* do vblank: o relogio do audio */
 void sfx_quadro(void);                 /* zera o registro do quadro */
 void sfx_cala(const int *ids, int n);  /* cala os do quadro com esses ids */
 /* Control Panel: My Music e Sound, 0..100 */

@@ -388,7 +388,10 @@ void bgm_start(const char *file)
 
     mm_stream s;
     s.sampling_rate = BGM_RATE;
-    s.buffer_length = 4096;
+    // 8192 amostras: ~0,37 s de folga. Com 4096 (0,19 s) um quadro pesado (as
+    // 22 janelas do dia 27 redesenhadas a cada fechar) esvaziava o buffer e a
+    // musica estalava - os "toc toc" baixinhos.
+    s.buffer_length = 8192;
     s.callback      = on_stream;
     s.format        = MM_STREAM_8BIT_MONO;
     s.timer         = MM_TIMER0;
@@ -407,11 +410,19 @@ void bgm_stop(void)
 /* Os efeitos tocados no quadro corrente: a janela que abre ou fecha troca o
    clique generico de quem a abriu pelo som do WindowManager. */
 static struct { int id; mm_sfxhand h; } sfx_log[8];
+static volatile unsigned au_vbl = 0;   /* quadros (o main o anda no vblank) */
+void audio_vbl(void) { au_vbl++; }
 static int sfx_n = 0;
 void sfx(int id)
 {
     if (!ok) return;
+    // A campainha nunca toca por cima de outra campainha: o fim do INTERNET
+    // OVERDOSE dispara varias seguidas e elas se empilhavam.
+    static unsigned chime_vbl = 0;
+    static int chime_ja = 0;
+    if (id == SND_CHIME && chime_ja && au_vbl - chime_vbl < 134) return;   /* 2,21 s */
     mm_sfxhand h = mmEffect((mm_word)id);
+    if (id == SND_CHIME) { chime_vbl = au_vbl; chime_ja = 1; }
     if (sfx_n < 8) { sfx_log[sfx_n].id = id; sfx_log[sfx_n].h = h; sfx_n++; }
 }
 void sfx_quadro(void) { sfx_n = 0; }

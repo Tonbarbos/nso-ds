@@ -46,6 +46,7 @@ ngo/source/*.c
 !ngo/source/bank.c
 !ngo/source/blobs.c
 !ngo/source/fs.c
+!ngo/source/efeitos.c
 
 # --- 4. dados empacotados para o cartao --------------------------------------
 ngo/nitrofs/
@@ -82,6 +83,17 @@ desktop.ini
 # A legenda do videoclipe: gerada da letra, que e obra de terceiro.
 ngo/source/letra.c
 ngo/source/letra.h
+# as fotos de perfil do jogo, em pixels: este .h tem dado, nao so medida
+ngo/source/twavg.h
 tools/letra_mv.srt
 # O prototipo do 3D do Do You Love Me?: a estatua saiu da malha do jogo.
 prova3d/
+# A ROM de teste dos efeitos: as bases sao quadros do video do jogo, e a
+# comparacao poe o video do jogo lado a lado. O codigo dela (main.c) vai.
+efeitos/source/bases.c
+efeitos/source/bases.h
+efeitos/comparacao/
+efeitos/nitrofs/
+efeitos/build/
+# saves e estados do melonDS (dados de quem joga)
+*.ml[0-9]
