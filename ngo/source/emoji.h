@@ -10,3 +10,4 @@
 /* os indices no bitmap sao 1..EMOJI_NCOL; 0 e transparente */
 extern const uint8_t emoji_pix[N_EMOJI][EMOJI_B];
 extern const uint16_t emoji_rgb[EMOJI_NCOL];
+extern const uint8_t emoji_gr12[3][12 * 12];   /* maos, paz e brilho, em 12x12 */

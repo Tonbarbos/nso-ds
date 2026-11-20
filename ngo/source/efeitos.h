@@ -87,6 +87,12 @@ void ef_dizzy_tela(int id, uint8_t *dst, const uint8_t *src, float inten, float 
 void ef_weed_quadrados16(uint16_t *dst, const ef_regiao_t *r, int w);
 /* Needy Girl Overdose: o Kyouizon em resolucao cheia pela paleta (dst e pout
    novos; o texto continua legivel) e o Bleeding (so a paleta) */
+extern int ef_ky_borda;   /* as faixas laterais das chamas, em px (0 = sem) */
+/* as faixas a cada quadro, no vblank: _pega logo depois de copiar a imagem do
+   ef_kyouizon_tela para a VRAM; ef_ky_vivo = 0 para parar */
+extern volatile int ef_ky_vivo;
+void ef_ky_faixas_pega(void *top, void *bot);
+void ef_ky_faixas(uint32_t quadro);
 void ef_kyouizon_tela(uint8_t *dst, const uint8_t *src, const uint16_t *pal, uint16_t *pout,
                       int w, uint32_t quadro, const ef_regiao_t *r);
 void ef_bleeding_pal(uint16_t *pout, const uint16_t *pal, int w);

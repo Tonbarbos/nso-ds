@@ -6,8 +6,8 @@
 #define N_GR_LV 9
 #define N_GR_RUIDO 4
 #define N_GR_FOTO 5
-#define GR_FW 184
-#define GR_FH 100
+#define GR_FW 128
+#define GR_FH 70
 typedef struct { uint16_t ini, fim; int8_t foto; const char *txt; } gr_post_t;
 typedef struct { uint8_t post; uint16_t ini, fim; uint8_t icone; const char *txt; } gr_rep_t;
 extern const gr_post_t gr_post[N_GR_POST];

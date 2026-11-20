@@ -97,3 +97,6 @@ efeitos/nitrofs/
 efeitos/build/
 # saves e estados do melonDS (dados de quem joga)
 *.ml[0-9]
+
+# o porori.h traz a paleta tirada dos sprites do jogo (nao e so declaracao)
+ngo/source/porori.h

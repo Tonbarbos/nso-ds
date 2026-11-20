@@ -3,8 +3,8 @@
 /* Happy End World (tools/mknetshut.py). Tempos em quadros de 60 Hz. */
 #define N_NS_ITEM 58
 #define N_NS_EF 24
-#define NS_FW 184
-#define NS_FH 110
+#define NS_FW 128
+#define NS_FH 76
 #define NS_N_FOTO 1
 #define NS_FIM 7200   /* a timeline acaba: o osimai */
 /* icones: 0 icon_cho, 1..5 kusoripu, 6 kusoripu preto, 7 icon_game */

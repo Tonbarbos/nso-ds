@@ -36,7 +36,7 @@ SOURCEDIRS	:= source
 INCLUDEDIRS	:=
 GFXDIRS		:=
 BINDIRS		:=
-AUDIODIRS	:= audio
+AUDIODIRS	:=   # os efeitos: nitrofs/sfx.dat (tools/mksfx_adpcm.py), nao o soundbank
 # List of folders to combine into the root of NitroFS:
 NITROFSDIR	:= nitrofs
 
@@ -153,6 +153,35 @@ CXXFLAGS	+= $(WARNFLAGS) $(INCLUDEFLAGS) $(DEFINES) \
 WL_TSCRIPTS	:= -Wl,-T,specs/ds_arm9_combined.ld
 LDFLAGS		+= $(WL_TSCRIPTS) $(ARCH) $(LIBDIRSFLAGS) -Wl,-Map,$(MAP) $(DEFINES) \
 		   -Wl,--start-group $(LIBS) -Wl,--end-group -specs=$(SPECS)
+
+ifeq ($(LENTA),1)   # TESTE: leitura do cartao lenta como no flashcart (source/lenta.c)
+CFLAGS		+= -DLEITURA_LENTA
+LDFLAGS		+= -Wl,--wrap=fread -Wl,--wrap=fseek
+endif
+
+ifeq ($(FALHA),1)   # TESTE: leituras do cartao que falham de vez em quando (source/lenta.c)
+CFLAGS		+= -DFALHA_LEITURA
+LDFLAGS		+= -Wl,--wrap=fread -Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=fopen -Wl,--wrap=fclose
+endif
+
+ifeq ($(SD7),1)   # TESTE: SD=1 com o DLDI rodando no ARM7
+CFLAGS		+= -DNITRO_PELO_SD -DDLDI_NO_ARM7
+endif
+ifeq ($(IOC),1)   # TESTE: conversas curtas do INTERNET OVERDOSE (main.c, IO_CURTO)
+    CFLAGS += -DIO_CURTO=1
+endif
+ifeq ($(BSP),1)   # TESTE: o A nao pula a transformacao do INTERNET OVERDOSE (main.c)
+    CFLAGS += -DBANK_SEMPULO=1
+endif
+ifneq ($(OTT),)   # TESTE: OT_TESTE pela linha do make (11 Dark Angel, 12 live comum)
+CFLAGS		+= -DOT_TESTE=$(OTT)
+endif
+ifeq ($(GOT),1)   # TESTE: o GAME OVER logo na tela de saves (main.c, GO_TESTE)
+CFLAGS		+= -DGO_TESTE=1
+endif
+ifeq ($(SD),1)   # TESTE: dados pelo cartao SD (fat:/ngo.nds), como no flashcart (source/fs.c)
+CFLAGS		+= -DNITRO_PELO_SD
+endif
 
 # Intermediate build files
 # ------------------------

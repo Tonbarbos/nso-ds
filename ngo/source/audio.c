@@ -185,6 +185,35 @@ static inline int satura(int v)
     return v > 127 ? 127 : (v < -128 ? -128 : v);
 }
 
+/* ShaderAudioFader.MogoMogo: escolhendo um comentario na live (isGensoku), a
+ * musica sai com o tom a 80% (PS_Pitch 0,8; o andamento nao muda) e abafada
+ * (Lowpass_Cutoff 1200 Hz). Camada propria, depois dos efeitos dos remedios e
+ * dos finais: ligar e desligar aqui nao mexe neles. */
+static volatile int mogo_on = 0;
+#define MG_W 1024
+static int8_t mg_hist[MG_W];
+static unsigned mg_w = 0, mg_ph = 0;
+static int mg_bq[4];                            /* x1 x2 y1 y2 */
+#define MG_PS 205                               /* 0,8 em 1/256 */
+/* Lowpass_Cutoff 1200 Hz, Lowpass_Resonance 1 (Q 1): biquad do cookbook, em 1/16384 */
+static const int16_t BQ_MOGO[5] = { 406, 812, 406, -26438, 11679 };
+void audio_mogo(int on) { mogo_on = on ? 1 : 0; }
+static void mogo_block(uint8_t *p, unsigned n)
+{
+    for (unsigned i = 0; i < n; i++) {
+        int x = (int8_t)p[i];
+        mg_hist[mg_w % MG_W] = (int8_t)x;
+        mg_ph = (mg_ph + (unsigned)(MG_W * 256) - (unsigned)(MG_PS - 256)) % (MG_W * 256);
+        unsigned d1 = mg_ph >> 8, d2 = (d1 + MG_W / 2) % MG_W;
+        int a = (int)mg_hist[(mg_w - d1 + MG_W) % MG_W];
+        int b = (int)mg_hist[(mg_w - d2 + MG_W) % MG_W];
+        int g1 = d1 < MG_W / 2 ? d1 : MG_W - d1;
+        x = (a * g1 + b * (MG_W / 2 - g1)) / (MG_W / 2);
+        mg_w++;
+        p[i] = (uint8_t)(int8_t)satura(bq(BQ_MOGO, mg_bq, x << 6) >> 6);
+    }
+}
+
 /* Tudo menos a velocidade, que mexe na leitura do anel. */
 static void fx_block(uint8_t *p, unsigned n)
 {
@@ -228,7 +257,7 @@ static void fx_block(uint8_t *p, unsigned n)
 
 // O My Music do Control Panel: a musica sai por aqui, entao o volume dela e
 // uma conta na saida (PCM de 8 bits com sinal).
-static volatile int vol_bgm = 100;
+static volatile int vol_bgm = 100; static volatile int vol_se = 100;   /* os efeitos (sfx) */
 static void vol_block(uint8_t *out, mm_word len)
 {
     if (vol_bgm >= 100) return;
@@ -240,7 +269,7 @@ static void vol_block(uint8_t *out, mm_word len)
 void audio_vol(int bgm, int se)
 {
     vol_bgm = bgm;
-    if (ok) mmSetEffectsVolume((mm_word)(se * 1024 / 100));
+    vol_se = se;   /* os efeitos tocam pelo libnds: o volume vai em cada um */
 }
 
 static mm_word on_stream(mm_word len, mm_addr dest, mm_stream_formats fmt)
@@ -267,6 +296,7 @@ static mm_word on_stream(mm_word len, mm_addr dest, mm_stream_formats fmt)
             memset(out, 0, len);
         }
         fx_block(out, len);
+        if (mogo_on) mogo_block(out, len);
         if (bgm_warp) warp_block(out, len);
         if (bgm_band) band_block(out, len);
         vol_block(out, len);
@@ -287,6 +317,7 @@ static mm_word on_stream(mm_word len, mm_addr dest, mm_stream_formats fmt)
     // guarda quase 3 s de musica, entao estragar os bytes na hora de ler do
     // cartao so chegava no alto-falante tres segundos depois do glitch visual.
     if (fx_on) fx_block(out, len);
+    if (mogo_on) mogo_block(out, len);
     if (bgm_warp) warp_block(out, len);
     if (bgm_band) band_block(out, len);
     vol_block(out, len);
@@ -310,6 +341,10 @@ static void bgm_feed(void)
         unsigned n = RING_SZ - off;
         if (n > free_sp) n = free_sp;
         size_t got = fread(ring + off, 1, n, bgm_fh);
+        if (got == 0 && !feof(bgm_fh)) {      // erro do cartao (DS Pico), nao o fim:
+            clearerr(bgm_fh); fs_repetidas++;  // tenta no proximo quadro, sem
+            return;                            // recomecar a musica do zero
+        }
         if (got == 0) {                       // fim da faixa: volta ao inicio
             if (fseek(bgm_fh, 0, SEEK_SET) != 0) return;
             got = fread(ring + off, 1, n, bgm_fh);
@@ -331,6 +366,10 @@ static void bgm_feed(void)
 // Quanto o soundbank pesa e se ele coube. Sem isto, ficar sem som e uma falha
 // silenciosa: o audio_init so retorna e nada avisa.
 long snd_bytes = 0;
+/* Cada efeito: onde comeca no sfx.dat (na RAM), quantos bytes e a taxa. Tocam
+   pelo som do libnds (soundPlaySample): o maxmod daqui mistura por software e
+   nao toca ADPCM - com mmEffectEx os efeitos ficavam mudos. */
+static struct { const uint8_t *p; uint32_t n; uint16_t hz; } amostra[SFX_N];
 int  audio_ok(void) { return ok; }
 long audio_bytes(void) { return snd_bytes; }
 
@@ -343,26 +382,43 @@ void audio_init(void)
     // montagem devolve ENODEV, o que fazia o soundbank nunca ser lido.
     if (!fs_mount()) return;
 
-    FILE *f = fopen("soundbank.bin", "rb");
+    // Os efeitos em ADPCM (tools/mksfx_adpcm.py, 2026-11-08): o soundbank de
+    // 8 bits ocupava 1,28 MB dos ~1,53 MB de heap e o japones nao cabia (o
+    // remedio sem animacao e o Data abort no DS Lite). O ADPCM e metade disso
+    // e o hardware de som toca direto. O maxmod so recebe um banco vazio.
+    FILE *f = fopen("sfx.dat", "rb");
     if (!f) return;
-    fseek(f, 0, SEEK_END);
-    long n = ftell(f);
-    fseek(f, 0, SEEK_SET);
+    long n = fs_tam(f);
     snd_bytes = n;                 /* para o diagnostico na tela */
-    void *buf = malloc((size_t)n);
+    void *buf = n > 8 ? malloc((size_t)n) : NULL;
     if (!buf) { fclose(f); return; }
-    fread(buf, 1, (size_t)n, f);
+    // Um soundbank lido pela metade (DS Pico) tem ponteiros de lixo para o
+    // maxmod: melhor ficar sem som que cair.
+    if (n <= 0 || !fs_le(f, 0, buf, (size_t)n)) { free(buf); fclose(f); return; }
     // O ARM7 toca direto desta RAM: o fim do que foi lido nao pode ficar so
     // no cache do ARM9 (ver tools/patch_dma_cache.py).
     DC_FlushAll();
     fclose(f);
 
-    mmInitDefaultMem((mm_addr)buf);
+    const uint8_t *d = (const uint8_t *)buf;
+    uint32_t cnt = d[4] | (d[5] << 8) | (d[6] << 16) | ((uint32_t)d[7] << 24);
+    if (d[0] != 'S' || d[1] != 'F' || d[2] != 'X' || d[3] != 'A' || cnt != SFX_N ||
+        8 + 12 * cnt > (uint32_t)n) { free(buf); return; }   /* sfx.dat de outra versao */
+    for (uint32_t i = 0; i < cnt; i++) {
+        const uint32_t *e = (const uint32_t *)(d + 8 + 12 * i);
+        if (e[0] + e[1] * 4 > (uint32_t)n) { free(buf); return; }
+        amostra[i].p  = d + e[0];
+        amostra[i].n  = e[1] * 4;            /* bytes, com o cabecalho ADPCM */
+        amostra[i].hz = (uint16_t)e[2];
+    }
+    DC_FlushAll();   /* o ARM7 le a tabela e os dados direto da RAM: nada so no cache */
+    static const uint32_t banco_vazio[4] = { 0 };   /* 0 amostras, 0 musicas */
+    mmInitDefaultMem((mm_addr)banco_vazio);
+    // O maxmod mexe nos 16 canais e calava o efeito que o libnds punha num
+    // canal "livre" para ele: os canais 8..15 ficam so para os efeitos.
+    mmLockChannels(0xFF00);
+    soundEnable();
     ok = 1;
-    // TODOS os efeitos do banco: a lista escrita a mao esquecia os novos (a
-    // lupa, os resultados da pesquisa, a regua de dias) - e um efeito nao
-    // carregado simplesmente nao toca, sem erro nenhum.
-    for (int i = 0; i < MSL_NSAMPS; i++) mmLoadEffect((mm_word)i);
 }
 
 /* A faixa que esta tocando, para as sondas de teste. Os nomes que chegam aqui
@@ -409,10 +465,11 @@ void bgm_stop(void)
 
 /* Os efeitos tocados no quadro corrente: a janela que abre ou fecha troca o
    clique generico de quem a abriu pelo som do WindowManager. */
-static struct { int id; mm_sfxhand h; } sfx_log[8];
+static struct { int id; int h; } sfx_log[8];
 static volatile unsigned au_vbl = 0;   /* quadros (o main o anda no vblank) */
 void audio_vbl(void) { au_vbl++; }
 static int sfx_n = 0;
+static int sfx_pct = 100;   /* sfx_vol: as teclas tocam mais baixo */
 void sfx(int id)
 {
     if (!ok) return;
@@ -421,22 +478,38 @@ void sfx(int id)
     static unsigned chime_vbl = 0;
     static int chime_ja = 0;
     if (id == SND_CHIME && chime_ja && au_vbl - chime_vbl < 134) return;   /* 2,21 s */
-    mm_sfxhand h = mmEffect((mm_word)id);
+    if (id < 0 || id >= SFX_N) return;
+    // O canal: o primeiro dos 8 que ja terminou o que tocava (a duracao e
+    // conhecida: 2 amostras por byte); sem nenhum livre, o mais antigo.
+    static unsigned fim_vbl[8], ini_vbl[8];
+    int c = -1;
+    for (int k = 0; k < 8; k++)
+        if ((int)(au_vbl - fim_vbl[k]) >= 0) { c = k; break; }
+    if (c < 0) {
+        c = 0;
+        for (int k = 1; k < 8; k++) if ((int)(ini_vbl[k] - ini_vbl[c]) < 0) c = k;
+    }
+    ini_vbl[c] = au_vbl;
+    fim_vbl[c] = au_vbl + 1 + (unsigned)((uint64_t)amostra[id].n * 2 * 60 / amostra[id].hz);
+    int h = soundPlaySampleChannel(8 + c, amostra[id].p, SoundFormat_ADPCM, amostra[id].n,
+                                   amostra[id].hz, (u8)(127 * vol_se / 100 * sfx_pct / 100), 64, false, 0);
     if (id == SND_CHIME) { chime_vbl = au_vbl; chime_ja = 1; }
     if (sfx_n < 8) { sfx_log[sfx_n].id = id; sfx_log[sfx_n].h = h; sfx_n++; }
 }
+void sfx_vol(int id, int pct) { sfx_pct = pct; sfx(id); sfx_pct = 100; }
 void sfx_quadro(void) { sfx_n = 0; }
 void sfx_cala(const int *ids, int n)
 {
     for (int i = 0; i < sfx_n; i++)
         for (int k = 0; k < n; k++)
-            if (sfx_log[i].id == ids[k]) { mmEffectCancel(sfx_log[i].h); sfx_log[i].id = -1; }
+            if (sfx_log[i].id == ids[k]) { soundKill(sfx_log[i].h); sfx_log[i].id = -1; }
 }
 
 // O maxmod exige mmStreamUpdate() uma vez por quadro; sem isso o stream
 // nao avanca e a ROM trava logo depois do mmStreamOpen.
 void audio_frame(void)
 {
+    fs_diag_amostra();   // a menor memoria livre, para o ngo_diag.txt
     if (!ok || !playing) return;
     bgm_feed();          // le do cartao aqui, fora da interrupcao
     mmStreamUpdate();

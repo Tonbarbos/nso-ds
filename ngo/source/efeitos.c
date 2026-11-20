@@ -1997,8 +1997,18 @@ void ef_weed_quadrados16(uint16_t *dst, const ef_regiao_t *r, int w)
    sao mais NF cores. Com as cores que a tela usa (u), L = 255 / (u + NF).
    -------------------------------------------------------------------------- */
 #define KY_NF 8
+#define KY_NT (KY_NF + 1)                 /* as chamas e o preto das faixas */
 static const uint8_t KY_BAYER[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
+/* As faixas laterais (px de cada lado; 0 = sem faixa). No original as chamas da
+   Photopsia moram nos paineis, fora da janela do jogo: a coluna do DS e so o meio da
+   tela e elas quase nunca chegavam nela. A faixa mostra o trecho |x| de 0,375 a 0,5
+   (o painel) sobre preto, e entra em pontilhado 4x4 enquanto o peso sobe. */
+int ef_ky_borda = 0;
+#define KY_BORDA_W 300                    /* peso (quadros) ate a faixa fechar */
 static uint8_t ky_map[5][256];            /* nivel da vinheta x cor da tela -> indice novo */
+/* O que o ef_ky_faixas precisa saber da imagem: a recem-montada e a que esta na tela */
+typedef struct { uint8_t u, ke; } ky_faixa_t;
+static ky_faixa_t ky_novo[2], ky_tela[2];
 
 /* a vinheta multiplica as cores EM GAMA (o jogo trabalha em gama: medido no
    video, a conta em cor linear nao bate) */
@@ -2062,7 +2072,7 @@ void ef_kyouizon_tela(uint8_t *dst, const uint8_t *src, const uint16_t *pal, uin
         }
         perto[0] = 0;
     }
-    int L = 255 / (u + KY_NF);
+    int L = 255 / (u + KY_NT);
     if (L > 5) L = 5;
     if (L < 1) L = 1;
     /* a paleta: ColorBoost e entao a vinheta de cada faixa (0 = so a cor da
@@ -2092,7 +2102,8 @@ void ef_kyouizon_tela(uint8_t *dst, const uint8_t *src, const uint16_t *pal, uin
     for (int l = 0; l < L; l++) {
         int f = L > 1 ? (int)((fmin + (1 - fmin) * l / (L - 1)) * 256) : 256;
         int fr = vr + (256 - vr) * f / 256, fg = vg + (256 - vg) * f / 256, fb = vb + (256 - vb) * f / 256;
-        int base = 1 + l * (u + KY_NF);
+        int base = 1 + l * (u + KY_NT);
+        pout[base + u + KY_NF] = 0x8000;        /* o preto da faixa */
         for (int j = 0; j < u; j++) {
             uint16_t c = cb_cor(pal[lista[j]], dh, dv);
             pout[base + j] = ky_mulg(c, fr, fg, fb);
@@ -2106,7 +2117,14 @@ void ef_kyouizon_tela(uint8_t *dst, const uint8_t *src, const uint16_t *pal, uin
         ky_map[l][0] = 0;
         for (int i = 1; i < 256; i++) if (conta[i] && perto[i] != i) ky_map[l][i] = ky_map[l][perto[i]];
     }
-    for (int i = 1 + L * (u + KY_NF); i < 256; i++) pout[i] = pal[i];
+    for (int i = 1 + L * (u + KY_NT); i < 256; i++) pout[i] = pal[i];
+    const int borda = ef_ky_borda;
+    int ke = w * 16 / KY_BORDA_W;
+    if (ke > 16) ke = 16;
+    {   /* para o ef_ky_faixas, valendo quando esta imagem for para a tela */
+        int id = r->v0 > 0.25f;
+        ky_novo[id].u = (uint8_t)u; ky_novo[id].ke = (uint8_t)ke;
+    }
     /* a vinheta: d = |uv - c| x 1,29 w, d.x x aspecto; f = (1 - d.d)^5 */
     static int32_t dx2[256];
     static float aspecto = 1920.0f / 1080.0f;
@@ -2153,6 +2171,24 @@ void ef_kyouizon_tela(uint8_t *dst, const uint8_t *src, const uint16_t *pal, uin
             if (D > 1024) D = 1024;
             int l = (lev16[D] + bay[x & 3]) >> 4;
             if (l > L - 1) l = L - 1;
+            int faixa_x = -1;                                  /* 0 = junto da conversa */
+            if (x < borda) faixa_x = borda - 1 - x;
+            else if (x >= 256 - borda) faixa_x = x - (256 - borda);
+            if (faixa_x >= 0 && bay[x & 3] < ke) {
+                // em celulas, como a Photopsia: 8,6 colunas no painel inteiro
+                int cel = faixa_x * 9 / borda;
+                int ab = (int)((0.375f + 0.125f * (cel + 0.5f) / 9) * 512);
+                int dib = ab - nb[x >= 128] + 512;
+                uint8_t cor = (uint8_t)(1 + l * (u + KY_NT) + u + KY_NF);
+                if (dib > 512 + 100 && dib < 1024) {
+                    int k = ((dib - 512) - 102) * KY_NF / 154;
+                    if (k < 0) k = 0;
+                    if (k >= KY_NF) k = KY_NF - 1;
+                    cor = (uint8_t)(1 + l * (u + KY_NT) + u + k);
+                }
+                dl[x] = cor;
+                continue;
+            }
             int di = ax[x] - nb[lado[x]] + 512;
             if (di > 512 + 100 && di < 1024) {
                 int m = ph_lut[di][3] * phw >> 8;              /* 0..255 */
@@ -2160,11 +2196,117 @@ void ef_kyouizon_tela(uint8_t *dst, const uint8_t *src, const uint16_t *pal, uin
                     int k = ((di - 512) - 102) * KY_NF / 154;
                     if (k < 0) k = 0;
                     if (k >= KY_NF) k = KY_NF - 1;
-                    dl[x] = (uint8_t)(1 + l * (u + KY_NF) + u + k);
+                    dl[x] = (uint8_t)(1 + l * (u + KY_NT) + u + k);
                     continue;
                 }
             }
             dl[x] = ky_map[l][sl[x]];
+        }
+    }
+}
+
+/* As faixas a cada quadro, como no original (56 mudancas/s medidas no video). O
+   ef_kyouizon_tela leva 6 quadros por imagem, entao as chamas das faixas nao podem
+   depender dele: isto roda no vblank e reescreve so as colunas das faixas, direto na
+   VRAM. A mesma conta do ef_kyouizon_tela, em inteiros (sem float nem divisao aqui).
+   O nivel da vinheta de cada ponto vem do indice que ja esta la. */
+volatile int ef_ky_vivo = 0;
+static uint16_t *ky_vram[2];
+static uint16_t ky_inv[2];                /* 65536 / (u + KY_NT) */
+static int16_t ky_ab[9];                  /* |x| da celula, /512 */
+static uint8_t ky_cel[32];                /* distancia da conversa -> celula */
+static int ky_lb;                         /* a largura da faixa, par */
+
+void ef_ky_faixas_pega(void *top, void *bot)
+{
+    ky_vram[0] = top; ky_vram[1] = bot;
+    ky_lb = ef_ky_borda & ~1;
+    if (ky_lb > 32) ky_lb = 32;
+    if (ky_lb <= 0) { ef_ky_vivo = 0; return; }
+    for (int i = 0; i < 2; i++) {
+        ky_tela[i] = ky_novo[i];
+        ky_inv[i] = (uint16_t)(65536 / (ky_tela[i].u + KY_NT) + 1);
+    }
+    for (int c = 0; c < 9; c++) ky_ab[c] = (int16_t)((0.375f + 0.125f * (c + 0.5f) / 9) * 512);
+    for (int i = 0; i < ky_lb; i++) ky_cel[i] = (uint8_t)(i * 9 / ky_lb);
+    ef_ky_vivo = 1;
+}
+
+/* o ph_ruido em inteiros: y em 16.16, volta em /32768 */
+ITCM_CODE ARM_CODE __attribute__((noinline)) static int ky_ruido_i(int lado, int32_t y)
+{
+    int j = y >> 16, g[2];
+    int32_t f = y & 0xFFFF;
+    for (int i = 0; i < 2; i++) {
+        uint32_t x = (uint32_t)(j + i) * 73856093U ^ (uint32_t)(lado + 7) * 19349663U;
+        x ^= x >> 16; x *= 0x7feb352dU; x ^= x >> 15; x *= 0x846ca68bU; x ^= x >> 16;
+        g[i] = (int)(x & 0xFFFF) - 32768;
+    }
+    int32_t q = f >> 4;                                  /* /4096 */
+    int32_t c = (q * 6) - (15 << 12);                    /* 6f - 15 */
+    c = ((q * c) >> 12) + (10 << 12);                    /* f (6f - 15) + 10 */
+    int32_t fd = (((((q * q) >> 12) * q) >> 12) * c) >> 12;
+    int32_t a = (g[0] * f) >> 16, b = (g[1] * (f - 65536)) >> 16;
+    return a + (((b - a) * fd) >> 12);
+}
+
+ITCM_CODE ARM_CODE void ef_ky_faixas(uint32_t quadro)
+{
+    if (!ef_ky_vivo) return;
+    const int lb = ky_lb;
+    uint32_t qh = quadro * 2654435761U; qh ^= qh >> 15;
+    int32_t r100 = (int32_t)(qh & 0xFFFF) * 100;         /* rnd x 100, em 16.16 */
+    uint8_t off[2][9];
+    int fx_ant = -1;
+    for (int id = 0; id < 2; id++) {
+        // Uma tela por vblank, alternando: as duas juntas, com a faixa larga,
+        // tomavam quase o quadro inteiro dentro da interrupcao e o laco do jogo
+        // parava de rodar - no teclado do dia 30 nenhuma tecla nem toque
+        // respondia mais (a tela continuava animando). Cada tela fica a 30 Hz.
+        if ((int)(quadro & 1) != id) continue;
+        const int ke = ky_tela[id].ke;
+        if (ke <= 0) continue;
+        const int u = ky_tela[id].u, S = u + KY_NT, inv = ky_inv[id];
+        uint16_t *vr = ky_vram[id];
+        fx_ant = -1;
+        for (int y = 0; y < 192; y++) {
+            int gy = y + id * 192;
+            int fx = ((2 * gy + 1) * 3291) >> 16;            /* (gy + 0,5) / 384 x 38,57 */
+            if (fx != fx_ant) {
+                fx_ant = fx;
+                int32_t yc = (2 * fx + 1) * 850 - 32768;     /* (fx + 0,5) / 38,57 - 0,5 */
+                int32_t yq = 5 * (r100 + yc);
+                for (int sd = 0; sd < 2; sd++) {
+                    int nb = (205 * (ky_ruido_i(sd, yq) + 16384)) >> 15;
+                    for (int c = 0; c < 9; c++) {
+                        int dib = ky_ab[c] - nb + 512;
+                        int o = u + KY_NF;                   /* o preto */
+                        if (dib > 612 && dib < 1024) {
+                            int k = ((dib - 614) * 3405) >> 16;   /* x KY_NF / 154 */
+                            if (k < 0) k = 0;
+                            if (k >= KY_NF) k = KY_NF - 1;
+                            o = u + k;
+                        }
+                        off[sd][c] = (uint8_t)o;
+                    }
+                }
+            }
+            const uint8_t *bay = KY_BAYER[y & 3];
+            uint16_t *l = vr + y * 128;
+            for (int sd = 0; sd < 2; sd++) {
+                int x0 = sd ? 256 - lb : 0;
+                const uint8_t *of = off[sd];
+                for (int i = 0; i < lb; i += 2) {
+                    int x = x0 + i;
+                    /* i e a distancia da borda de dentro: a esquerda ela conta ao contrario */
+                    int c0 = ky_cel[sd ? i : lb - 1 - i], c1 = ky_cel[sd ? i + 1 : lb - 2 - i];
+                    uint32_t v = l[x >> 1];
+                    uint32_t a = v & 255, b = v >> 8;
+                    if (a && bay[x & 3] < ke) a = 1 + (((a - 1) * inv) >> 16) * S + of[c0];
+                    if (b && bay[(x + 1) & 3] < ke) b = 1 + (((b - 1) * inv) >> 16) * S + of[c1];
+                    l[x >> 1] = (uint16_t)(a | (b << 8));
+                }
+            }
         }
     }
 }

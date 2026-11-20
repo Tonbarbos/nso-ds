@@ -1,5 +1,4 @@
 #pragma once
-#include "soundbank.h"
 #include "sfxids.h"
 
 
@@ -7,6 +6,7 @@ void audio_init(void);
 void bgm_start(const char *file);
 void bgm_stop(void);
 void sfx(int id);
+void sfx_vol(int id, int pct);       /* sfx em pct% do volume (as teclas) */
 void audio_vbl(void);           /* do vblank: o relogio do audio */
 void sfx_quadro(void);                 /* zera o registro do quadro */
 void sfx_cala(const int *ids, int n);  /* cala os do quadro com esses ids */
@@ -24,6 +24,7 @@ extern const char *bgm_atual;
    (0 = desligado). Chamado a cada quadro por quem anima o efeito. */
 /* O espaco da linha de atraso do eco: emprestado, nunca da heap. */
 void audio_fx_mem(void *buf, int bytes);
+void audio_mogo(int on);   /* MogoMogo: escolhendo comentario na live (tom 0,8 + abafado) */
 void audio_fx(int vel, int ps, int dist, int eco_ms, int eco_fb, int eco_dry,
               int eco_wet, int hp_hz);   /* a faixa no ar, para as sondas de teste */
 int  audio_ok(void);

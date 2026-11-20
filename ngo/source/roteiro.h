@@ -15,8 +15,8 @@
 #define RP_MAILTXT  11  /* a janela com o texto do e-mail */
 #define RP_JINEABRE 12  /* a conversa abre sozinha embaixo */
 #define RP_SEP      13  /* separador na conversa; a = qual */
-#define N_ROTEIRO   78
-#define ROT_DIA3    67   /* onde comeca o e-mail do aluguel */
+#define N_ROTEIRO   76
+#define ROT_DIA3    65   /* onde comeca o e-mail do aluguel */
 #define N_ROT_FALA  49
 #define N_ROT_STATUS 1
 typedef struct { uint8_t kind; int16_t a; int16_t b; } rpasso_t;

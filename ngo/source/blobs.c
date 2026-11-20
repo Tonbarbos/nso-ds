@@ -45,32 +45,35 @@ static int tw_slot2(int i, int g)
     if (i < 0 || i >= N_TWIMG) return -1;
     for (int s = 0; s < TW_SLOTS; s++)
         if (tw_qual[s] == i * 2 + g) return s;
+    // A foto que falhou nao e pedida de novo a cada quadro: abrir o arquivo no
+    // cartao do DS Pico custa caro, e a janela ficava segundos na rodinha
+    // (DS Lite, 2026-11-07). Volta a tentar depois de ~20 pedidos.
+    static int falhou = -1, espera = 0;
+    if (falhou == i * 2 + g && espera > 0) { espera--; return -1; }
 
     // O arquivo abre e FECHA a cada leitura. Deixa-lo aberto somava um quinto
     // descritor sobre o cartao - bank.dat, live.dat, a BGM e o animbase.dat ja
     // estavam abertos - e a janela do Tweeter travava na rodinha ao abrir.
     FILE *f = fs_mount() ? fopen("twimg.dat", "rb") : NULL;
-    if (!f) return -1;
+    if (!f) { falhou = i * 2 + g; espera = 20; return -1; }
 
     int s = tw_prox;
     tw_prox = (tw_prox + 1) % TW_SLOTS;
     tw_qual[s] = -1;              /* leitura pela metade nao vale como cache */
     int ok;
     if (!g) {
-        ok = fseek(f, TW_HDR + (long)i * TW_REC, SEEK_SET) == 0 &&
-             fread(tw_pix[s], 1, TW_IMG_SZ, f) == TW_IMG_SZ &&
-             fread(tw_pal[s], 2, TW_PICN, f) == TW_PICN;
+        ok = fs_le(f, TW_HDR + (long)i * TW_REC, tw_pix[s], TW_IMG_SZ) &&
+             fs_le(f, TW_HDR + (long)i * TW_REC + TW_IMG_SZ, tw_pal[s], TW_PICN * 2);
         fclose(f);
     } else {
-        ok = fseek(f, TW_HDR + (long)i * TW_REC + TW_IMG_SZ, SEEK_SET) == 0 &&
-             fread(tw_pal[s], 2, TW_PICN, f) == TW_PICN;
+        ok = fs_le(f, TW_HDR + (long)i * TW_REC + TW_IMG_SZ, tw_pal[s], TW_PICN * 2);
         fclose(f);
         FILE *fg = ok && fs_mount() ? fopen("twimg_g.dat", "rb") : NULL;
-        ok = fg && fseek(fg, TW_HDR + (long)i * TWG_SZ, SEEK_SET) == 0 &&
-             fread(tw_pix[s], 1, TWG_SZ, fg) == TWG_SZ;
+        ok = fg && fs_le(fg, TW_HDR + (long)i * TWG_SZ, tw_pix[s], TWG_SZ);
         if (fg) fclose(fg);
     }
-    if (!ok) return -1;
+    if (!ok) { falhou = i * 2 + g; espera = 20; return -1; }
+    falhou = -1;
     tw_qual[s] = i * 2 + g;
     return s;
 }
@@ -89,15 +92,17 @@ static const uint16_t *tw_pal_de(int i)
         if (tw_qual[s] >= 0 && tw_qual[s] / 2 == i) return tw_pal[s];
     for (int s = 0; s < TW_SLOTS; s++)
         if (tw_pal_qual[s] == i) return tw_pal_so[s];
+    static int falhou = -1, espera = 0;      /* como no tw_slot2: nao insiste a cada quadro */
+    if (falhou == i && espera > 0) { espera--; return NULL; }
     FILE *f = fs_mount() ? fopen("twimg.dat", "rb") : NULL;
-    if (!f) return NULL;
+    if (!f) { falhou = i; espera = 20; return NULL; }
     int s = tw_pal_prox;
     tw_pal_prox = (tw_pal_prox + 1) % TW_SLOTS;
     tw_pal_qual[s] = -1;
-    int ok = fseek(f, TW_HDR + (long)i * TW_REC + TW_IMG_SZ, SEEK_SET) == 0 &&
-             fread(tw_pal_so[s], 2, TW_PICN, f) == TW_PICN;
+    int ok = fs_le(f, TW_HDR + (long)i * TW_REC + TW_IMG_SZ, tw_pal_so[s], TW_PICN * 2);
     fclose(f);
-    if (!ok) return NULL;
+    if (!ok) { falhou = i; espera = 20; return NULL; }
+    falhou = -1;
     tw_pal_qual[s] = i;
     return tw_pal_so[s];
 }
@@ -270,13 +275,31 @@ static uint16_t *pv_pal_dst = 0;   /* onde a paleta do trecho corrente e posta *
 static int pv_pal_novo = 0;
 static int pv_fps = 0;             /* quadros por segundo, do cabecalho */
 
+/* Enche o buffer do fluxo. No DS Pico uma leitura pode falhar no meio: o
+   fluxo e delta+RLE, entao um pedaco perdido virava chuvisco ate o proximo
+   trecho (visto no videoclipe, no DS Lite). A posicao e acompanhada aqui e a
+   leitura que falhou e repetida do mesmo ponto. */
+static long pv_pos = 0;
+static int pv_enche(void)
+{
+    int n = 0;
+    for (int t = 0; t < 3; t++) {
+        if (t) { fs_repetidas++; clearerr(pv_f); }
+        if (t && fseek(pv_f, pv_pos, SEEK_SET) != 0) continue;
+        n = (int)fread(pv_io, 1, PV_BUF, pv_f);
+        if (n > 0 || feof(pv_f)) break;
+    }
+    if (n <= 0 && !feof(pv_f)) fs_falhas++;
+    if (n > 0) pv_pos += n;
+    pv_io_n = n; pv_io_i = 0;
+    return n;
+}
+
 static int pv_byte(void)
 {
     if (pv_io_i >= pv_io_n) {
         if (!pv_f) return -1;
-        pv_io_n = (int)fread(pv_io, 1, PV_BUF, pv_f);
-        pv_io_i = 0;
-        if (pv_io_n <= 0) return -1;
+        if (pv_enche() <= 0) return -1;
     }
     return pv_io[pv_io_i++];
 }
@@ -287,9 +310,7 @@ static int pv_le(uint8_t *d, int n)
     while (feito < n) {
         if (pv_io_i >= pv_io_n) {
             if (!pv_f) return feito;
-            pv_io_n = (int)fread(pv_io, 1, PV_BUF, pv_f);
-            pv_io_i = 0;
-            if (pv_io_n <= 0) return feito;
+            if (pv_enche() <= 0) return feito;
         }
         int q = pv_io_n - pv_io_i;
         if (q > n - feito) q = n - feito;
@@ -313,15 +334,15 @@ void psy_vid_fecha(void)
 static int pv_trecho(int tr, uint16_t *pal)
 {
     if (!pv_f) return 0;
-    if (fseek(pv_f, 12 + (long)tr * 12, SEEK_SET) != 0) return 0;
     uint8_t e[12];
-    if (fread(e, 1, 12, pv_f) != 12) return 0;
+    if (!fs_le(pv_f, 12 + (long)tr * 12, e, 12)) return 0;
     long off = (long)(e[0] | (e[1]<<8) | (e[2]<<16) | ((long)e[3]<<24));
     int nq  = e[8] | (e[9] << 8);
     int nc  = e[10] | (e[11] << 8);
     if (nc > 256) nc = 256;
     if (fseek(pv_f, off, SEEK_SET) != 0) return 0;
-    if (pal && fread(pal, 2, nc, pv_f) != (size_t)nc) return 0;
+    if (pal && !fs_le(pv_f, off, pal, (size_t)nc * 2)) return 0;
+    pv_pos = ftell(pv_f);
     pv_n = nq; pv_i = 0;
     pv_io_n = pv_io_i = 0;
     memset(pv_cur, 0, sizeof pv_cur);
@@ -475,8 +496,7 @@ const uint8_t *anim_base(int i)
 
     FILE *f = fs_mount() ? fopen("animbase.dat", "rb") : NULL;
     if (!f) return ab_pix[s];
-    if (fseek(f, AB_HDR + (long)i * AB_SZ, SEEK_SET) == 0 &&
-        fread(ab_pix[s], 1, AB_SZ, f) == AB_SZ)
+    if (fs_le(f, AB_HDR + (long)i * AB_SZ, ab_pix[s], AB_SZ))
         ab_qual[s] = i;
     fclose(f);
     return ab_pix[s];
@@ -490,23 +510,28 @@ const uint8_t *anim_base(int i)
 static uint8_t *ar_buf;
 static int ar_qual = -1;
 
-static int ar_falhou = -1;        /* o humor raro que nao coube: nao insiste */
+/* O humor raro que falhou nao e lido de novo a cada quadro - mas volta a
+   tentar depois de ~1 s (DS Lite real, 2026-11-08: o remedio ficava sem
+   animacao a partida inteira depois de UMA leitura que falhou no DS Pico). */
+static int ar_falhou = -1, ar_espera = 0;
+unsigned ar_falhas;               /* diagnostico */
 static const uint8_t *anim_rara(int r)
 {
     if (r == ar_qual && ar_buf) return ar_buf;
-    if (r == ar_falhou) return NULL;
+    if (r == ar_falhou && ar_espera > 0) { ar_espera--; return NULL; }
     free(ar_buf); ar_buf = NULL; ar_qual = -1;
     FILE *f = fs_mount() ? fopen("animrara.dat", "rb") : NULL;
-    if (!f) return NULL;
     uint32_t e[2];
-    if (fseek(f, 8 + (long)r * 8, SEEK_SET) == 0 && fread(e, 4, 2, f) == 2) {
-        ar_buf = (uint8_t *)malloc(e[1] ? e[1] : 4);
-        if (ar_buf && fseek(f, (long)e[0], SEEK_SET) == 0 &&
-            fread(ar_buf, 1, e[1], f) == e[1]) {
+    long tam = f ? fs_tam(f) : -1;
+    if (f && tam > 0 && fs_le(f, 8 + (long)r * 8, e, 8) &&
+        e[1] > 0 && e[1] <= 256 * 1024 && (uint64_t)e[0] + e[1] <= (uint64_t)tam) {
+        ar_buf = (uint8_t *)malloc(e[1]);
+        if (ar_buf && fs_le(f, (long)e[0], ar_buf, e[1])) {
             ar_qual = r; ar_falhou = -1;
-        } else { free(ar_buf); ar_buf = NULL; ar_falhou = r; }
+        } else { free(ar_buf); ar_buf = NULL; }
     }
-    fclose(f);
+    if (f) fclose(f);
+    if (!ar_buf) { ar_falhou = r; ar_espera = 60; ar_falhas++; }
     return ar_buf;
 }
 

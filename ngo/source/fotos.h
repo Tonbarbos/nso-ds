@@ -26,3 +26,4 @@ extern const int16_t gr_foto_foto[N_GR_FOTO_FOTO];  /* as fotos do Grand (grand.
 #define JF_H 48
 extern const int16_t jf_foto[N_JF];
 extern const uint8_t jf_pix[N_JF][JF_W * JF_H];
+extern const uint8_t jf_h[N_JF];   /* as linhas de cada miniatura (na proporcao da foto) */

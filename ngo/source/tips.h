@@ -17,5 +17,7 @@
 #define TIP_NEWNETA   14
 #define TIP_NETAGET   15
 #define TIP_EPIPHANY  16
-#define N_TIP 17
+#define TIP_NADE      17
+#define TIP_MORE      18
+#define N_TIP 19
 extern const char *const tip_body[N_TIP];

@@ -61,16 +61,24 @@ int bank_open(void)
         fclose(fh); fh = NULL; return 0;
     }
     n_frames = hdr[1];
+    long tam = fs_tam(fh);
+    if (n_frames == 0 || n_frames > 4096 || tam <= 0) { fclose(fh); fh = NULL; n_frames = 0; return 0; }
 
     blob_idx = (uint32_t *)malloc(n_frames * 8);
     if (!blob_idx) { bank_close(); return 0; }
-    fread(blob_idx, 8, n_frames, fh);
     pal_off = hdr[2];
     pal_cur = -1;
+    // No DS Pico a leitura pode falhar: um indice com lixo mandava ler e
+    // descomprimir de qualquer lugar. Conferido inteiro, ou nao abre.
+    if (!fs_le(fh, 16, blob_idx, n_frames * 8) ||
+        (uint64_t)pal_off + (uint64_t)n_frames * 512 > (uint64_t)tam) { bank_close(); return 0; }
 
     bufsz = 0;
-    for (uint32_t i = 0; i < n_frames; i++)
-        if (blob_idx[i * 2 + 1] > bufsz) bufsz = blob_idx[i * 2 + 1];
+    for (uint32_t i = 0; i < n_frames; i++) {
+        uint32_t o = blob_idx[i * 2], z = blob_idx[i * 2 + 1];
+        if (z < 4 || z > 256 * 192 + 4096 || (uint64_t)o + z > (uint64_t)tam) { bank_close(); return 0; }
+        if (z > bufsz) bufsz = z;
+    }
     buf = scratch_para(bufsz);
     if (!buf) { bank_close(); return 0; }
     return 1;
@@ -94,14 +102,24 @@ void bank_variante(int b)
 // 8 bits da VRAM.
 static uint8_t frame_buf[256 * 192] __attribute__((aligned(4)));
 
+/* So descomprime um quadro inteiro e de cabecalho RLE certo (tipo 0x30,
+   tamanho que cabe no frame_buf): a BIOS escreve quantos bytes o cabecalho
+   disser, e um quadro lido com lixo escrevia por cima do resto da RAM. Se a
+   leitura falhou fica o quadro anterior na tela. */
+static void quadro(FILE *f, uint32_t off, uint32_t n, uint8_t *b)
+{
+    if (!fs_le(f, (long)off, b, n)) return;
+    uint32_t h = b[0] | (b[1] << 8) | (b[2] << 16) | ((uint32_t)b[3] << 24);
+    if ((h & 0xF0) != 0x30 || (h >> 8) == 0 || (h >> 8) > sizeof frame_buf) { fs_falhas++; return; }
+    decompress(b, frame_buf, RLE);
+}
+
 void bank_prepare(int frame)
 {
     if (!fh || frame < 0 || (uint32_t)frame >= n_frames) return;
     buf = scratch_para(bufsz);          /* a live pode te-lo trocado */
     if (!buf) return;
-    fseek(fh, (long)blob_idx[frame * 2], SEEK_SET);
-    fread(buf, 1, blob_idx[frame * 2 + 1], fh);
-    decompress(buf, frame_buf, RLE);
+    quadro(fh, blob_idx[frame * 2], blob_idx[frame * 2 + 1], buf);
 }
 
 const uint8_t *frame_ram(void) { return frame_buf; }
@@ -110,8 +128,7 @@ const uint16_t *bank_pal(int frame)
 {
     if (!fh || frame < 0 || (uint32_t)frame >= n_frames) return 0;
     if (frame != pal_cur) {
-        fseek(fh, (long)(pal_off + (uint32_t)frame * 512), SEEK_SET);
-        if (fread(pal1, 2, 256, fh) != 256) return 0;
+        if (!fs_le(fh, (long)(pal_off + (uint32_t)frame * 512), pal1, 512)) { pal_cur = -1; return 0; }
         pal_cur = frame;
     }
     return pal1;
@@ -154,13 +171,21 @@ int live_open(void)
     }
     l_frames = h[1];
     l_clips  = h[2];
+    long tam = fs_tam(lfh);
+    // Tudo conferido contra o arquivo: no DS Pico um indice lido com lixo
+    // mandava a live ler de qualquer lugar (ver quadro()).
+    if (l_frames == 0 || l_frames > 8192 || l_clips == 0 || l_clips > 4096 || tam <= 0 ||
+        (uint64_t)h[3] + (uint64_t)l_frames * 512 > (uint64_t)tam) goto falha;
     l_idx  = (uint32_t *)malloc(l_frames * 8);
     if (!l_idx) goto falha;
-    fread(l_idx, 8, l_frames, lfh);
+    if (!fs_le(lfh, 28, l_idx, l_frames * 8)) goto falha;
     {
         uint32_t big = 0;
-        for (uint32_t i = 0; i < l_frames; i++)
-            if (l_idx[i * 2 + 1] > big) big = l_idx[i * 2 + 1];
+        for (uint32_t i = 0; i < l_frames; i++) {
+            uint32_t o = l_idx[i * 2], z = l_idx[i * 2 + 1];
+            if (z < 4 || z > 256 * 192 + 4096 || (uint64_t)o + z > (uint64_t)tam) goto falha;
+            if (z > big) big = z;
+        }
         l_big = big;
         if (!scratch_para(big)) goto falha;
     }
@@ -168,15 +193,16 @@ int live_open(void)
     if (!l_clip) goto falha;
     l_pal_off = h[3];
     l_pal_cur = -1;
-    fseek(lfh, (long)h[4], SEEK_SET);
-    fread(l_clip, 8, l_clips, lfh);
+    if (!fs_le(lfh, (long)h[4], l_clip, l_clips * 8)) goto falha;
 
     uint32_t nk = 0;
     for (uint32_t i = 0; i < l_clips; i++) nk += l_clip[i * 4 + 1];
+    if (nk == 0 || nk > 65536) goto falha;
+    for (uint32_t i = 0; i < l_clips; i++)       /* cada clipe dentro da tabela de chaves */
+        if ((uint32_t)l_clip[i * 4] + l_clip[i * 4 + 1] > nk) goto falha;
     l_key = (uint16_t *)malloc(nk * 4);
     if (!l_key) goto falha;
-    fseek(lfh, (long)h[5], SEEK_SET);
-    fread(l_key, 4, nk, lfh);
+    if (!fs_le(lfh, (long)h[5], l_key, nk * 4)) goto falha;
     return 1;
 
 falha:
@@ -218,17 +244,14 @@ void live_prepare(int frame)
     if (!lfh || frame < 0 || (uint32_t)frame >= l_frames) return;
     uint8_t *lb = scratch_para(l_big);
     if (!lb) return;
-    fseek(lfh, (long)l_idx[frame * 2], SEEK_SET);
-    fread(lb, 1, l_idx[frame * 2 + 1], lfh);
-    decompress(lb, frame_buf, RLE);
+    quadro(lfh, l_idx[frame * 2], l_idx[frame * 2 + 1], lb);
 }
 
 const uint16_t *live_frame_pal(int frame)
 {
     if (!lfh || frame < 0 || (uint32_t)frame >= l_frames) return 0;
     if (frame != l_pal_cur) {
-        fseek(lfh, (long)(l_pal_off + (uint32_t)frame * 512), SEEK_SET);
-        if (fread(l_pal1, 2, 256, lfh) != 256) return 0;
+        if (!fs_le(lfh, (long)(l_pal_off + (uint32_t)frame * 512), l_pal1, 512)) { l_pal_cur = -1; return 0; }
         l_pal_cur = frame;
     }
     return l_pal1;

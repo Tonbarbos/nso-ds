@@ -1,63 +1,64 @@
 #pragma once
-/* Gerado por tools/mkaudio.py a partir de tools/sfx_manifest.py. */
-#include "soundbank.h"
+/* Gerado por tools/mksfx_adpcm.py a partir de tools/sfx_manifest.py:
+   o numero e o indice do efeito no nitrofs/sfx.dat (ADPCM). */
+#define SFX_N 59
 
-#define SND_WOW              SFX_WOW
-#define SND_BOOT_PIKO        SFX_BIOS_PIKO
-#define SND_BOOT_HDD         SFX_BIOS_HDD
-#define SND_BOOT_CAUTION     SFX_BOOT_CAUTION
-#define SND_BOOT_JINGLE      SFX_BOOT
-#define SND_DAY_START        SFX_DAY_START
-#define SND_UI_CLICK         SFX_CLICK
-#define SND_UI_SELECT        SFX_PIPORO
-#define SND_UI_CONFIRM       SFX_COMMAND_EXECUTE
-#define SND_UI_CANCEL        SFX_WINDOW_CLOSE
-#define SND_UI_ERROR         SFX_ERROR
-#define SND_CHIME            SFX_CHIME
-#define SND_PER              SFX_PER
-#define SND_JINE_RECEIVE     SFX_JINE_RECIEVE
-#define SND_JINE_SEND        SFX_JINE_SEND_STAMP
-#define SND_NOTIFICATION     SFX_NSO_NOTIFICATION
-#define SND_DIA              SFX_NOTIFICATION_DIA
-#define SND_STATUS_SHOWDIFF  SFX_STATUS_SHOWDIFF
-#define SND_RENEWAL          SFX_RENEWAL
-#define SND_ZAZAZA           SFX_ODEKAKE_ZAZAZA
-#define SND_STRESS_UP1       SFX_STRESS_UP_LV1
-#define SND_STRESS_UP2       SFX_STRESS_UP_LV2
-#define SND_STRESS_UP3       SFX_STRESS_UP_LV3
-#define SND_STRESS_DOWN      SFX_STRESS_DOWN
-#define SND_STATUS_UP        SFX_STATUS_UP
-#define SND_STATUS_DOWN      SFX_STATUS_DOWN
-#define SND_NADENADE         SFX_NADENADE_1
-#define SND_NADENADE2        SFX_NADENADE_2
-#define SND_SUPERCHAT        SFX_HAISIN_SUPERCHAT
-#define SND_TRASH            SFX_TRASH
-#define SND_STREAM_END       SFX_ENDHAISHIN
-#define SND_RESULT_START     SFX_RESULT_START
-#define SND_PIYO             SFX_PIYO
-#define SND_TETEHEN          SFX_TETEHEN
-#define SND_PIEN             SFX_PIEN
-#define SND_MAIL             SFX_MAIL
-#define SND_BLUESCREEN       SFX_BLUESCREEN
-#define SND_HEARTBEAT        SFX_HEARTBEAT
-#define SND_ZUGOZUGO         SFX_ZUGOZUGOZUGO
-#define SND_ZUBASI           SFX_ZUBASI
-#define SND_BUGO             SFX_BUGO
-#define SND_SEX_ZUBA         SFX_ZUBAZUBA
-#define SND_SEX_PERO         SFX_PEROPERO
-#define SND_GAMEPLAY         SFX_GAMEPLAY
-#define SND_TAKEPILL1        SFX_TAKEPILL_LV1
-#define SND_TAKEPILL2        SFX_TAKEPILL_LV2
-#define SND_TAKEPILL3        SFX_TAKEPILL_LV3
-#define SND_TAKEPILL4        SFX_TAKEPILL_LV4
-#define SND_PILL_SHAKE       SFX_PILL_ZARAZARA
-#define SND_POKO             SFX_POKO
-#define SND_ZUGYAAN          SFX_ZUGYAAAANN
-#define SND_GOSOGOSO         SFX_GOSOGOSO
-#define SND_KARI             SFX_KARI
-#define SND_YOKAN            SFX_YOKAN
-#define SND_KUSOREP          SFX_TWEET_KUSOREP
-#define SND_KIRARIN          SFX_KIRARIN
-#define SND_IDEON            SFX_IDEONSOUND
-#define SND_LINE_CALL        SFX_LINE_CALL
-#define SND_TWEET_LOAD       SFX_TWEET_LOAD
+#define SND_WOW              0   /* wow */
+#define SND_BOOT_PIKO        1   /* BIOS_piko */
+#define SND_BOOT_HDD         2   /* BIOS_HDD */
+#define SND_BOOT_CAUTION     3   /* Boot_Caution */
+#define SND_BOOT_JINGLE      4   /* Boot */
+#define SND_DAY_START        5   /* day_start */
+#define SND_UI_CLICK         6   /* Click */
+#define SND_UI_SELECT        7   /* piporo */
+#define SND_UI_CONFIRM       8   /* command_execute */
+#define SND_UI_CANCEL        9   /* window_close */
+#define SND_UI_ERROR         10   /* Error */
+#define SND_CHIME            11   /* chime */
+#define SND_PER              12   /* per */
+#define SND_JINE_RECEIVE     13   /* jine_recieve */
+#define SND_JINE_SEND        14   /* jine_send_stamp */
+#define SND_NOTIFICATION     15   /* nso_notification */
+#define SND_DIA              16   /* notification_dia */
+#define SND_STATUS_SHOWDIFF  17   /* status_showdiff */
+#define SND_RENEWAL          18   /* renewal */
+#define SND_ZAZAZA           19   /* Odekake_zazaza */
+#define SND_STRESS_UP1       20   /* stress_up_lv1 */
+#define SND_STRESS_UP2       21   /* stress_up_lv2 */
+#define SND_STRESS_UP3       22   /* stress_up_lv3 */
+#define SND_STRESS_DOWN      23   /* stress_down */
+#define SND_STATUS_UP        24   /* status_up */
+#define SND_STATUS_DOWN      25   /* status_down */
+#define SND_NADENADE         26   /* nadenade_1 */
+#define SND_NADENADE2        27   /* nadenade_2 */
+#define SND_SUPERCHAT        28   /* haisin_superchat */
+#define SND_TRASH            29   /* Trash */
+#define SND_STREAM_END       30   /* endHaishin */
+#define SND_RESULT_START     31   /* result_start */
+#define SND_PIYO             32   /* piyo */
+#define SND_TETEHEN          33   /* Tetehen */
+#define SND_PIEN             34   /* pien */
+#define SND_MAIL             35   /* mail */
+#define SND_BLUESCREEN       36   /* bluescreen */
+#define SND_HEARTBEAT        37   /* heartbeat */
+#define SND_ZUGOZUGO         38   /* zugozugozugo */
+#define SND_ZUBASI           39   /* zubasi */
+#define SND_BUGO             40   /* bugo */
+#define SND_SEX_ZUBA         41   /* zubazuba */
+#define SND_SEX_PERO         42   /* peropero */
+#define SND_GAMEPLAY         43   /* gamePlay */
+#define SND_TAKEPILL1        44   /* takepill_lv1 */
+#define SND_TAKEPILL2        45   /* takepill_lv2 */
+#define SND_TAKEPILL3        46   /* takepill_lv3 */
+#define SND_TAKEPILL4        47   /* takepill_lv4 */
+#define SND_PILL_SHAKE       48   /* pill_zarazara */
+#define SND_POKO             49   /* poko */
+#define SND_ZUGYAAN          50   /* zugyaaaann */
+#define SND_GOSOGOSO         51   /* gosogoso */
+#define SND_KARI             52   /* kari */
+#define SND_YOKAN            53   /* yokan */
+#define SND_KUSOREP          54   /* tweet_kusorep */
+#define SND_KIRARIN          55   /* kirarin */
+#define SND_IDEON            56   /* ideonSound */
+#define SND_LINE_CALL        57   /* LINE_Call */
+#define SND_TWEET_LOAD       58   /* tweet_load */

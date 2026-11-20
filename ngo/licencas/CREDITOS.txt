@@ -1,0 +1,62 @@
+NEEDY STREAMER OVERLOAD - Nintendo DS port (fan project)
+Third-party credits and licenses / Creditos e licencas de terceiros
+=====================================================================
+
+This is an unofficial fan port. NEEDY STREAMER OVERLOAD (NEEDY GIRL OVERDOSE)
+was developed by xemono and published by WSS playground; the game's art, music
+and texts come from the original game and remain theirs.
+
+Este e um port nao oficial, feito por fas. O jogo original, com sua arte,
+musica e textos, pertence aos seus criadores e a sua distribuidora.
+
+
+NINTENDO DS PORT / PORT PARA NINTENDO DS
+---------------------------------------------------------------------
+Port: tonbarbos
+Button icons / Icones dos botoes: (to be credited / a creditar)
+
+
+TRANSLATION / TRADUCAO
+---------------------------------------------------------------------
+Portuguese (Brazil) / Portugues (Brasil): fan translation by Fepulo.
+Traducao de fa por Fepulo.
+
+
+FONTS / FONTES
+---------------------------------------------------------------------
+Galmuri (Korean and Vietnamese text / texto coreano e vietnamita)
+  Copyright (c) 2019-2025 Lee Minseo (quiple@quiple.dev)
+  SIL Open Font License 1.1 - see / ver Galmuri-OFL.txt
+
+
+LANGUAGE SCREEN FLAGS / BANDEIRAS DA TELA DE IDIOMA
+---------------------------------------------------------------------
+Terrabandiere - by R. Mocci (Tiny Archive), https://rmocci.itch.io/terrabandiere
+  CC0 1.0 Universal (credit not required; given with thanks)
+  see / ver Terrabandiere-CC0.txt
+
+Pixel Country Flags - by DaFluffyPotato, https://dafluffypotato.itch.io/pixel-country-flags
+  (United States flag / bandeira dos EUA)
+  Free to use however you like; credit not required (given with thanks)
+  see / ver Pixel-Country-Flags-notas.txt
+
+
+DEVELOPMENT TOOLS AND LIBRARIES / FERRAMENTAS E BIBLIOTECAS
+---------------------------------------------------------------------
+Built with BlocksDS (https://blocksds.skylyrac.net) and the Wonderful Toolchain.
+
+Maxmod (sound / som) - ISC license, see / ver Maxmod-ISC.txt
+  Copyright (C) 2008-2009 Mukunda Johnson (mukunda@maxmod.org)
+  Copyright (C) 2021-2025 Antonio Nino Diaz
+  Copyright (C) 2023 Lorenzooone (lollo.lollo.rbiz@gmail.com)
+
+crts (BlocksDS startup code) - Mozilla Public License 2.0, see / ver crts-MPL-2.0.txt
+  The Source Code Form of crts is governed by the MPL 2.0 and is available at
+  O codigo-fonte do crts e regido pela MPL 2.0 e esta disponivel em:
+  https://codeberg.org/blocksds/sdk/src/branch/master/sys/crts
+
+picolibc (C library) - BSD-like licenses
+  https://github.com/WonderfulToolchain/wf-picolibc/blob/wonderful/COPYING.picolibc
+
+libnds, FatFs and the BlocksDS ARM7 core are under the Zlib / FatFs licenses,
+which do not require a notice in binary distributions (listed here with thanks).
