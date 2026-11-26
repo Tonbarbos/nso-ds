@@ -9,10 +9,16 @@
 #include <fat.h>
 #include <nds/arm9/dldi.h>
 #include <stdio.h>
+#include <errno.h>
+#include <string.h>
 #include "fs.h"
 
 int fs_ok;
 
+static int chip_tem(void);
+static void ee_le(u32 a, u8 *d, u32 n);
+static void ee_grava(u32 a, const u8 *d, u32 n);
+static const char *sav_nome(void);
 int fs_mount(void)
 {
 #ifdef NITRO_PELO_SD   /* TESTE (make SD=1): le os dados pelo cartao SD, como o DS Pico */
@@ -21,6 +27,24 @@ int fs_mount(void)
 #endif
     if (!fs_ok && fatInitDefault() && nitroFSInit("fat:/ngo.nds")) fs_ok = 1;
     if (!fs_ok) libndsCrash("NITRO PELO SD FALHOU");
+#endif
+#ifdef FS_DIAG   /* TESTE (make FSD=1): mostra por que o NitroFS nao montou */
+    { static char m[64]; snprintf(m, sizeof m, "NITRO %d %s", errno, __NDSHeader->gameCode); consoleDemoInit(); printf("%s\n", m);
+        u32 fe = __NDSHeader->filenameOffset; (void)fe;
+        u32 mg = __NDSHeader->fatOffset + __NDSHeader->fatSize;
+        static u32 bf[128] __attribute__((aligned(32)));
+        printf("ROMCTRL %08lx AUX %04x\n", (unsigned long)REG_ROMCTRL, REG_AUXSPICNT);
+        { const char *sn = sav_nome(); int ct = chip_tem(); printf("chip %d st %04x sd %s\n", ct, chip_st, sn ? sn : "-");  { static u8 w[4] __attribute__((aligned(4))) = { 0x41, 0x42, 0x43, 0x44 }; static u8 r[8] __attribute__((aligned(4))); { static u8 g[40] __attribute__((aligned(4))); static u8 h[40] __attribute__((aligned(4))); ee_le(0, h, 37); for (int i = 0; i < 37; i++) g[i] = (u8)(0x30 + i); ee_grava(0, g, 37); ee_le(0, h, 37); int bad = 0; for (int i = 0; i < 37; i++) if (h[i] != g[i]) bad++; printf("37b: %d ruins h0=%02x h31=%02x h32=%02x h36=%02x\n", bad, h[0], h[31], h[32], h[36]); } ee_le(8000, r, 4); printf("antes %02x%02x%02x%02x", r[0], r[1], r[2], r[3]); ee_grava(8000, w, 4); ee_le(8000, r, 4); printf(" depois %02x%02x%02x%02x", r[0], r[1], r[2], r[3]); printf(" exm %04x", REG_EXMEMCNT); }}
+        u32 fl[6] = { __NDSHeader->cardControl13, 0x20586000, 0x20184000, 0x20000000 | __NDSHeader->cardControlBF, 0x00586000 & ~0x00400000, 0x20406000 };
+        printf("ctl %08lx %08lx\nmagic em %08lx exm %04x\n", (unsigned long)fl[0], (unsigned long)__NDSHeader->cardControlBF, (unsigned long)mg, REG_EXMEMCNT);
+        sysSetCardOwner(BUS_OWNER_ARM9);
+        for (int t = 0; t < 6; t++) {
+            memset(bf, 0x55, sizeof bf);
+            cardRead(bf, mg & ~0x1FF, 512, fl[t]);
+            u8 *q = (u8 *)bf + (mg & 0x1FF);
+            printf("%d %06lx: %02x%02x%02x%02x %c%c%c%c id %08lx\n", t, (unsigned long)fl[t], q[0], q[1], q[2], q[3], q[0], q[1], q[2], q[3], (unsigned long)cardReadID(fl[t]));
+        }
+        for (;;) swiWaitForVBlank(); }
 #endif
     if (!fs_ok && nitroFSInit(NULL)) fs_ok = 1;
     return fs_ok;
@@ -111,6 +135,18 @@ void fs_diag(const char *onde, int data, int dia, int lingua, unsigned vbl)
 #endif
 }
 
+/* A ROM de benchmark (BENCH no main.c): uma linha por cena em ngo_bench.txt. */
+void fs_bench(const char *txt)
+{
+    if (!sav_nome()) return;
+    FILE *f = fopen(isDSiMode() ? "sd:/ngo_bench.txt" : "fat:/ngo_bench.txt", "a");
+    if (!f) return;
+    fprintf(f, "%s heap_min %uK agora %uK repet %u falhas %u rara %u %s\n", txt,
+            fs_heap_min == ~0u ? 0 : fs_heap_min, heap_kb(), fs_repetidas, fs_falhas, ar_falhas,
+            isDSiMode() ? "DSi" : "DS");
+    fclose(f);
+}
+
 /* --- O chip de save do cartucho (o .sav do emulador) ----------------------
    So na ROM de emulador (ngo_emu.nds, codigo NGOD no cabecalho): o melonDS
    trata a ROM caseira ("####") sem chip nenhum, e a do celular nao tem o
@@ -120,15 +156,25 @@ void fs_diag(const char *onde, int data, int dia, int lingua, unsigned vbl)
    A gravacao e feita byte a byte no SPI (GBATEK), com o ultimo byte de cada
    comando soltando o chip: com o cardWriteEeprom da libnds o melonDS nao
    chegava a gravar o arquivo. */
-#define CHIP_TAM   8192
+#define CHIP_TAM   8192            /* o chip pequeno (o padrao do melonDS/DeSmuME) */
+#define CHIP_TAM_G 16384           /* o que usamos quando o chip e maior: folga para os
+                                      3 Datas ate o dia 30 sem apagar nenhum (~7 KB) */
 #define CHIP_CFG   0               /* as configuracoes: 64 bytes */
 #define CHIP_DADOS 64              /* e os tres Datas, um pedaco cada */
 #define CHIP_DTAM  ((CHIP_TAM - CHIP_DADOS) / 3)
 #define SPI_HOLD (CARD_ENABLE | CARD_SPI_ENABLE | CARD_SPI_HOLD)
 #define SPI_ULT  (CARD_ENABLE | CARD_SPI_ENABLE)
 static u16 spi_mem;
-static void spi_pega(void)   { spi_mem = REG_EXMEMCNT; REG_EXMEMCNT &= ~ARM7_OWNS_CARD; }
-static void spi_solta(void)  { REG_AUXSPICNT = 0; REG_EXMEMCNT = spi_mem; }
+static u32 spi_ime;
+/* Sem interrupcao no meio: a musica e lida do cartucho por interrupcao, e uma
+   leitura de ROM no meio de um comando de save poe o barramento em modo ROM e
+   o comando se perde (no DeSmuME o save saia todo 0xFF). */
+static void spi_pega(void)
+{
+    spi_ime = REG_IME; REG_IME = 0;
+    spi_mem = REG_EXMEMCNT; REG_EXMEMCNT &= ~ARM7_OWNS_CARD;
+}
+static void spi_solta(void)  { REG_AUXSPICNT = 0; REG_EXMEMCNT = spi_mem; REG_IME = spi_ime; }
 static void spi_espera(void) { while (REG_AUXSPICNT & CARD_SPI_BUSY); }
 static u8 spi_byte(u8 v, int ultimo)
 {
@@ -137,77 +183,149 @@ static u8 spi_byte(u8 v, int ultimo)
     spi_espera();
     return (u8)REG_AUXSPIDATA;
 }
+/* Cada comando inteiro com o barramento seguro (spi_pega/solta), e entre um
+   e outro as interrupcoes voltam: a musica nao para durante um save longo. */
 static void ee_wip(void)
 {
     for (int i = 0; i < 200000; i++) {
+        spi_pega();
         spi_byte(0x05, 0);                    /* RDSR */
-        if (!(spi_byte(0, 1) & 1)) break;
+        int ocupado = spi_byte(0, 1) & 1;
+        spi_solta();
+        if (!ocupado) break;
     }
 }
 static void ee_le(u32 a, u8 *d, u32 n)
 {
-    spi_pega();
-    spi_byte(0x03, 0);
-    spi_byte((u8)(a >> 8), 0);
-    spi_byte((u8)a, 0);
-    for (u32 i = 0; i < n; i++) d[i] = spi_byte(0, i == n - 1);
-    spi_solta();
-}
-static void ee_grava(u32 a, const u8 *d, u32 n)
-{
-    spi_pega();
-    while (n) {
-        u32 pag = 32 - (a & 31), k = n < pag ? n : pag;
-        spi_byte(0x06, 1);                    /* WREN, sozinho */
-        spi_byte(0x02, 0);
+    while (n) {                               /* em pedacos de 256 */
+        u32 k = n < 256 ? n : 256;
+        spi_pega();
+        spi_byte(0x03, 0);
         spi_byte((u8)(a >> 8), 0);
         spi_byte((u8)a, 0);
-        for (u32 i = 0; i < k; i++) spi_byte(d[i], i == k - 1);
-        ee_wip();
+        for (u32 i = 0; i < k; i++) d[i] = spi_byte(0, i == k - 1);
+        spi_solta();
         a += k; d += k; n -= k;
     }
-    spi_solta();
+}
+/* Cada pagina e conferida e regravada se nao bateu (ate 4 vezes). No DeSmuME
+   a primeira gravacao depois de uma leitura grande do cartucho (o bank_open)
+   se perdia calada: a config saia 0xFF e o idioma nao ficava salvo. */
+static void ee_grava(u32 a, const u8 *d, u32 n)
+{
+    static u8 conf[32] __attribute__((aligned(4)));
+    while (n) {
+        u32 pag = 32 - (a & 31), k = n < pag ? n : pag;
+        for (int tent = 0; tent < 4; tent++) {
+            spi_pega();
+            spi_byte(0x06, 1);                /* WREN, sozinho */
+            spi_byte(0x02, 0);
+            spi_byte((u8)(a >> 8), 0);
+            spi_byte((u8)a, 0);
+            for (u32 i = 0; i < k; i++) spi_byte(d[i], i == k - 1);
+            spi_solta();
+            ee_wip();
+            ee_le(a, conf, k);
+            u32 i = 0;
+            while (i < k && conf[i] == d[i]) i++;
+            if (i == k) break;
+        }
+        a += k; d += k; n -= k;
+    }
 }
 /* Tem chip? So na ROM de emulador, e so se ele responde. */
 static int chip_ok = -1;
+static int chip_tam_g;               /* 1 = chip de 16 KB ou mais (definido abaixo) */
+static int chip_tam = CHIP_TAM;      /* 8 KB ou 16 KB (chip_mede) */
+static void chip_mede(void);
+u16 chip_st = 0xEEEE;   /* SONDA: o que o chip respondeu (WREN, WRDI) */
 static int chip_tem(void)
 {
     if (chip_ok >= 0) return chip_ok;
     chip_ok = 0;
     if (isDSiMode()) return 0;
-    const char *g = __NDSHeader->gameCode;
-    if (g[0] == '#' && g[1] == '#' && g[2] == '#' && g[3] == '#') return 0;   /* a do flashcart: so o cartao */
+    /* ROM unica (2026-11-21): a "####" tambem procura o chip. So chega aqui
+       sem cartao SD (dados_no_chip testa o sav_nome antes): o DeSmuME e o
+       DraStic dao chip de save ate a ROM caseira; o melonDS nao, e ali o chip
+       responde 0xFF e fica sem save, como antes. */
+    /* sem chip o barramento le 0xFF. (Exigir o bit WEL depois de um WREN
+       falhava no DeSmuME no meio do jogo: o status voltava 00.) */
     spi_pega();
-    spi_byte(0x05, 0);
+    spi_byte(0x05, 0);                        /* RDSR */
     u8 st = spi_byte(0, 1);
     spi_solta();
+    chip_st = st;
     chip_ok = st != 0xFF;
+    if (chip_ok) {
+        /* O DeSmuME adivinha o chip de um save novo pelo PRIMEIRO comando de
+           leitura: conta os bytes depois do 0x03. Tres (endereco de 2 bytes +
+           1 lido) = EEPROM de 8 KB, a nossa. Sem isto o primeiro comando era a
+           leitura de 37 bytes da config e ele chutava outro chip (save 0xFF). */
+        spi_pega();
+        spi_byte(0x03, 0);
+        spi_byte(0, 0);
+        spi_byte(0, 0);
+        spi_byte(0, 1);
+        /* ele so fecha o palpite no primeiro byte do proximo comando de
+           leitura/escrita, e esse comando se perde: uma segunda leitura de 1
+           byte, para nao ser a primeira pagina gravada */
+        spi_solta();
+        spi_pega();
+        spi_byte(0x03, 0);
+        spi_byte(0, 0);
+        spi_byte(0, 0);
+        spi_byte(0, 1);
+        spi_solta();
+    }
+    if (chip_ok) chip_mede();
     return chip_ok;
 }
+#ifdef CHIP_TESTE   /* TESTE (make CHT=n): grava 37 bytes no chip e le de volta, mostra e para */
+void fs_chip_teste(const char *onde)
+{
+    static u8 g[40] __attribute__((aligned(4))), h[40] __attribute__((aligned(4)));
+    static const u16 AD[4] = { 0x1000, 0x1100, 0x1200, 0x1300 };
+    static const u8 TM[4] = { 5, 16, 31, 32 };
+    int ct = chip_tem(); int bad[4];
+    for (int t = 0; t < 4; t++) {
+        for (int i = 0; i < 40; i++) { g[i] = (u8)(0x30 + i + t); h[i] = 0; }
+        if (ct) { ee_grava(AD[t], g, TM[t]); ee_le(AD[t], h, TM[t]); }
+        bad[t] = 0; for (int i = 0; i < TM[t]; i++) if (h[i] != g[i]) bad[t]++;
+    }
+    consoleDemoInit();
+    printf("tam %d ", chip_tam); printf("%s: chip %d\n 5b:%d 16b:%d 31b:%d 32b:%d", onde, ct, bad[0], bad[1], bad[2], bad[3]);
+    for (;;) swiWaitForVBlank();
+}
+#endif
 /* Os saves vao para o chip: sem cartao e com chip. */
 int dados_no_chip(void);
 
 #define SAV_MAGIC 0x5347474E   /* "NGGS" */
+#define SAV_TAM   44           /* v5 (a cor da legenda); o chip guarda 64 em CHIP_CFG */
 int sav_le(sav_t *s)
 {
     const char *n = sav_nome();
-    unsigned char b[37] = { 0 };
+    unsigned char b[SAV_TAM] = { 0 };
     int lidos;
     if (!n) {
         if (!chip_tem()) return 0;
-        static u8 cb[40] __attribute__((aligned(4)));
-        ee_le(CHIP_CFG, cb, 37);
-        for (int i = 0; i < 37; i++) b[i] = cb[i];
-        lidos = 37;
+        static u8 cb[SAV_TAM + 4] __attribute__((aligned(4)));
+        ee_le(CHIP_CFG, cb, SAV_TAM);
+        for (int i = 0; i < SAV_TAM; i++) b[i] = cb[i];
+        lidos = SAV_TAM;
     } else {
         FILE *f = fopen(n, "rb");
         if (!f) return 0;
-        lidos = (int)fread(b, 1, 37, f);
+        lidos = (int)fread(b, 1, SAV_TAM, f);
         fclose(f);
     }
     if (lidos < 16) return 0;
     unsigned m = b[0] | (b[1] << 8) | (b[2] << 16) | ((unsigned)b[3] << 24);
-    if (m != SAV_MAGIC || b[4] < 1 || b[4] > 4) return 0;
+    if (m != SAV_MAGIC || b[4] < 1 || b[4] > 5) return 0;
+    // v5: a cor da legenda; antes dela, o bit 7 zerado manda usar a de sempre
+    s->leg_fl = (b[4] >= 5 && lidos >= 41) ? b[41] : 0;
+    s->leg_tx = (unsigned short)(b[37] | (b[38] << 8));
+    s->leg_ed = (unsigned short)(b[39] | (b[40] << 8));
     s->lingua = (b[4] >= 4 && lidos >= 37) ? b[36] : 0;
     // v2: mais 4 bytes, as pastas zip abertas. O v1 fica com elas zeradas.
     for (int i = 0; i < 16; i++) s->fotos[i] = (b[4] >= 3 && lidos >= 36) ? b[20 + i] : 0;
@@ -223,27 +341,30 @@ int sav_grava(const sav_t *s)
 {
     const char *n = sav_nome();
     if (!n && !chip_tem()) return 0;
-    unsigned char b[37] = { 0 };
+    unsigned char b[SAV_TAM] = { 0 };
     unsigned m = SAV_MAGIC;
     for (int i = 0; i < 4; i++) {
         b[i] = (m >> (8 * i)) & 255;
         b[8 + i] = (s->endings >> (8 * i)) & 255;
         b[16 + i] = (s->zips >> (8 * i)) & 255;
     }
-    b[4] = 4;
+    b[4] = 5;
     b[36] = s->lingua;
+    b[37] = s->leg_tx & 255; b[38] = s->leg_tx >> 8;
+    b[39] = s->leg_ed & 255; b[40] = s->leg_ed >> 8;
+    b[41] = s->leg_fl;
     for (int i = 0; i < 16; i++) b[20 + i] = s->fotos[i];
     b[12] = s->bgm; b[13] = s->se; b[14] = s->net; b[15] = s->adieu;
     b[5] = s->himitu;
     if (!n) {                                  /* sem cartao: o chip */
-        static u8 cb[40] __attribute__((aligned(4)));
-        for (int i = 0; i < 37; i++) cb[i] = b[i];
-        ee_grava(CHIP_CFG, cb, 37);
+        static u8 cb[SAV_TAM + 4] __attribute__((aligned(4)));
+        for (int i = 0; i < SAV_TAM; i++) cb[i] = b[i];
+        ee_grava(CHIP_CFG, cb, SAV_TAM);
         return 1;
     }
     FILE *f = fopen(n, "wb");
     if (!f) return 0;
-    int ok = fwrite(b, 1, 37, f) == 37;
+    int ok = fwrite(b, 1, SAV_TAM, f) == SAV_TAM;
     fclose(f);
     return ok;
 }
@@ -263,6 +384,28 @@ FILE *dados_abre(int n)
 }
 
 
+/* O chip tem mais de 8 KB? Escreve um byte em 0x203F e ve se ele caiu em
+   0x003F (o chip de 8 KB "da a volta"). Se deu a volta, devolve o byte que
+   estava la. 0x3F e um byte livre da config (ela usa 37 dos 64). */
+static void chip_mede(void)
+{
+    static u8 a[4] __attribute__((aligned(4))), m[4] __attribute__((aligned(4))),
+              b[4] __attribute__((aligned(4)));
+    ee_le(0x3F, a, 1);
+    ee_le(0x203F, b, 1);
+    m[0] = (u8)(b[0] ^ 0x5A);
+    if (m[0] == a[0]) m[0] ^= 0x81;
+    ee_grava(0x203F, m, 1);
+    ee_le(0x3F, b, 1);
+    if (b[0] == m[0]) {                       /* deu a volta: 8 KB */
+        ee_grava(0x3F, a, 1);
+        chip_tam_g = 0;
+    } else {
+        chip_tam_g = 1;
+    }
+    chip_tam = chip_tam_g ? CHIP_TAM_G : CHIP_TAM;
+}
+
 /* --- Os dias de cada Data no chip ------------------------------------------
    Os tres Datas dividem os 8 KB: [0xA7][quantos lo][hi] e os dias, na ordem
    em que foram gravados: [Data][dia][tam lo][tam hi][bytes]. Cada dia e
@@ -278,10 +421,13 @@ FILE *dados_abre(int n)
    ainda assim nao couber, sai o dia mais velho do Data que tem mais dias, e
    o seguinte dele vira o primeiro (guardado inteiro). */
 int dados_no_chip(void) { return !sav_nome() && chip_tem(); }
+/* Ha onde salvar? (cartao SD ou chip). Sem nenhum, a tela de saves avisa. */
+int fs_tem_save(void) { return sav_nome() || chip_tem(); }
 
-#define DT_MAX 2816                       /* um dia (o sv_tam e ~2,7 KB) */
-#define PL_TAM (CHIP_TAM - CHIP_DADOS)
-static u8 pl[PL_TAM] __attribute__((aligned(4)));
+#define DT_MAX 3200                       /* um dia (o sv_tam e ~3,1 KB, com o tw_seg e o jn_usada) */
+/* O tamanho do bloco dos dias depende do chip (chip_mede): 8 KB ou 16 KB. */
+#define PL_TAM (chip_tam - CHIP_DADOS)
+static u8 pl[CHIP_TAM_G - CHIP_DADOS] __attribute__((aligned(4)));
 static u8 dt_ref[DT_MAX], dt_cur[DT_MAX], dt_enc[DT_MAX + DT_MAX / 64 + 8];
 static u16 hz_cab[1024], hz_prox[DT_MAX];
 
@@ -342,7 +488,12 @@ static int dt_decodifica(const u8 *in, int t, const u8 *ref, u8 *out, int n)
             for (int q = 0; q < L; q++, o++) out[o] = ref[o];
         }
     }
-    return o == n ? n : -1;
+    // Um dia gravado por uma versao com o save MENOR (antes do tw_seg e do
+    // jn_usada) termina antes: o resto e o que a versao nova acrescentou e vale
+    // zero, como num save de cartao antigo. Sem isto o encadeamento quebrava no
+    // primeiro dia velho e todos os dias daquele Data sumiam da lista.
+    if (o < n) for (; o < n; o++) out[o] = 0;
+    return n;
 }
 static int pl_n(void) { return pl[1] | (pl[2] << 8); }
 static int pl_le(void)

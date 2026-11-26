@@ -17,10 +17,10 @@ extern const char *const jine_hang[N_HANG];
 #define JN_BAR_H   12
 #define JN_TRAY_Y  114
 #define STAMP_SZ   38
-#define AV_SZ      22
+#define AV_SZ      25
 #define N_AME_SP   8   /* figurinhas de resposta da Ame */
 #define SP_AVATAR  (N_STAMP + N_AME_SP)
-#define STRIP_W    630   /* figurinhas + o avatar, lado a lado */
+#define STRIP_W    633   /* figurinhas + o avatar, lado a lado */
 #define STRIP_H    38
 extern const uint8_t jine_bg[256 * 192];
 extern const uint8_t stamp_pix[STRIP_W * STRIP_H];

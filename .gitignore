@@ -47,6 +47,7 @@ ngo/source/*.c
 !ngo/source/blobs.c
 !ngo/source/fs.c
 !ngo/source/efeitos.c
+!ngo/source/en_lugar.c
 
 # --- 4. dados empacotados para o cartao --------------------------------------
 ngo/nitrofs/
@@ -100,3 +101,6 @@ efeitos/build/
 
 # o porori.h traz a paleta tirada dos sprites do jogo (nao e so declaracao)
 ngo/source/porori.h
+
+# o icone animado da ROM (tools/mkicone.py, da arte do jogo)
+ngo/icon_anim.gif

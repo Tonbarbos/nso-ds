@@ -32,6 +32,15 @@ extern const uint8_t live_uncontrol[N_LIVE];  /* _Live.isUncontrollable */
 #define SC_COMMENT 1   /* comentario do chat */
 #define SC_READ    2   /* comeca a ler os escolhidos */
 #define SC_RAINBOW 3   /* barra de superchat vazia; a cor em bad */
+#define SC_ANTI    4   /* Live.setAnti: o post do hater no balao de cima */
+#define SC_MOB     5   /* Live.AddMob: o publico generico; bad = a hora (0 comeco, 1 meio, 2 fim) */
+#define SC_SOM     6   /* Playing(SoundType): bad = 0 Tetehen, 1 gagaga, 2 chime_horror, 3 dosa */
+#define N_MOB 240
+#define MOB_ROW 3339     /* a primeira linha do publico no live_script */
+#define N_LIVE_EXTRA 21
+typedef struct { uint16_t linha, clip; const char *text; } live_extra_t;
+extern const live_extra_t live_extra[N_LIVE_EXTRA];   /* o resto das respostas em partes */
+extern const uint8_t mob_rank[N_MOB], mob_hora[N_MOB], live_yomi[N_LIVE];
 #define CLIP_NONE  0xFFFF
 /* live_jouken: que acao destrava a ficha do nivel seguinte */
 #define JK_NONE      0

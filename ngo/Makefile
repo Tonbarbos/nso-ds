@@ -15,7 +15,7 @@ NAME		:= ngo
 
 GAME_TITLE	:= NEEDY STREAMER OVERLOAD
 GAME_SUBTITLE	:= Nintendo DS port
-GAME_AUTHOR	:= WSS playground / port nao oficial
+GAME_AUTHOR	:= WSS playground / unofficial port
 GAME_ICON	:= icon.gif
 
 # A compile_commands.json file is created if this is set to 1
@@ -176,8 +176,29 @@ endif
 ifneq ($(OTT),)   # TESTE: OT_TESTE pela linha do make (11 Dark Angel, 12 live comum)
 CFLAGS		+= -DOT_TESTE=$(OTT)
 endif
+ifeq ($(BENCH),1)   # TESTE: a ROM de benchmark (main.c, BENCH): sai como ngo_bench.nds
+CFLAGS		+= -DBENCH=1
+endif
+ifneq ($(OTL),)   # TESTE: a live do OT_TESTE 12
+CFLAGS		+= -DOT_LIVE=$(OTL)
+endif
+ifneq ($(CHT),)   # TESTE: grava/le o chip num ponto do boot e para (fs.c, CHIP_TESTE)
+CFLAGS		+= -DCHIP_TESTE=$(CHT)
+endif
+ifeq ($(VIDF),1)   # TESTE: os textos do GAME OVER para o video de divulgacao (main.c, FIM_VIDEO)
+CFLAGS		+= -DFIM_VIDEO=1
+endif
+ifeq ($(TWEETS),1)   # TESTE: todos os posts do jogo no Tweeter (main.c, TWEETS_TODOS)
+CFLAGS		+= -DTWEETS_TODOS=1
+endif
+ifeq ($(TODAS),1)   # TESTE: o Free play com todas as lives liberadas (main.c, LIVES_TODAS)
+CFLAGS		+= -DLIVES_TODAS=1
+endif
 ifeq ($(GOT),1)   # TESTE: o GAME OVER logo na tela de saves (main.c, GO_TESTE)
 CFLAGS		+= -DGO_TESTE=1
+endif
+ifeq ($(FSD),1)   # TESTE: tela de erro se o NitroFS nao montar (source/fs.c)
+CFLAGS		+= -DFS_DIAG=1
 endif
 ifeq ($(SD),1)   # TESTE: dados pelo cartao SD (fat:/ngo.nds), como no flashcart (source/fs.c)
 CFLAGS		+= -DNITRO_PELO_SD
@@ -239,16 +260,25 @@ endif
 # falha com ENODEV - a ROM perde bank.dat, live.dat, as BGM e o soundbank.
 $(ROM): $(ELF)
 	@echo "  NDSTOOL $@"
+	# o banner (icone, titulos e o icone animado do DSi) vem pronto do tools/setup/mkbanner.py:
+	# o -ba do ndstool 1.22.3 caia as vezes lendo o GIF animado (segmentation fault)
+	$(V)python ../tools/setup/mkbanner.py --titulo "$(GAME_FULL_TITLE)" --icone $(GAME_ICON) \
+		--anim icon_anim.gif --saida $(BUILDDIR)/banner.bin
 	$(V)$(BLOCKSDS)/tools/ndstool/ndstool -c $@ \
 		-7 $(ARM7ELF) -9 $(ELF) \
-		-b $(GAME_ICON) "$(GAME_FULL_TITLE)" \
+		-t $(BUILDDIR)/banner.bin \
 		$(NDSTOOL_ARGS)
-	@echo "  PAD     $@"
-	$(V)truncate -s $$(( 131072 << 0x$$(od -An -tx1 -j 20 -N 1 $@ | tr -d ' ') )) $@
+	@echo "  APARA   $@"
+	# corta a ROM no fim dos dados (header 0x80, em blocos de 512): o enchimento ate a
+	# potencia de dois eram ~56 MB de zeros, e o melonDS copia a ROM inteira para o
+	# cartao SD simulado (512 MB) - duas ROMs de 256 MB lotavam o cartao
+	$(V)truncate -s $$(( ( $$(od -An -tu4 -j 128 -N 4 $@ | tr -d ' ') + 511 ) / 512 * 512 )) $@
 
 $(ELF): $(OBJS)
 	@echo "  LD      $@"
 	$(V)$(LD) -o $@ $(OBJS) $(LDFLAGS)
+	@echo "  ENCAIXA $@"
+	$(V)python ../tools/setup/encaixa_en.py $@ ../fontes/texto_en.json || (rm -f $@ && false)  # o ingles do jogo (en_lugar.h)
 
 $(DUMP): $(ELF)
 	@echo "  OBJDUMP   $@"

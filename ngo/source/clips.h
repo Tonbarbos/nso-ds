@@ -307,4 +307,5 @@
 #define CLIP_STREAM_AME_OUT_C         304
 #define CLIP_STREAM_AME_OUT_F         305
 #define CLIP_STREAM_AME_OUT_G         306
-#define N_CLIPS 307
+#define CLIP_H                        307
+#define N_CLIPS 308

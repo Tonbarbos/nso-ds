@@ -6,6 +6,8 @@ void audio_init(void);
 void bgm_start(const char *file);
 void bgm_stop(void);
 void sfx(int id);
+void sfx_solto(const char *arq);     /* um efeito longo fora do sfx.dat (se_*.adp): lido na hora */
+void sfx_solto_livra(void);
 void sfx_vol(int id, int pct);       /* sfx em pct% do volume (as teclas) */
 void audio_vbl(void);           /* do vblank: o relogio do audio */
 void sfx_quadro(void);                 /* zera o registro do quadro */

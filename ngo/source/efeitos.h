@@ -94,6 +94,6 @@ extern volatile int ef_ky_vivo;
 void ef_ky_faixas_pega(void *top, void *bot);
 void ef_ky_faixas(uint32_t quadro);
 void ef_kyouizon_tela(uint8_t *dst, const uint8_t *src, const uint16_t *pal, uint16_t *pout,
-                      int w, uint32_t quadro, const ef_regiao_t *r);
+                      int w, uint32_t quadro, const ef_regiao_t *r, int y0, int y1);
 void ef_bleeding_pal(uint16_t *pout, const uint16_t *pal, int w);
 #endif

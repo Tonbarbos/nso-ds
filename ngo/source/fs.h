@@ -16,6 +16,7 @@ extern unsigned fs_repetidas, fs_falhas;
    vez por quadro) e uma linha por dia gravado. */
 void fs_diag_amostra(void);
 void fs_diag(const char *onde, int data, int dia, int lingua, unsigned vbl);
+void fs_bench(const char *txt);   /* ngo_bench.txt (a ROM de benchmark) */
 /* Os ultimos arquivos abertos (para a tela da quebra): todo fopen de quem
    inclui o fs.h passa por aqui. fs_arq[0] e o mais recente. */
 #define FS_NARQ 3
@@ -32,6 +33,8 @@ typedef struct {
     unsigned char himitu;       /* o secret.txt ja foi escondido no quarto */
     unsigned char fotos[16];    /* v3: as fotos de cena ja vistas (bit por foto) */
     unsigned char lingua;       /* v4: o idioma - 0 ingles, 1 japones */
+    unsigned short leg_tx, leg_ed;   /* v5: a cor da legenda (texto, borda; RGB15) */
+    unsigned char leg_fl;            /* v5: bit0 com borda, bit1 negrito, bit7 valido */
 } sav_t;
 int sav_le(sav_t *s);
 int sav_grava(const sav_t *s);
@@ -41,6 +44,8 @@ FILE *dados_abre(int n);
 /* Sem cartao SD, na ROM de emulador: o chip de save do cartucho (fs.c). */
 #include <stdint.h>
 int dados_no_chip(void);
+int fs_tem_save(void);
+extern unsigned short chip_st;   /* SONDA */
 uint32_t chip_dias(int n);
 int chip_dia_le(int n, int dia, unsigned char *buf, int len);
 int chip_dia_grava(int n, int dia, const unsigned char *buf, int len);

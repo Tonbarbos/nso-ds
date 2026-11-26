@@ -10,14 +10,26 @@
 // Data{N}_Day{M}.es3 (slots de save).
 
 #include <nds.h>
+#include "en_lugar.h"   /* o ingles do jogo: tools/setup/tira_ingles.py */
 /* O toque de mentira: com tq_falso ligado, o touchRead devolve tq_fx/tq_fy.
    E assim que o A aperta o OK dos finais, a figurinha e a resposta do JINE:
    cada tela continua tratando o toque como sempre. */
 static int tq_falso = 0, tq_fx = 0, tq_fy = 0;
+static int tq_giro = 0;          /* o angulo da tela torta do surto (io_gira_tick) */
 static inline void toque_le(touchPosition *p)
 {
     if (tq_falso) { p->px = (u16)tq_fx; p->py = (u16)tq_fy; p->rawx = p->rawy = 0; return; }
     touchRead(p);
+    if (tq_giro) {
+        // a tela torta do surto: o dedo aponta o que se VE; devolve o ponto da
+        // imagem que o giro pos ali (tex = M*(tela - C) + S; C e S no centro)
+        int cs = cosLerp(tq_giro), sn = sinLerp(tq_giro);      /* 4.12 */
+        int dx = p->px - 128, dy = p->py - 96;
+        int x = 128 + ((cs * dx - sn * dy + 2048) >> 12);
+        int y = 96 + ((sn * dx + cs * dy + 2048) >> 12);
+        p->px = (u16)(x < 0 ? 0 : x > 255 ? 255 : x);
+        p->py = (u16)(y < 0 ? 0 : y > 191 ? 191 : y);
+    }
 }
 #define touchRead toque_le
 #include <malloc.h>
@@ -128,7 +140,7 @@ static int sm_dli(void);          /* e quanto os icones da barra andam */
 /* Happy End World: nao conta na grade (EndingManager tira o NetShut), entao
    fica fora do N_FIM, com o nome e o osimai aqui. */
 #define FIM_NETSHUT 24
-#define FIM_NOME(q)     ((q) == FIM_NETSHUT ? "Happy End World" : fim_nome[q])
+#define FIM_NOME(q)     ((q) == FIM_NETSHUT ? EN_0 : fim_nome[q])
 static const char *fim_tit(int q);  /* o titulo na lingua do jogo (EndingMaster) */
 static int nome_cru = 0;            /* nome_2x: o texto ja vem traduzido */
 #define FIM_RAZAO(q, l) ((q) == FIM_NETSHUT ? ((l) ? "an angel's smile." : \
@@ -348,7 +360,7 @@ static int jn_pal_pend = 0;      /* a paleta do JINE vai no vblank, com a imagem
 #define CHINES (lingua == LINGUA_CN || lingua == LINGUA_TW)
 /* Quem desenhar os icones dos botoes: o nome entra nos creditos do GAME OVER
    e na tela de licencas. Vazio, a linha nao aparece. */
-#define BOTOES_AUTOR ""
+#define BOTOES_AUTOR "@alludrawz"
 #define N_LINGUA 11   /* os botoes da tela de idioma (o chines e um so), em paginas */
 /* japones ou chines: a fonte da Dinkie, linha de 12 px, quebra por caractere */
 #define CJK (lingua == LINGUA_JP || lingua == LINGUA_KO || lingua == LINGUA_VN || CHINES)
@@ -382,6 +394,7 @@ static int textw_u8(const char *s);
 static unsigned jp_le(const char **ps, const char *fim);
 static int jp_w(unsigned u);
 static int io_quebra(uint8_t *d, int x, int y, const char *m, int cols, int maxlin, uint8_t cor);
+static int u8_peq;   /* o coreano pequeno (fonte_ko7.dat): definido junto do text_u8 */
 static int text_u8(uint8_t *b, int x, int y, const char *s, uint8_t c);
 static int text_u8_esc(uint8_t *b, int x, int y, const char *s, int n, uint8_t c, int e);
 static const char *dia_txt(int n);                 /* "DAY 15" no idioma */
@@ -561,7 +574,7 @@ static int jn_clip = JN_TOP;
 #define JN_COLS    (KY_SURTO ? 28 : 34)
 #define JN_LINE    (CJK ? 13 + VLP : 9)
 #define JN_GAP     4
-#define JN_AVA_X   (KY_SURTO ? 24 : 4)    /* a foto dela */
+#define JN_AVA_X   (KY_SURTO ? 22 : 2)    /* a foto dela (25 px, a metade exata da do jogo) */
 #define JN_BUB_X   (KY_SURTO ? 50 : 30)   /* onde comeca o balao da Ame */
 /* Onde termina o balao do JOGADOR. No surto ele tambem tem de parar antes
    da banda da direita. */
@@ -653,7 +666,7 @@ static int jn_clip = JN_TOP;
 #define SC_READ    2   /* comeca a ler os escolhidos */
 #define SC_RAINBOW 3   /* barra de superchat vazia; a cor em bad */
 #define CLIP_NONE  0xFFFF   /* tambem no livescript.h: o live.dat passou de 255 clipes */
-#define LIVE_TITLE "Here Comes KAngel!"
+#define LIVE_TITLE EN_1
 #define PL_SPR_X   5
 #define PL_SPR_Y  38
 #define PL_GO_X   PL_SPR_X
@@ -800,6 +813,20 @@ static uint16_t kk_buf[256];
    dia; 4+ = a musica pode estalar), H = heap livre em KB. Desligar (0) antes
    de publicar. */
 #define PERF_SONDA 0
+static volatile unsigned pf_dd, pf_t16, pf_ocu;
+/* o que o laco ainda faz DEPOIS do t16_tick ate o swiWaitForVBlank, em linhas
+   de varredura (o maior recente, descendo devagar): as faixas do efeito param
+   antes disso. Sem a folga elas iam ate perto do vblank, o resto do laco o
+   passava e o jogo esperava um quadro inteiro - na mesa do My Religion (o
+   Kakusei) eram ~24 voltas por segundo. */
+static int t16_depois = 20;
+static unsigned t16_fim_ts;   /* sonda: draw_desktop/s, linhas no t16_tick, linhas ocupadas */
+static inline unsigned pf_agora(void)
+{   /* linhas de varredura desde o boot (o vblank comeca na 192) */
+    unsigned v; int c;
+    do { v = vbl_count; c = REG_VCOUNT; } while (v != vbl_count);
+    return v * 263u + (unsigned)(c >= 192 ? c - 192 : c + 71);
+}
 #ifndef GO_TESTE       /* TESTE (make GOT=1): o GAME OVER logo na tela de saves */
 #define GO_TESTE 0
 #endif
@@ -1036,6 +1063,7 @@ static const uint16_t *kk(const uint16_t *p)
    de trabalho, que nao esta na tela enquanto a live roda. */
 #define SC_N   8
 #define C_SC0  205
+#define C_CHATZ 226             /* o cinza do chat (CommentBg 0,8) na paleta da live */
 #define C_ST0  221             /* as 5 cores do botao START na paleta da live (sem anonimos ali) */
 static const uint16_t sc_rgb[SC_N] = {
     ARGB16(1, 28, 10, 10),   /* Red        */
@@ -1221,16 +1249,39 @@ static int mp_sel = 0;
 static int tr_t = 0;
 static int tr_fim = 0;
 static int mt_pend = 0;
-static const char *const MT_PARTE[3] = { "Noon", "Dusk", "Night" };
-static const char *const TW_NAME[2]   = { "OMGkawaii Angel-chan", "Ame" };
-static const char *const TW_HANDLE[2] = { "@x_angelkawaii_x", "@raincandy_U" };
+static const char *const MT_PARTE[3] = { EN_2, EN_3, EN_4 };
+static const char *const TW_NAME[2]   = { "OMGkawaii Angel-chan", EN_5 };
+static const char *const TW_HANDLE[2] = { EN_6, EN_7 };
 static uint16_t pal_tw[256], pal_tw_top[256];
 static int tw_pend = 0, tw_top_pend = 0;
 static uint8_t tw_dia[N_TWPAIR];   /* em que dia cada dupla foi publicada */
+/* Os seguidores quando a dupla saiu, em passos de 7% (tw_seg_cod): o RT e o
+   favorito da KAngel saem deles, como no TweetData do original. 0 = save antigo,
+   vale o numero fixo do mktweet (25 mil seguidores). */
+static uint8_t tw_seg[N_TWPAIR];
+static uint8_t jn_usada[(N_JINE_MSG + 7) / 8];   /* as falas avulsas que ja sairam (jn_recv) */
+static int tw_par = -1;            /* a dupla do post que esta sendo desenhado (tw_conta) */
+static uint8_t tw_seg_cod(long f)
+{
+    if (f < 1) f = 1;
+    int v = 1 + (int)(logf((float)f) / 0.0676586f + 0.5f);   /* ln 1,07 */
+    return (uint8_t)(v > 255 ? 255 : v);
+}
+static int day;                    /* (definido mais abaixo) */
+static void tw_publica(int par)
+{
+    if (par < 0 || par >= N_TWPAIR) return;
+    tw_dia[par] = (uint8_t)day;
+    tw_seg[par] = tw_seg_cod(followers);
+}
 /* Ja saiu algum post? Antes do primeiro o Tuiter nem esta na barra de tarefas
    (rodada 6, item 7). */
+static int tw_out, day;          /* definidos mais abaixo */
 static int tw_tem(void)
 {
+    /* o primeiro post sai no dia 1: dali em diante o passarinho esta sempre na
+       barra, mesmo num save sem o historico (tw_dia) - o do dia 8 ficava sem */
+    if (day >= 2 || tw_out) return 1;
     for (int p = 0; p < N_TWPAIR; p++) if (tw_dia[p]) return 1;
     return 0;
 }
@@ -1244,7 +1295,7 @@ static int tw_visto = 0;
 static int tw_zoom_b = 0, tw_zoom_k = 0;
 static int tw_iy_b = 0, tw_ih_b = 0;   /* a foto da tela de baixo, como saiu */
 static int tw_out = 0;
-static const char *const DAYPART[4] = { "Noon", "Dusk", "Night", "Way too late" };
+static const char *const DAYPART[4] = { EN_2, EN_3, EN_4, EN_8 };
 static const char *const HG_SUB[N_HG]  = { "", "Together", "" };
 static int dt_pend = 0;
 static const uint16_t *dt_pal = 0;
@@ -1313,7 +1364,7 @@ static int tm_old[N_STATS];
 static int tm_ord[N_STATS];
 static int tm_n = 0;
 static int tm_t = -1;
-static const char *const HG_NOME[N_HG] = { "Play Game", "Spend Time Together",
+static const char *const HG_NOME[N_HG] = { EN_9, EN_10,
                                            "***" };
 /* Ending_Lust: dali em diante a janela do Hang Out so tem uma opcao, repetida
    nas tres posicoes, e nao fecha mais. */
@@ -1322,19 +1373,19 @@ static int lu_vezes = 0;          /* quantas ja foram, de tres */
 static const char *hg_nome(int i)
 {
     if (lu_so_sexo) return HG_NOME[2];
-    return (i == 2 && chapada) ? "Have Chem***" : HG_NOME[i];
+    return (i == 2 && chapada) ? EN_11 : HG_NOME[i];
 }
 static int hg_ico(int i) { return lu_so_sexo ? 2 : i; }
 static int hg_sel = 0;
-static const char *const HG_DESC[N_HG] = { "Let's play a game together!",
-                                           "Have a chat with Ame.",
-                                           "Love is in the air." };
-static const char *const SL_NOME[N_SL] = { "Sleep Until Dusk",
-                                           "Sleep Until Night",
-                                           "Sleep Until Tomorrow" };
-static const char *const SL_DESC[N_SL] = { "Take a little nap.",
-                                           "Sleep until you have to stream.",
-                                           "Skip the stream and go to bed." };
+static const char *const HG_DESC[N_HG] = { EN_12,
+                                           EN_13,
+                                           EN_14 };
+static const char *const SL_NOME[N_SL] = { EN_15,
+                                           EN_16,
+                                           EN_17 };
+static const char *const SL_DESC[N_SL] = { EN_18,
+                                           EN_19,
+                                           EN_20 };
 static unsigned pg_vbl0 = 0;
 static int pg_t = 0, pg_fim = 0;
 static int nt_sel = 0;
@@ -1360,9 +1411,9 @@ static int primeira_live = 1;
 static int live_dia0 = 0;        /* a live que acabou foi a primeira (Day0_Poketter_001) */
 static int gain_f = 0, gain_s = 0;
 static const char *const LIVE_SPD[3] = {
-    "Stream Speed: As Usual",
-    "Stream Speed: Overexcited Rambler",
-    "Stream Speed: Blue Hedgehog",
+    EN_21,
+    EN_22,
+    EN_23,
 };
 static const int LIVE_SPD_MS[3] = { 3000, 1000, 300 };
 static int live_speed = 0;
@@ -1370,6 +1421,10 @@ static uint16_t *l_pal, *l_clip, *l_key;
 static int live_hold = 180;
 static int live_fim = 0;
 static const char *live_pg = 0;
+/* Live.setAnti (o Picking a Fight with My Haters): o post do hater num balao no
+   alto da tela. Sai quando a fala seguinte dela termina de aparecer. */
+static const char *live_anti = 0;
+static int live_anti_some = 0;
 static int live_pglen = 0;
 static int live_rev = 0;
 static int live_revq = 0;
@@ -1378,6 +1433,7 @@ static uint16_t pal_boot[256], pal_bottom[256], pal_tl[256], pal_top[256],
                 pal_login[256], pal_fade[256];
 static int  live_loop = 1;
 static int tip_qual = -1;
+static const char *tip_port = 0;   /* texto do port no balao do gatinho (ja traduzido) */
 static int tip_y = 0;
 static int tip_x = 40;   /* para onde o rabinho aponta */
 static int tip_rosto = 0;
@@ -1574,6 +1630,7 @@ static int ky_surto = 0;
 static int ky_kw = -1;
 static uint16_t ky_pal_a[256], ky_pal_b[256];
 static int ky_pal_ok;
+static int ky_y = -1;            /* o Kyouizon em pedacos: a linha (0..383); -1 nada */
 static int ky_anim = 0;          /* so cresce: o ky_t zera a cada fala */
 static unsigned ky_vbl = 0;      /* o relogio da cena e o vblank */
 static int ky_red = 0;           /* de quantas em quantas voltas redesenha */
@@ -1640,6 +1697,7 @@ static int ev2_opc = -1;         /* pc do E2_OPT no ar, -1 = nenhum */
 static int ev2_kb = 0, ev2_kbt = 0;   /* 1 esperando o JINE, 2 digitando */
 static int ev2_nade = 0;         /* esperando os tres carinhos */
 static int ev2_act = 0;          /* a acao forcada que falta rodar */
+static int ev_acao_propria = 0;  /* a proxima acao foi a conversa que mandou: nao a derruba */
 static int ev2_call = 0;         /* a janela da ligacao no ar */
 static int ev2_mapa = 0;         /* Event_DateHolic: o mapa nao fecha */
 static int ev2_manha = 0;        /* a manha pede a conversa do dia */
@@ -1706,7 +1764,7 @@ static int dy_rastro = 0;              /* o coracao com rastro (Happy End World)
 #define KB_TOP   244             /* topo da faixa do teclado */
 #define KB_FLD_H 42              /* o campo: quatro linhas */
 #define KB_KY    (KB_TOP + KB_FLD_H + 6)
-#define KB_COLS  39
+#define KB_COLS  37              /* 39 cabiam, mas a cruz (o icone) mora no canto da primeira linha e cobria a ultima letra */
 #define KB_MIN   100             /* LongMessageAsync: n.Length >= 100 */
 static char kb_buf[KB_MAX + 1];
 static int kb_on = 0, kb_n = 0, kb_sh = 0;
@@ -1841,6 +1899,7 @@ static int nd_do_jine = 0;  /* veio do surto: a conversa continua na tela */
 static void ky_limpa(void);  /* definido junto com a cena do surto */
 static void ky_efeito(void);
 static void jn_sumaho(void);
+static void ev_chegou(const char *t);   /* a fala dela chegou: aviso ou som */
 static int fim_a_vista(void);
 static int nd_fase = 0;
 static int nd_t = 0;
@@ -2064,7 +2123,7 @@ static void opc_texto(uint8_t *b, int x, int y, const char *m)
 /* --- a janela de login ---------------------------------------------------
    Ela passa a credencial no JINE e o botao so funciona quando o campo bate.
    O teclado e por toque: as quatro fileiras cobrem o que a senha precisa. */
-#define LG_SENHA  "angelkawaii2"
+#define LG_SENHA  EN_24
 #define LG_MAX    16
 #define LG_KW     23              /* uma tecla */
 #define LG_KH     14
@@ -2098,6 +2157,22 @@ static const char *const BGM_DT[5] = {
 static int bgm_dt = -1;         /* qual faixa do desktop esta no ar */
 static int bgm_cena = 0;        /* a faixa de uma conversa esta no ar (ate o dia virar) */
 
+/* Event_CheckBGM roda no COMECO do dia (e de novo de manha/de noite com estresse
+   80+): a faixa e escolhida ali e fica o dia todo, mesmo que os seguidores
+   passem de 5 ou 10 mil numa live. No dia 1 ele nao escolhe: toca a que o
+   AfterLogin pos, a mainloop_normal. */
+static int bgm_q_dia = -1;
+static void bgm_checa(void)
+{
+    if (day <= 1) { bgm_q_dia = 1; return; }
+    int q = 0;
+    if (followers >= 5000)  q = 1;
+    if (followers >= 10000) q = 2;
+    if (day >= 11)          q = 3;
+    if (day >= 20)          q = 4;
+    bgm_q_dia = q;
+}
+
 static void bgm_desktop(void)
 {
     // Scenario_..._AfterLogin: no Dia 1 a musica so entra DEPOIS do login. Ate
@@ -2106,11 +2181,8 @@ static void bgm_desktop(void)
     // acontecia: a musica simplesmente nao entrava depois do login.
     if (rot_on && !rot_logado) { bgm_stop(); bgm_dt = -1; return; }
     if (bgm_cena) return;
-    int q = 0;
-    if (followers >= 5000)  q = 1;
-    if (followers >= 10000) q = 2;
-    if (day >= 11)          q = 3;
-    if (day >= 20)          q = 4;
+    if (bgm_q_dia < 0) bgm_checa();
+    int q = bgm_q_dia;
     // So troca quando a faixa muda de verdade: reiniciar o mesmo arquivo dava
     // um corte na musica a cada volta para a area de trabalho.
     if (q != bgm_dt) { bgm_dt = q; bgm_start(BGM_DT[q]); }
@@ -2127,7 +2199,7 @@ static int st_alvo = -1;
 static int sumaho = 0;
 static int anim_base_i = 0;      /* WebCamManager.baseAnim: a pose sorteada */
 static const char *const BIOS_LINES[] = {
-    "Needy Girl Overdose",
+    EN_25,
     "Copyright (C) 2020-",
     "",
     "NGO BIOS Rev1.0",
@@ -2155,6 +2227,14 @@ static uint8_t live_hiro[LIVE_ROWS];
 static int lv_sobe = 0;
 static uint32_t lv_sobe_v0 = 0;
 static int sub_estilo = 4;
+/* A legenda da live, escolhida na tela Subtitle Color (Control Panel) e gravada
+   na configuracao: a cor do texto e da borda (RGB15), com/sem borda, negrito.
+   O padrao e o rosa com borda escura de sempre; a faixa fica opaca na live
+   (a 12/16 ela misturava a letra com a imagem e o rosa saia desbotado). */
+#define LEG_TX0 ARGB16(1, 31, 11, 23)
+#define LEG_ED0 ARGB16(1, 2, 1, 6)
+static uint16_t leg_cor[2] = { LEG_TX0, LEG_ED0 };
+static uint8_t leg_borda = 1, leg_negrito = 0;
 
 /* --- o que esta la no fim do arquivo, usado aqui em cima --- */
 static void enter_epi(void);
@@ -2182,6 +2262,7 @@ static void bgm_load(const char *path);
 static void bn_soma(int *c, int d, int teto);
 static void box(int x, int y, int w, int h, uint8_t c);
 static void chip_angel(void);
+static int angel_manha = 0;     /* Scenario_Angel/PR1 desta manha: nao ha conversa sorteada */
 static int chip_espera(int jk);
 static int chip_espera_lugar(const char *lugar);
 static int emoji_blit(uint8_t *b, int x, int y, int gi);
@@ -2226,6 +2307,7 @@ static void jn_st_borda(int i);
 static void draw_text(int x, int y, const char *s, uint8_t c);
 static void draw_timeline(void);
 static void draw_tip(void);
+static unsigned lv_tut_vbl = 0;   /* Haishin_Day0: o SEE YOU entrou */
 static int lv_tut = 0, lv_tut_q = -1, lv_tut_t = 0, lv_tut_fim = 0;   /* baloes do P-chan na live */
 static void draw_trip(void);
 static void draw_user(void);
@@ -2254,6 +2336,7 @@ static void fx_blocos(uint8_t *d, int g, int t);
 static void fx_pal(uint16_t *dst, const uint16_t *src, int g);
 static void fx_psyche(uint8_t *d, int t);
 static void fx_video(uint8_t *d, const uint8_t *v);
+static void fx_video43(uint8_t *d, const uint8_t *v);
 static void fx_quadro(int g);
 /* a tela de 16 bits dos efeitos novos (definida perto do fx_quadro) */
 #define T16_WEED  1
@@ -2312,7 +2395,10 @@ static void jn_text_at(int x, int y, const char *t, int n, uint8_t c);
 static void jn_tick(void);
 static uint8_t jn_wall(int x, int y);
 static void live_advance(void);
+static int live_mob_n = 0, live_mob_h = 0, live_mob_k = -1;   /* Live.AddMob: quantos faltam, a hora, o sorteado */
 static void live_diz(const char *t);
+static void live_diz_aspas(const char *t);
+static int live_extra_de(int sl, int k);
 static int live_dur(const script_t *e);
 static void live_feed_push(int idx, int hot);
 static int live_lines(const char *t, const char **ini, int *len);
@@ -2331,6 +2417,7 @@ static void pg_dim(int amt);
 static void pill_blit(const uint8_t *p, int w, int h, int x, int y);
 static pill_fx_t pill_efeito(void);
 static int pill_livre(int i);
+static int pill_teste = 0;        /* o Data8 de teste: todos os remedios liberados */
 static void pill_sprite(const uint8_t *p, int w, int h, int x, int y);
 static int pill_tier(void);
 static void pk_chip(int t);
@@ -2540,11 +2627,11 @@ static int tm_teto(int i)
    frase da faixa em que o status parou (Status_*00/20/40/60/80). */
 static const char *const TM_TOPIC[N_STATS][5] = {
     { 0, 0, 0, 0, 0 },                                   /* Followers nao tem */
-    { "Let's go let's go!", "I can keep going!", "I'm kind of tired...",
-      "I hate this", "Please kill me" },                 /* Stress */
-    { "Indifferent", "FWB", "Taken", "I like you", "I love you!" },
-    { "Fine RN", "Shaky", "On the brink", "Trainwreck",
-      "Self-destructing" },                              /* Mental Darkness */
+    { EN_26, EN_27, EN_28,
+      EN_29, EN_30 },                 /* Stress */
+    { EN_31, EN_32, EN_33, EN_34, EN_35 },
+    { EN_36, EN_37, EN_38, EN_39,
+      EN_40 },                              /* Mental Darkness */
 };
 
 static int tm_qdif[N_STATS];
@@ -2554,25 +2641,25 @@ static int tw_drag0 = 0;
 
 
 /* As opcoes do menu Internet, com os efeitos do CmdMaster. */
-static const net_t NET_YT = { 1, 0, -4, 0, 0, "Video Streaming",
-                              "Watch a movie or some anime online." };
-static const net_t NET_EG = { 1, 0, 0, 1, -2, "Vanity Search",
+static const net_t NET_YT = { 1, 0, -4, 0, 0, EN_41,
+                              EN_42 };
+static const net_t NET_EG = { 1, 0, 0, 1, -2, EN_43,
                               "See what people are saying about KAngel." };
-static const net_t NET_DE = { 2, 0, -8, 4, -10, "Dinder",
-                              "De-stress on Dinder." };
+static const net_t NET_DE = { 2, 0, -8, 4, -10, EN_44,
+                              EN_45 };
 /* Tweeter, na ordem do switch do CommandManager */
 static const net_t NET_TW[5] = {
-    { 1, 1,  2, 0, 0, "Daily Tweet",    "Post something normal." },
-    { 1, 2,  5, 0, 0, "Business Tweet", "Advertise KAngel's streams a little." },
-    { 1, 0, -4, 3, 0, "Vent on Main",   "Make a vent-y post." },
-    { 1, 0, -8, 5, 0, "Bash Others",    "Talk shit on your private account." },
-    { 1, 5,  2, 0, 0, "Muse",           "Muse on Tweeter." },
+    { 1, 1,  2, 0, 0, EN_46,    EN_47 },
+    { 1, 2,  5, 0, 0, EN_48, EN_49 },
+    { 1, 0, -4, 3, 0, EN_50,   EN_51 },
+    { 1, 0, -8, 5, 0, EN_52,    EN_53 },
+    { 1, 5,  2, 0, 0, EN_54,           EN_55 },
 };
 /* Forum anonimo, por faixa de escuridao */
 static const net_t NET_2CH[3] = {
-    { 1, 0,  2, 2, -2, "Search Opinions", "See what the anons are saying." },
-    { 1, 0,  2, 4, -2, "Go Undercover",   "Go undercover as an anon." },
-    { 1, 0, -2, 6, -2, "Stir Shit",       "Flame other people as an anon." },
+    { 1, 0,  2, 2, -2, EN_56, EN_57 },
+    { 1, 0,  2, 4, -2, EN_58,   EN_59 },
+    { 1, 0, -2, 6, -2, EN_60,       EN_61 },
 };
 
 
@@ -2650,7 +2737,9 @@ static void tm_panel(int dx, int dy)
     fill_b(sub_gfx, dx + TM_X, dy + TM_Y, TM_PW, 1, C_BUBED);
     fill_b(sub_gfx, dx + TM_X, dy + TM_Y + 11, TM_PW, 1, C_BUBED);
     fill_b(sub_gfx, dx + TM_X + 3, dy + TM_Y + 3, 6, 6, C_BUBED);
-    text_cabe(sub_gfx, dx + TM_X + 12, dy + TM_Y + 2, "Task Manager", TM_PW - 16, C_BUBED, 0);
+    u8_peq = 1;                    /* coreano: a Galmuri7 (fonte_ko7.dat) */
+    text_cabe(sub_gfx, dx + TM_X + 12, dy + TM_Y + 2, EN_62, TM_PW - 16, C_BUBED, 0);
+    u8_peq = 0;
 
     for (int i = 0; i < tm_lim; i++) {
         int y = stat_rows[i].y;
@@ -2658,9 +2747,11 @@ static void tm_panel(int dx, int dy)
         // Manager do jogo. Uma linha so: ate o grafico (ou ate o fim, no
         // Seguidores, que nao tem grafico).
         {
-            const char *rot = (i == 3) ? (CJK ? "Darkness" : "Mental Darkness") : stat_rows[i].label;
+            const char *rot = (i == 3) ? (CJK ? EN_63 : EN_64) : stat_rows[i].label;
             int rw = (i == 0 ? 250 : TM_GX - 3) - (TM_X + 30);
+            u8_peq = 1;
             text_cabe(sub_gfx, dx + TM_X + 30, dy + y - 5, rot, rw, C_SEL, 0);
+            u8_peq = 0;
         }
 
         // Durante a revelacao o numero sobe do valor antigo ate o novo.
@@ -2806,7 +2897,7 @@ static void draw_stat_delta(int x, int y, const char *label, int old, int delta)
         int nv = old + delta;
         // o teto de cada um: o estresse vai a 120 depois do surto e o afeto a 120
         // depois da visita aos pais (a previa limitava tudo a 100)
-        int teto = !strcmp(label, "Stress") ? stress_teto : !strcmp(label, "Affection") ? amor_teto : 100;
+        int teto = !strcmp(label, EN_65) ? stress_teto : !strcmp(label, EN_66) ? amor_teto : 100;
         if (nv < 0) nv = 0;
         if (nv > teto) nv = teto;
         utoa_r((unsigned)nv, t);
@@ -2927,7 +3018,7 @@ static void draw_preview_cheio(void)
     // efeito do que estiver marcado - o mesmo formato das outras acoes.
     if (preview == 1) {
         const int8_t *e = hg_ef(hg_sel);
-        text_b(sub_gfx, PV_X + 6, PV_Y + 3, "Hang Out", C_TEXT);
+        text_b(sub_gfx, PV_X + 6, PV_Y + 3, EN_67, C_TEXT);
         for (int i = 0; i < N_HG; i++) {
             int cx = hg_cx(i);
             if (i == hg_sel) {
@@ -2955,7 +3046,7 @@ static void draw_preview_cheio(void)
                hg_nome(hg_sel), C_SEL);
         int nd = text_wrap(PV_X + 6, yh + 11, cols,
                   (hg_sel == 2 && chapada && !lu_so_sexo)
-                      ? "You're toxic, I'm slippin' under."
+                      ? EN_68
                       : HG_DESC[lu_so_sexo ? 2 : hg_sel], C_TEXT);
 
         // Jogar sobe o Gamer Girl, que multiplica o seguidor do Letsplay; o
@@ -2972,16 +3063,16 @@ static void draw_preview_cheio(void)
             if (ps < 11) ps = 11;
             y2 = y0 + 1;
         } else ps = pv_passo(y0, ybn - 3, nr, &y2);
-        if (e[0]) { draw_stat_delta(PV_X, y2, "Stress",    stress,    e[0]); y2 += ps; }
-        if (e[2]) { draw_stat_delta(PV_X, y2, "Affection", affection, e[2]); y2 += ps; }
-        if (e[1]) { draw_stat_delta(PV_X, y2, "Darkness",  darkness,  e[1]); y2 += ps; }
+        if (e[0]) { draw_stat_delta(PV_X, y2, EN_65,    stress,    e[0]); y2 += ps; }
+        if (e[2]) { draw_stat_delta(PV_X, y2, EN_66, affection, e[2]); y2 += ps; }
+        if (e[1]) { draw_stat_delta(PV_X, y2, EN_63,  darkness,  e[1]); y2 += ps; }
         int alt = pv_compacto ? 10 : 20;
         pv_compacto = 0;
         // com tres status (o ***) as linhas descem ate o bonus: ele vai logo
         // depois delas, colado no horario, em vez de ficar por baixo
         if (y2 - ps + alt > ybn) ybn = y2 - ps + alt;
-        if (hg_sel == 0) bn_curta(PV_X + 6, ybn, "Gamer Girl", bn_game, 1);
-        else             bn_curta(PV_X + 6, ybn, "Experience", bn_exp, 1);
+        if (hg_sel == 0) bn_curta(PV_X + 6, ybn, EN_69, bn_game, 1);
+        else             bn_curta(PV_X + 6, ybn, EN_70, bn_exp, 1);
 
         pv_tempo_fim = tempo_curto(sub_gfx, PV_X + 6, PV_Y + PV_H - 14, daypart, e[3], C_TEXT);
         bt_pv = 1;
@@ -2993,7 +3084,7 @@ static void draw_preview_cheio(void)
     if (preview == 2) {
         const int8_t *e = SL_EF[sl_sel][daypart % 3];
         int n = sl_n(), col = (PV_W - 2 * PV_LR) / (n ? n : 1);
-        text_b(sub_gfx, PV_X + 6, PV_Y + 3, "Sleep", C_TEXT);
+        text_b(sub_gfx, PV_X + 6, PV_Y + 3, EN_71, C_TEXT);
         for (int i = 0; i < N_SL; i++) {
             if (!sl_livre(i)) continue;
             int cx = PV_X + PV_LR + col / 2 + sl_col(i) * col;
@@ -3019,8 +3110,8 @@ static void draw_preview_cheio(void)
         int y2 = yh + 11;
         y2 += text_wrap(PV_X + 6, y2, cols, SL_DESC[sl_sel], C_TEXT) * 9 + 4;
         int ps = pv_passo(y2, PV_Y + PV_H - 18, 2, &y2);
-        draw_stat_delta(PV_X, y2, "Stress",   stress,   e[1]); y2 += ps;
-        draw_stat_delta(PV_X, y2, "Darkness", darkness, e[2]);
+        draw_stat_delta(PV_X, y2, EN_65,   stress,   e[1]); y2 += ps;
+        draw_stat_delta(PV_X, y2, EN_63, darkness, e[2]);
 
         pv_tempo_fim = tempo_curto(sub_gfx, PV_X + 6, PV_Y + PV_H - 14, daypart, e[0], C_TEXT);
         bt_pv = 1;
@@ -3033,7 +3124,7 @@ static void draw_preview_cheio(void)
 
     char b[12];
     if (a->follower) {
-        text_b(sub_gfx, PV_X + 6, y, "Followers", C_TEXT);
+        text_b(sub_gfx, PV_X + 6, y, EN_72, C_TEXT);
         utoa_r((unsigned)a->follower, b);
         text_b(sub_gfx, PV_X + 92, y, "+", C_SEL);
         text_b(sub_gfx, PV_X + 92 + FONT_W, y, b, C_SEL);
@@ -3041,9 +3132,9 @@ static void draw_preview_cheio(void)
     }
     {
         int ps = pv_passo(y, PV_Y + PV_H - 18, !!a->stress + !!a->favor + !!a->yami, &y);
-        if (a->stress) { draw_stat_delta(PV_X, y, "Stress",    stress,    a->stress); y += ps; }
-        if (a->favor)  { draw_stat_delta(PV_X, y, "Affection", affection, a->favor);  y += ps; }
-        if (a->yami)   { draw_stat_delta(PV_X, y, "Darkness",  darkness,  a->yami);   y += ps; }
+        if (a->stress) { draw_stat_delta(PV_X, y, EN_65,    stress,    a->stress); y += ps; }
+        if (a->favor)  { draw_stat_delta(PV_X, y, EN_66, affection, a->favor);  y += ps; }
+        if (a->yami)   { draw_stat_delta(PV_X, y, EN_63,  darkness,  a->yami);   y += ps; }
     }
 
     // custo de tempo
@@ -3069,7 +3160,7 @@ static int lg_certo(void)
 #define LG_BTN_ST 22                  /* o START no canto direito do botao */
 static int lg_btn_w(void)
 {
-    int a = textw("Login"), b = textw("Login !");
+    int a = textw(EN_73), b = textw("Login !");
     int w = (a > b ? a : b) + 16 + LG_BTN_ST;   /* as duas formas: com e sem o "!" */
     return w < 84 ? 84 : (w > 240 ? 240 : w);
 }
@@ -3197,7 +3288,7 @@ static void draw_loginwin(void)
         }
         // a largura e a do texto TRADUZIDO (antes contava o ingles e o
         // "Iniciar sessao" passava do botao)
-        const char *rot = ok ? "Login !" : "Login";
+        const char *rot = ok ? "Login !" : EN_73;
         int w = textw(rot);
         text_b(jn_buf, bx + (LG_BTN_W - LG_BTN_ST - w) / 2, LG_BTN_Y + (CJK ? 4 : 6), rot,
                ok ? C_BAR : C_TEXT);
@@ -3219,6 +3310,7 @@ static void jn_pal_load(void)
     pal_jn[C_TRACK]   = ARGB16(1, 27, 24, 29);
     pal_jn[C_SEL]     = ARGB16(1, 30, 12, 22);
     pal_jn[C_TEXT]    = ARGB16(1, 6, 4, 12);
+    pal_jn[C_BUBED]   = ARGB16(1, 9, 4, 25);   /* o roxo do X (button_close) */
     pal_jn[C_PANEL]   = ARGB16(1, 29, 12, 21);   // barra rosa
     pal_jn[C_BAR]     = ARGB16(1, 31, 31, 31);
     pal_jn[C_JNBAR]   = ARGB16(1, 29, 25, 29);   // a barra clara (238,205,238)
@@ -3332,7 +3424,7 @@ static void draw_fim_dlg(uint8_t *b)
     // nao fazem nada aqui (a janela so sai pelo OK): sem eles.
     for (int i = 2; i < w - 2; i++) pxb(b, x + i, y + 14, fd_ed);
     fill_b(b, x + 5, y + 5, 6, 6, fd_tx);
-    text_b(b, x + 14, y + 4, "the end", fd_tx);
+    text_b(b, x + 14, y + 4, EN_74, fd_tx);
     // o motivo, centrado
     const char *rz = NULL;
     if (fim_atual >= 0 && CJK) {
@@ -3412,7 +3504,7 @@ static void draw_fim_dlg(uint8_t *b)
     {
         // o OK com chave propria: o "OK" solto e o "Applica" do Control
         // Panel no italiano, que aqui nao faz sentido
-        const char *ok = fim_atual == FIM_IDEON ? "Thank you" : "OK";
+        const char *ok = fim_atual == FIM_IDEON ? EN_75 : "OK";
         const char *t = (TRAD && fim_atual != FIM_IDEON) ? tr("EndingDialog_OK") : NULL;
         if (t && strcmp(t, "EndingDialog_OK") != 0) {
             // ja traduzido: desenhado cru (o text_b traduziria de novo o "OK")
@@ -3601,12 +3693,12 @@ static void bd_bloqueio(uint8_t *d, int quem)
     const char *t = BD_BLOQ[quem];
     if (CJK) {             /* os dois avisos pelo text_b, que traduz */
         text_b(d, (256 - textw(t)) / 2, 74, t, C_TEXT);
-        text_b(d, (256 - textw("Unable to view twits.")) / 2, 110, "Unable to view twits.", C_PANELED);
+        text_b(d, (256 - textw(EN_76)) / 2, 110, EN_76, C_PANELED);
         return;
     }
     // pelo text_cabe, que traduz (o tw_str nao: saia em ingles nas latinas)
     text_cabe(d, 8, 74, t, 240, C_TEXT, 1);
-    text_cabe(d, 8, 110, "Unable to view twits.", 240, C_PANELED, 1);
+    text_cabe(d, 8, 110, EN_76, 240, C_PANELED, 1);
 }
 
 // Ending_Bad. Os dois atos do original correm seguidos aqui: com os atalhos e a
@@ -3644,7 +3736,7 @@ static void bd_tick(void)
         if (bd_f == BD_ANTES) bgm_outra("bgm_eyami.raw");  /* BGM_event_yami */
         // traduzido, o "goodbye" ja veio junto da fala anterior
         if (TRAD && bd_f == N_BAD - 1 &&
-            strcmp(tr("Jine_Ending_bad002"), "Jine_Ending_bad002") != 0) {
+            strcmp(tr(EN_77), EN_77) != 0) {
             bd_fase = 1; bd_t = 0;
             return;
         }
@@ -4089,6 +4181,8 @@ static void bz_volta(void);
 static int bz_on;
 static void mg_comeca(void);
 
+static unsigned jn_desenhos = 0;   /* conta os draw_jine (o ky_tick nao repete) */
+static void ky_tick_fase(void);
 static void ky_tick(void)
 {
     if (!ky_on) return;
@@ -4097,7 +4191,7 @@ static void ky_tick(void)
     // quadros: contando voltas, a espera de uma fala longa passava de 7 s para
     // mais de 12 e a cena inteira arrastava.
     unsigned agora = vbl_count;
-    int d = (int)(agora - ky_vbl);
+    int d = (int)(agora - ky_vbl), pinta = 0;
     if (d < 1) d = 1;
     if (d > 20) d = 20;          /* um engasgo nao pode comer uma fala inteira */
     ky_vbl = agora;
@@ -4113,11 +4207,23 @@ static void ky_tick(void)
         // O redesenho continua contando VOLTAS: com o ky_t andando de tantos em
         // tantos quadros, o "& 3" caia em qualquer lugar e o efeito piscava.
         // (Um a cada 2: as chamas da Photopsia mudam a cada quadro no original.)
-        if ((++ky_red & 1) == 0) draw_jine();
+        if ((++ky_red & 1) == 0) pinta = 1;
     }
+    // A fala nova ja redesenha: o redesenho do efeito nao vai junto. Os dois
+    // na mesma volta (cada um sao as duas telas com o vermelho) eram o engasgo
+    // a cada mensagem - e a musica, sem ser alimentada, estalava.
+    unsigned n0 = jn_desenhos;
+    ky_tick_fase();
+    // (e so com a imagem anterior pronta: senao o ky_passo recomecava sempre)
+    if (pinta && ky_on && jn_desenhos == n0 && ky_y < 0) draw_jine();
+}
+
+static void ky_tick_fase(void)
+{
     switch (ky_fase) {
     case 0:                                   /* as cinco primeiras falas */
-        if (ky_t < ky_espera(fim_needy[ky_f])) return;
+        // (AddJineHistory: a espera da fala e DelaySkippable - o toque ou o A)
+        if (ky_t < ky_espera(fim_needy[ky_f]) && !jn_pula) return;
         ky_t = 0;
         jn_add(0, JK_NEEDY, ky_f, 0, 0);
         sfx(SND_JINE_RECEIVE);
@@ -4131,7 +4237,7 @@ static void ky_tick(void)
         return;
 
     case 2:                                   /* mais duas falas */
-        if (ky_t < ky_espera(fim_needy[ky_f])) return;
+        if (ky_t < ky_espera(fim_needy[ky_f]) && !jn_pula) return;
         ky_t = 0;
         jn_add(0, JK_NEEDY, ky_f, 0, 0);
         sfx(SND_HEARTBEAT);
@@ -4144,7 +4250,7 @@ static void ky_tick(void)
         if (ky_perg >= 0) return;             /* esperando a resposta */
         {
         int pg = ky_seq[ky_q];
-        if (ky_t < ky_espera(fim_needy[7 + pg])) return;
+        if (ky_t < ky_espera(fim_needy[7 + pg]) && !jn_pula) return;
         ky_t = 0;
         jn_add(0, JK_NEEDY, 7 + pg, 0, 0);
         sfx(SND_JINE_RECEIVE);
@@ -4195,7 +4301,7 @@ static void ky_tick(void)
         return;
 
     case 6:                                   /* JINE006 e o teclado */
-        if (ky_t < ky_espera(fim_needy[10])) return;
+        if (ky_t < ky_espera(fim_needy[10]) && !jn_pula) return;
         ky_t = 0;
         jn_add(0, JK_NEEDY, 10, 0, 0);        /* "do you ACTUALLY like me?" */
         sfx(SND_JINE_RECEIVE);
@@ -4574,7 +4680,7 @@ static const place_t *pl_de(int i)
     return i >= N_PLACE ? &pl_ginga : &places[i];
 }
 static const place_t PL_ZIKKA = { 0, 0, -10, 6, 0, 2, -1,
-                                  "Ame's Parents'", "Let's visit Ame's parents." };
+                                  EN_78, EN_79 };
 static unsigned mvk_vbl = 0;
 static int mv_gravou = 0;        /* isShurokued */
 
@@ -4637,7 +4743,7 @@ static void ll_tick(void)
     if (bm_t >= 0 && ++bm_t >= 264 && (state == ST_DESKTOP || state == ST_JINE) &&
         !ev_on && !ev2_on && fim_atual < 0) {
         bm_t = -1;
-        tw_dia[TWP_TRAUMA] = (uint8_t)day;     /* o primeiro ja saiu */
+        tw_publica(TWP_TRAUMA);                /* o primeiro ja saiu */
         tw_out = TWP_TRAUMA + 2;               /* e o segundo abre a janela */
         enter_tweet();
         return;
@@ -4668,6 +4774,67 @@ static void ll_tick(void)
    para 1 e as listras do SinPattern cobrem a tela - dali em diante ela nao volta. No fim o post
    da conta aberta e o isGedatsu, que arma o final. */
 #define GD_LAVA   5              /* a fala em que o Kakusei vai a peso 1 */
+#ifndef BENCH
+#define BENCH 0                  /* TESTE: a ROM de benchmark (make BENCH=1): na mesa, roda sozinha o
+                                    videoclipe e posts com foto em volta, e grava ngo_bench.txt no cartao */
+#endif
+#if BENCH
+static unsigned bn_voltas, bn_pior, bn_v0, bn_ant, bn_t0, bn_num;
+static const char *bn_cena = 0;
+static int bn_b_cedo = 0;
+static void bn_zera(void) { bn_voltas = 0; bn_pior = 0; bn_v0 = bn_ant = vbl_count; }
+/* uma volta do laco principal: o maior buraco entre duas (em quadros) */
+static void bn_volta(void)
+{
+    unsigned d = vbl_count - bn_ant;
+    bn_ant = vbl_count;
+    if (bn_voltas && d > bn_pior) bn_pior = d;
+    bn_voltas++;
+}
+static void bn_grava(const char *onde)
+{
+    char b[128];
+    unsigned q = vbl_count - bn_v0; if (!q) q = 1;
+    snprintf(b, sizeof b, "%5us %-6s %-5s #%-3u dura %3us voltas/s %2u pior %3u quadros",
+             (vbl_count - bn_t0) / 60, onde, bn_cena ? bn_cena : "-", bn_num, q / 60,
+             bn_voltas * 60 / q, bn_pior);
+    fs_bench(b);
+}
+/* Na mesa parada por 3 s: fecha a cena anterior no registro e abre a proxima.
+   A cada 7: o videoclipe, depois 6 posts com foto (metade saindo com o B no
+   meio do fade, metade com o post pronto). */
+static int bn_tique(void)
+{
+    static int n = 0, passo = 0, q = -1, ini = 0;
+    if (!ini) { ini = 1; bn_t0 = vbl_count; bn_zera(); fs_bench("    0s comeca"); }
+    if (state == ST_DESKTOP && fim_atual < 0 && !mv_on) n++; else n = 0;
+    if (n <= 180) return 0;
+    n = 0;
+    if (bn_cena) bn_grava("fim");
+    bn_num++;
+    if (passo % 7 == 0) {
+        bn_cena = "clipe";
+        bn_zera(); bn_grava("inicio"); bn_zera();
+        mv_comeca();
+    } else {
+        do q = (q + 1) % N_TWPAIR;
+        while (tw_pairs[q].k >= N_TWEET || tw_pairs[q].a >= N_TWEET ||
+               tweets[tw_pairs[q].k].img < 0 || tweets[tw_pairs[q].a].img < 0);
+        bn_cena = "post"; bn_b_cedo = passo & 1;
+        bn_zera(); bn_grava("inicio"); bn_zera();
+        tw_out = q + 1; enter_tweet();
+    }
+    passo++;
+    return 1;
+}
+/* o B do post: cedo (no meio do fade) ou com ele pronto ha 2 s */
+static int bn_tecla(void)
+{
+    if (state == ST_TWEET && bn_cena && bn_cena[0] == 'p' &&
+        tw_t >= (bn_b_cedo ? 20 : TW_T_PRONTO + 120)) return KEY_B;
+    return 0;
+}
+#endif
 static int gd_pend = 0, gd_on = 0, gd_f = 0;
 static unsigned gd_vbl = 0;
 
@@ -4676,6 +4843,12 @@ static void gd_comeca(void)
     gd_on = 1; gd_f = 0; gd_vbl = vbl_count;
     jn_add(0, JK_SEP, 6, 0, 0);      /* Jine_Label_Awake: "Wake up" */
     state = ST_JINE; t = 0;
+    // Ela vem do Tweeter (o post do Magic Paper): a tela de cima volta a ser a
+    // webcam, mas a paleta ainda era a do post - a Ame saia roxa e preta ate a
+    // sexta fala, quando o Kakusei recopia tudo.
+    if (!sl_vazio) set_top_pal(ame_anims[anim_i].pal);
+    anim_k = -1;                     /* o anim_tick redesenha o quadro */
+    dirty = 1;
     jn_pal_load();
     jn_pal_agora();
     jn_scroll = 0;
@@ -4689,12 +4862,18 @@ static void gd_tick(void)
     { static int f = 0; if (!f && state == ST_DESKTOP && fim_atual < 0) { f = 1; gd_comeca(); return; } }
 #endif
 #ifndef OT_TESTE
-#define OT_TESTE 0               /* TESTE: 15 o Event_Flower (foto do JINE), 14 a escolha de assunto da live, 13 a tela torta sempre (icones no giro), 11 a live do Dark Angel, 12 uma live comum, 10 a conversa do /st/ (Pinojien), 1 o *** abre sozinho na mesa, 2 o final Needy vivo, 3 o poema do Megaten, 4 o Nymphomania, 5 Rainbow, 6 Social Media, 7 surto */
+#define OT_TESTE 0               /* TESTE: 17 os posts com foto um a um, 16 o videoclipe, 15 o Event_Flower (foto do JINE), 14 a escolha de assunto da live, 13 a tela torta sempre (icones no giro), 11 a live do Dark Angel, 12 uma live comum, 10 a conversa do /st/ (Pinojien), 1 o *** abre sozinho na mesa, 2 o final Needy vivo, 3 o poema do Megaten, 4 o Nymphomania, 5 Rainbow, 6 Social Media, 7 surto */
+#endif
+#ifndef OT_LIVE
+#define OT_LIVE 0                /* TESTE: a live do OT_TESTE 12 (make OTL=n) */
+#endif
+#if BENCH
+    if (bn_tique()) return;
 #endif
 #if OT_TESTE
     { static int f = 0, n = 0; if (state == ST_DESKTOP && fim_atual < 0) n++; else n = 0;
       if (!f && n > 240) {
-        f = 1; if (OT_TESTE == 13) return; if (OT_TESTE == 15) { ev_i = 26; ev_on = 1; ev_f = 0; ev_t = 0; ev_opc = -1; ev_pend = -1; ev_lim = -1; ev_pino = 0; ev_kb_st = 0; return; } if (OT_TESTE == 14) { enter_pick(); return; } if (OT_TESTE == 11) { da_fim_pend = 1; return; } if (OT_TESTE == 12) { live_sel = scr_live = 0; enter_bank(); return; } if (OT_TESTE == 10) { ev_i = EV_PINO; ev_on = 1; ev_f = 0; ev_t = 0; ev_opc = -1; ev_pend = -1; ev_lim = -1; ev_pino = 0; ev_kb_st = 0; } else if (OT_TESTE == 9) { bz_on = 1; bz_volta(); } else if (OT_TESTE == 8) { ev_i = EV_INSTEAD; ev_on = 1; ev_f = 0; ev_t = 0; ev_opc = -1; ev_pend = -1; ev_lim = -1; ev_pino = 0; ev_kb_st = 0; } else if (OT_TESTE == 7) sr_teste(); else if (OT_TESTE == 6) { fim_atual = FIM_HAPPY; hp_on = 1; hp_ura_abre(); } else if (OT_TESTE == 5) rb_comeca(); else if (OT_TESTE == 4) lu_comeca(); else if (OT_TESTE == 3) mg_comeca(); else if (OT_TESTE == 2) nv_comeca(); else enter_love(); return; } }
+        f = 1; if (OT_TESTE == 17) { static int q = -1; f = 0; n = 0; do q = (q + 1) % N_TWPAIR; while (tw_pairs[q].k >= N_TWEET || tw_pairs[q].a >= N_TWEET || tweets[tw_pairs[q].k].img < 0 || tweets[tw_pairs[q].a].img < 0); tw_out = q + 1; enter_tweet(); return; } if (OT_TESTE == 16) { mv_comeca(); return; } if (OT_TESTE == 13) return; if (OT_TESTE == 15) { ev_i = 26; ev_on = 1; ev_f = 0; ev_t = 0; ev_opc = -1; ev_pend = -1; ev_lim = -1; ev_pino = 0; ev_kb_st = 0; return; } if (OT_TESTE == 14) { enter_pick(); return; } if (OT_TESTE == 11) { da_fim_pend = 1; return; } if (OT_TESTE == 12) { live_sel = scr_live = OT_LIVE; enter_bank(); return; } if (OT_TESTE == 10) { ev_i = EV_PINO; ev_on = 1; ev_f = 0; ev_t = 0; ev_opc = -1; ev_pend = -1; ev_lim = -1; ev_pino = 0; ev_kb_st = 0; } else if (OT_TESTE == 9) { bz_on = 1; bz_volta(); } else if (OT_TESTE == 8) { ev_i = EV_INSTEAD; ev_on = 1; ev_f = 0; ev_t = 0; ev_opc = -1; ev_pend = -1; ev_lim = -1; ev_pino = 0; ev_kb_st = 0; } else if (OT_TESTE == 7) sr_teste(); else if (OT_TESTE == 6) { fim_atual = FIM_HAPPY; hp_on = 1; hp_ura_abre(); } else if (OT_TESTE == 5) rb_comeca(); else if (OT_TESTE == 4) lu_comeca(); else if (OT_TESTE == 3) mg_comeca(); else if (OT_TESTE == 2) nv_comeca(); else enter_love(); return; } }
 #endif
     // Mesma espera de um quadro do Event_LongLine: o gancho vem de dentro do
     // fim da acao, e abrir a conversa ali embaralhava a ordem das falas.
@@ -4872,7 +5051,7 @@ static void hp_desenha_caixa_em(uint8_t *d);
 static void hp_desenha_caixa(void) { hp_desenha_caixa_em(sub_gfx); }
 static void hp_desenha_caixa_em(uint8_t *sub_gfx)
 {
-    const char *tit = hp_caixa == 1 ? "JINE" : "Social Media";
+    const char *tit = hp_caixa == 1 ? EN_80 : EN_81;
     const char *m = hp_caixa == 1 ? fim_happy[N_HAPPY - 1] : hp_ura_novo;
     fill_b(sub_gfx, HP_CX, HP_CY, HP_CW, HP_CH, C_PANELBG);
     for (int i = 0; i < HP_CW; i++) {
@@ -5005,7 +5184,7 @@ static void ura_desenha(void)
     // Cima: o ceu, as nuvens e a barra da janela.
     memcpy(mt_buf, ura_dat + 4 + 512, 256 * 192);
     fill_b(mt_buf, 0, 0, 256, 11, U_BAR);
-    text_b(mt_buf, 4, 2, "Social Media", U_BARTX);
+    text_b(mt_buf, 4, 2, EN_81, U_BARTX);
     mt_pend = 1;
 
     // Baixo: o cabecalho e o cartao.
@@ -5023,7 +5202,7 @@ static void ura_desenha(void)
     fill_b(d, URA_CX, URA_CY, URA_CW, URA_CH, U_CARD);
     for (int i = 0; i < URA_CW; i++) pxb(d, URA_CX + i, URA_CY + URA_CH - 1, U_EDGE);
     if (ura_fase == 0) {
-        text_b(d, 128 - textw("Followers") / 2, URA_CY + 7, "Followers", U_TEXT);
+        text_b(d, 128 - textw(EN_72) / 2, URA_CY + 7, EN_72, U_TEXT);
         for (int x = 40; x < 216; x++) pxb(d, x, URA_CY + 18, U_LINE);
         // A ordem da tela: BEE, Tomoko e o Abyss, que e ela - com a dica.
         static const uint8_t ORD[3] = { 2, 1, 0 };
@@ -5054,7 +5233,7 @@ static void ura_desenha(void)
     } else {
         // _blocked: o cartao some e so fica o aviso.
         text_b(d, 128 - textw(hp_ura_bloq) / 2, URA_CY + 56, hp_ura_bloq, U_TEXT);
-        text_b(d, 128 - textw("Unable to view twits.") / 2, URA_CY + 70, "Unable to view twits.", U_TEXT);
+        text_b(d, 128 - textw(EN_76) / 2, URA_CY + 70, EN_76, U_TEXT);
     }
     dmaCopy(d, sub_gfx, 256 * 192);
 }
@@ -6676,7 +6855,7 @@ static void ng_lista(int n)
                    TW_TITLE, C_PANEL);
             for (int x = tl_x + TL_BORDA; x < tl_x + tl_w - TL_BORDA; x++)
                 pxb(b, x, TL_BORDA + TW_TITLE - 1, C_SEL);
-            text_b(b, tl_x + TL_BORDA + 4, TL_BORDA, "Tweeter", C_BAR);
+            text_b(b, tl_x + TL_BORDA + 4, TL_BORDA, EN_82, C_BAR);
             botao_x(b, tl_x + tl_w - TL_BORDA - 13, TL_BORDA, C_BAR);
             // o B (sair) ao lado do X, quando ja da para sair. Na mesma linha do X: os dois
             // tem 9 px, a altura da barra (com TL_BORDA - 3 ele saia por cima dela)
@@ -7704,6 +7883,7 @@ static void st_paleta(void)
     pal_st[C_BAR]       = ARGB16(1, 10, 6, 15);
     pal_st[C_SEL]       = ARGB16(1, 8, 6, 19);
     pal_st[C_TEXT]      = ARGB16(1, 8, 6, 19);
+    pal_st[C_BUBED]     = ARGB16(1, 9, 4, 25);   /* o roxo do X (button_close) */
     pal_st[C_GOOD_BLUE] = ARGB16(1, 4, 15, 14);
     pal_st[C_DOWN]      = ARGB16(1, 25, 11, 13);
 }
@@ -7837,7 +8017,7 @@ static void av_comeca(void)
     preview = -1;
     // WebCamManager.GoOut(): ela sai do quarto.
     live_open();
-    live_set_clip(CAM_OUT(), 0);
+    live_clip = CLIP_NONE; live_set_clip(CAM_OUT(), 0);   /* sempre do comeco: o 2o Sleep do dia pedia o mesmo clipe e ela sumia parada */
     live_af = 0; live_ak = -1;
     sfx(SND_ZAZAZA);
     dt_pal = pal_bottom;
@@ -8034,7 +8214,8 @@ static void ev_talvez(void)
         ev_on = 1; ev_f = 0; ev_t = 0; ev_opc = -1; ev_pend = -1; ev_lim = -1; ev_pino = 0; ev_kb_st = 0;
         return;
     }
-    if (stress >= 80) return;
+    if (angel_manha) { angel_manha = 0; return; } /* a manha foi do Scenario_Angel */
+    if (stress >= 80) { bgm_checa(); return; }   /* Event_CheckBGM no lugar da conversa */
     ev2_escolhe();
 }
 
@@ -8169,7 +8350,7 @@ static int rotulo_nl(const char *t)
    ate y 119): quando o rotulo quebra, a segunda linha desce para o vazio de
    baixo - subir o icone o punha em cima do painel. */
 #define SX_YV SX_Y
-#define SX_HV (26 + (rotulo_nl("secret.txt") - 1) * ROT_LH)
+#define SX_HV (26 + (rotulo_nl(EN_83) - 1) * ROT_LH)
 
 static int rotulo_w(const char *t)
 {
@@ -8191,23 +8372,23 @@ static void dr_icones(void)
     const uint8_t *COR = txt_cor;
     if (preview < 0 && (SX_NA_MESA || sx_fase) && sx_fase < 3) {   /* o painel aberto cobre a mesa */
         ico_txt(d, SX_X, SX_YV, COR);
-        icone_rotulo(d, SX_X + 8, SX_YV + 17, "secret.txt");
+        icone_rotulo(d, SX_X + 8, SX_YV + 17, EN_83);
     } else if (sx_fase == 3 && sx_py / 16 < 192) {
         ico_txt(d, sx_px / 16, sx_py / 16, COR);     /* subindo e caindo */
     }
     if (preview < 0 && dr_tem()) {
         ico_txt(d, DR_X, DR_Y, COR);
-        icone_rotulo(d, DR_X + 8, DR_Y + 17, "Diary");
+        icone_rotulo(d, DR_X + 8, DR_Y + 17, EN_84);
     }
     // o da cruz: a mesma moldura dos atalhos, na area que o toque aceita
     // (larga o bastante para o nome traduzido: "Diario.txt" passava dos 50)
     if (preview < 0 && dk_sel == DK_SX && SX_NA_MESA && !sx_fase) {
-        int w = rotulo_w("secret.txt") + 4; if (w < 50) w = 50;
+        int w = rotulo_w(EN_83) + 4; if (w < 50) w = 50;
         box(SX_X + 8 - w / 2, SX_YV - 1, w, SX_HV + 1, C_SEL);
     }
     if (preview < 0 && dk_sel == DK_DR && dr_tem()) {
-        int w = rotulo_w("Diary") + 4; if (w < 50) w = 50;
-        box(DR_X + 8 - w / 2, DR_Y - 1, w, 2 + 26 + (rotulo_nl("Diary") - 1) * ROT_LH - 1, C_SEL);
+        int w = rotulo_w(EN_84) + 4; if (w < 50) w = 50;
+        box(DR_X + 8 - w / 2, DR_Y - 1, w, 2 + 26 + (rotulo_nl(EN_84) - 1) * ROT_LH - 1, C_SEL);
     }
 }
 
@@ -8217,21 +8398,22 @@ static void dr_pagina(void)
     uint8_t *b = dt_buf;
     fill_b(b, 0, 0, 256, 192, C_PANELBG);
     fill_b(b, 0, 0, 256, 12, C_PANEL);
-    text_b(b, 4, 2, "Diary", C_TEXT);
+    text_b(b, 4, 2, EN_84, C_TEXT);
     botao_x(b, 243, 1, C_TEXT);
+    bt_xb_x = 243; bt_xb_y = 1; bt_xb_st = ST_DIARIO;   /* o B desenhado ao lado do X */
     if (dr_sel < 0) {
         // a lista: cada diario numa linha
         for (int i = 0; i < dr_n; i++) {
             int y = 20 + i * 20;
             fill_b(b, 12, y, 232, 16, C_PANEL);
             for (int k = 0; k < 232; k++) { pxb(b, 12 + k, y, C_PANELED); pxb(b, 12 + k, y + 15, C_PANELED); }
-            char t[16] = "Diary";
+            char t[16] = { 0 }; strcpy(t, EN_84);   /* EN_84 mora no en_lugar.c */
             if (dr_lista[i] >= EV2_TXT_PSY && dr_lista[i] < EV2_TXT_PSY + 4) {
                 t[5] = ' '; t[6] = (char)('1' + dr_lista[i] - EV2_TXT_PSY); t[7] = 0;
             }
             if (CJK && t[5]) {      /* "にっき 1" */
                 char tj[48];
-                snprintf(tj, sizeof tj, "%s %s", tr("Diary"), t + 6);
+                snprintf(tj, sizeof tj, "%s %s", tr(EN_84), t + 6);
                 text_b(b, 20, y + 4, tj, C_TEXT);
             } else
             text_b(b, 20, y + 4, t, C_TEXT);
@@ -8484,7 +8666,7 @@ static void ev2_ligacao(void)
     int w = 150, h = 58, x = (256 - w) / 2, y = 40;      /* sem o cartao */
     fill_b(sub_gfx, x, y, w, h, C_PANELBG);
     fill_b(sub_gfx, x, y, w, 12, C_PANEL);
-    text_b(sub_gfx, x + 4, y + 2, "JINE", C_TEXT);
+    text_b(sub_gfx, x + 4, y + 2, EN_80, C_TEXT);
     text_b(sub_gfx, x + 12, y + 20, "Incoming call...", C_TEXT);
 }
 
@@ -8548,7 +8730,7 @@ static void ev2_kb_fecha(int envia)
 static int ev2_disse_te_amo(void)
 {
     if (ev2_ult < 0) return 0;
-    const char *s = ev2_kbtxt[ev2_ult], *p = "i love you";
+    const char *s = ev2_kbtxt[ev2_ult], *p = EN_85;
     for (; *s; s++) {
         int k = 0;
         while (p[k] && s[k] && (s[k] | 32) == (p[k] | 32)) k++;
@@ -8601,6 +8783,7 @@ static void ev2_tick(void)
         if (state != ST_DESKTOP || preview >= 0) return;
         int a = ev2_act;
         ev2_act = 0;
+        ev_acao_propria = 1;
         if (a == 1) { sl_sel = 2; enter_sleep(); }       /* SleepToTomorrow */
         else if (a == 2) enter_game();                   /* EntameGame */
         else if (a == 4) { hg_sel = 2; hang_go(); }      /* PlayMakeLove */
@@ -8646,11 +8829,7 @@ static void ev2_tick(void)
             }
             // Fora do JINE a fala vira notificacao na barra, como qualquer
             // mensagem dela.
-            if (state != ST_JINE && n_toast < 4) {
-                toast_chip[n_toast] = 0;
-                toast_txt[n_toast++] = p[0] == E2_MSG ? tx : ev2_fmt[(ev2_nfmt - 1) & 3];
-                sfx(SND_NOTIFICATION);
-            } else sfx(SND_JINE_RECEIVE);
+            ev_chegou(p[0] == E2_MSG ? tx : ev2_fmt[(ev2_nfmt - 1) & 3]);
             ev2_pc += 2;
             ev2_redesenha();
             return;                       /* uma fala por vez */
@@ -8805,6 +8984,44 @@ static void ev2_escolhe(void)
 }
 
 static int ev_kb = 0;            /* Event_Instead: 1 esperando, 2 digitando */
+/* EventManager.isEventForcePushed: o jogador pode sair de uma conversa e fazer
+   uma acao (ou abrir a live) com as opcoes ainda na tela. No original a acao
+   cancela a conversa (ClearEventQueue + EndOption): as opcoes somem, nenhuma
+   resposta conta e ela nao volta depois. Aqui ela ficava pendurada e voltava
+   na volta para a mesa. Nao vale para a acao que a propria conversa manda
+   fazer (ev2_act, ev2_depois). */
+static void ev_forca_fim(void)
+{
+    if (ev_acao_propria) { ev_acao_propria = 0; return; }
+    if (ev2_act || ev2_depois) return;
+    if (ev_on) {
+        if (ev_kb == 2) { kb_on = 0; jn_duplo = 0; }
+        ev_on = 0; ev_opc = -1; ev_pend = -1; ev_i = -1; ev_kb = 0;
+        jn_resv = 0;
+    }
+    if (ev2_on) ev2_para();
+}
+/* Uma fala dela com o JINE fechado vira notificacao na barra. Bandeja cheia: a
+   mais velha sai (no jogo elas se empilham). */
+static void jn_avisa(const char *t)
+{
+    if (n_toast >= 4) {
+        for (int i = 1; i < 4; i++) {
+            toast_chip[i - 1] = toast_chip[i];
+            toast_txt[i - 1] = toast_txt[i];
+        }
+        n_toast = 3;
+    }
+    toast_chip[n_toast] = 0;
+    toast_txt[n_toast++] = t;
+}
+/* As conversas com resposta (a wishlist do dia 5, as flores...) so tocavam o
+   som: com o JINE fechado a fala chegava sem aparecer na tela. */
+static void ev_chegou(const char *t)
+{
+    if (state != ST_JINE && !jn_topo) { jn_avisa(t); sfx(SND_NOTIFICATION); }
+    else sfx(SND_JINE_RECEIVE);
+}
 static void ev_tick(void)
 {
     if (!ev_on || ev_opc >= 0) return;
@@ -8842,7 +9059,7 @@ static void ev_tick(void)
         if (ev_t < 96) { jn_digita(1); return; }
         ev_t = 0; ev_pino = 0;
         {   /* a fala com o texto dele no lugar do {0} */
-            const char *tpl = tr("{0}... yeeeesss i should be getting heaps more viewers >:D");
+            const char *tpl = tr(EN_86);
             int sl = ev2_nfmt++ & 3, o = 0;
             for (const char *q = tpl; *q && o < (int)sizeof ev2_fmt[0] - 1; q++) {
                 if (q[0] == '{' && q[1] == '0' && q[2] == '}') {
@@ -8853,8 +9070,8 @@ static void ev_tick(void)
             }
             ev2_fmt[sl][o] = 0;
             if (!jn_digita_vira(JK_EV2FMT, sl)) jn_add(0, JK_EV2FMT, sl, 0, 0);
+            ev_chegou(ev2_fmt[sl]);
         }
-        sfx(SND_JINE_RECEIVE);
         ev_on = 0;
         jn_scroll = 0;
         if (state == ST_JINE) draw_jine();
@@ -8867,7 +9084,7 @@ static void ev_tick(void)
         if (ev_t < EV_FALA) { jn_digita(1); return; }
         ev_t = 0;
         if (!jn_digita_vira(JK_EVENT, ev_pend)) jn_add(0, JK_EVENT, ev_pend, 0, 0);
-        sfx(SND_JINE_RECEIVE);
+        ev_chegou(ev_fala[ev_pend]);
         ev_pend = -1;
         ev_on = 0;
         jn_scroll = 0;
@@ -8882,7 +9099,7 @@ static void ev_tick(void)
     ev_t = 0;
     if (!jn_digita_vira(JK_EVENT, e->fala0 + ev_f))
         jn_add(0, JK_EVENT, e->fala0 + ev_f, 0, 0);
-    sfx(SND_JINE_RECEIVE);
+    ev_chegou(t);
     jn_scroll = 0;
     ++ev_f;
     if (ev_lim >= 0) {                       /* a parte de depois do teclado */
@@ -8940,7 +9157,7 @@ static void bm_pagina(uint8_t *d, const char *arroba, int n)
     fill_b(d, 3, 3, 250, TW_TITLE, C_PANEL);
     for (int x = 3; x < 253; x++) pxb(d, x, 3 + TW_TITLE - 1, C_SEL);
     if (CJK) {             /* "ユーザー @... / は存在しません" */
-        text_b(d, 7, 3, "Tweeter", C_BAR);
+        text_b(d, 7, 3, EN_82, C_BAR);
         int x = 8 + textw("The user") + FONT_W;
         text_b(d, 8, 60, "The user", C_TEXT);
         for (int i = 0; i < n; i++) draw_char_b(d, x + i * FONT_W, 60, arroba[i], C_TEXT);
@@ -8951,7 +9168,7 @@ static void bm_pagina(uint8_t *d, const char *arroba, int n)
     }
     // traduzido (o tw_str nao passa pelo dicionario: saia em ingles em todas
     // as linguas latinas), e o @ depois do "The user" de cada lingua
-    text_b(d, 7, 3, "Tweeter", C_BAR);
+    text_b(d, 7, 3, EN_82, C_BAR);
     int wu = text_cabe(d, 8, 60, "The user", 120, C_TEXT, 0);
     tw_str(d, 8 + wu + FONT_W, 60, arroba, n, C_TEXT);
     text_cabe(d, 8, 72, "does not exist.", 240, C_TEXT, 0);
@@ -9377,34 +9594,40 @@ static void ig_comeca(void)
     tw_frame(1);
 }
 
-// Uma acao comecou. Se havia notificacao dela na tela sem ninguem ler, conta.
-// EventManager: `isThisTurnMidokuMushi = !checkTuutiCleaned()`.
+// Uma acao comecou: `isThisTurnMidokuMushi = !checkTuutiCleaned()` e, em seguida,
+// o NotificationManager.Clean(). O aviso sai da tela: um recado ignorado conta UMA
+// vez (parado na tela, ele contava de novo a cada acao e um deslize so bastava).
+// O post e a conta vem depois da acao, no ig_resolve.
+static int ig_pend = 0;
+static int hg_conv_t;
 static void ig_conta(void)
 {
     if (fim_atual >= 0 || n_toast == 0) return;
+    ig_pend = 1;
+    if (!rot_on) n_toast = 0;
+    dirty = 1;
+}
+
+// MidokuMushiTweet, depois da acao (ApplyStatus, o post dela, os status): Stress
+// +4, Amor -5 e um post na conta privada, cada vez mais irritado, que abre
+// sozinho (NewWindow(Result)). Marcado no comeco da acao, o post da propria acao
+// tomava o lugar dele e os quatro avisos quase nunca apareciam.
+static void ig_resolve(void)
+{
+    if (!ig_pend) return;
+    if (fim_atual >= 0) { ig_pend = 0; return; }     /* nowEnding != None */
+    if (state != ST_DESKTOP || dt_pend || tw_out || fim_pend >= 0 || time_pend <= 0 ||
+        tm_t >= 0 || tm_fila || preview >= 0 || hg_conv_t > 0 || jan_fechando()) return;
+    ig_pend = 0;
     ++ig_n;
-    // MidokuMushiTweet: cada recado ignorado custa Stress +4 e Amor -5 e rende
-    // um post na conta privada dela, cada vez mais irritado.
     stress += 4;
     affection -= 5;
     clamp_stats();
-    if (ig_n <= IG_LIMITE) tw_out = TWP_MIDOKU + ig_n;
-    // Event_4timesJINE: no quarto ela pergunta, de quatro jeitos, se ele gosta
-    // dela mesmo. E o unico aviso que o jogo da antes do final.
-    if (ig_n == IG_LIMITE - 1) {
-        stress += 2;
-        clamp_stats();
-        jn_add(0, JK_SEP, 4, 0, 0);            /* Jine_Label_Status_Y */
-        for (int i = 0; i < N_MIDOKU; i++) {
-            jn_add(0, JK_MIDOKU, i, 0, 0);
-            if (n_toast < 4) { toast_chip[n_toast] = 0;
-                               toast_txt[n_toast++] = fim_midoku[i]; }
-        }
-    }
-    // ANOTA o final; quem o comeca e o laco principal, com o jogador de volta
-    // na area de trabalho. Comecar aqui punha o Tweeter na tela e logo em
-    // seguida o despacho da acao abria a tela dela por cima.
-    if (ig_n >= IG_LIMITE) fim_pend = FIM_JINE;
+    dirty = 1;
+    // ANOTA o final; quem o comeca e o laco principal.
+    if (ig_n >= IG_LIMITE) { fim_pend = FIM_JINE; return; }
+    tw_out = TWP_MIDOKU + ig_n;                      /* a dupla + 1 */
+    enter_tweet();
 }
 
 // LoveMovable: Status_Affection80 na lingua do jogador, guardado como pixels.
@@ -9524,7 +9747,7 @@ static void draw_gameover(void)
             }
         }
     }
-    text_esc(main_gfx, 8, GO_TY, "GAME OVER", 1, 3);
+    text_esc(main_gfx, 8, GO_TY, EN_87, 1, 3);
     nome_cru = 1; nome_2x(main_gfx, GO_NY, fim_tit(fim_atual)); nome_cru = 0;
 
     // A historia (o original e do Nyalra) fica em cima, sob o titulo.
@@ -9533,7 +9756,11 @@ static void draw_gameover(void)
     // Embaixo, de baixo para cima: o recado e o "toque ou segure A" em dobro,
     // os creditos de fora do jogo e o resto da equipe, que se aperta no que
     // sobrar.
+#ifdef FIM_VIDEO   /* TESTE (make VIDF=1): a tela do GAME OVER para o video de divulgacao */
+    const char *obg = "Download in the description!", *seg = "Bring your Steam copy of the game!";
+#else
     const char *obg = tr("Thank You for Dosing!"), *seg = tr("Tap or hold A to continue");
+#endif
     int h_seg = go_txt2(NULL, 0, seg, 0), h_obg = go_txt2(NULL, 0, obg, 0);
     // o "obrigada" fica em cima, logo acima do Nyalra: embaixo, com o "toque
     // ou segure A" em dobro (3 linhas no russo), os creditos se encavalavam
@@ -9579,9 +9806,22 @@ static void draw_gameover(void)
     dmaCopy(kk(pal_go), BG_PALETTE_SUB, 256 * 2);
 }
 
+/* O som volta ao neutro: todo efeito de mixer (o ResetShader do jogo). Usado no
+   GAME OVER e ao chegar a escolha do Data - um final que caia durante o Magic
+   Paper levava a banda/o mixer dele para o menu e para a partida seguinte. */
+static void som_limpa_tudo(void)
+{
+    som_reset();
+    audio_fx(256, 256, 0, 0, 0, 256, 0, 0);
+    audio_mogo(0);
+    bgm_band = 0; bgm_band_q = 0; bgm_warp = 0;
+    psy_glow = 0;
+}
+
 static void enter_gameover(int qual)
 {
     pr_desliga();                /* as faixas do Porori nao passam daqui */
+    som_limpa_tudo();
     fim_atual = qual;
     // as imagens que o jogo guarda no fim de cada um destes
     if (qual == FIM_KYOUSO) ft_marca(FOTO_KYOUSO);
@@ -9663,7 +9903,7 @@ static void draw_mail(void)
 
     // a barra de titulo da janela da sala
     fill_b(main_gfx, 0, 8, 256, 13, C_MW_BAR);
-    text_b(main_gfx, 4, 11, "E-Mail", C_MW_TIT);
+    text_b(main_gfx, 4, 11, EN_88, C_MW_TIT);
     text_b(main_gfx, 238, 11, "X", C_MW_TIT);
     for (int x = 0; x < 256; x++) {
         pxb(main_gfx, x, 8, C_MW_ED);
@@ -9684,7 +9924,7 @@ static void draw_mail(void)
         pxb(main_gfx, X + W - 1, Y + i, C_MW_ED);
     }
     fill_b(main_gfx, X + 1, Y + 1, W - 2, 12, C_MW_BAR);
-    text_b(main_gfx, X + 4, Y + 3, "E-Mail", C_MW_TIT);
+    text_b(main_gfx, X + 4, Y + 3, EN_88, C_MW_TIT);
     text_b(main_gfx, X + W - 12, Y + 3, "X", C_MW_TIT);
     int y = Y + 17;
     // Event_Aim_Rent_Mail001: o jogo tem o e-mail em todos os idiomas. A frase
@@ -10077,6 +10317,9 @@ static uint16_t pal_om[256];      /* a My Pictures (definida la embaixo) */
 static int lu_on;
 static void draw_desktop(void)
 {
+#if PERF_SONDA
+    pf_dd++;
+#endif
     mh_on = 0;
     char buf[12];
     uint8_t *vram = sub_gfx;
@@ -10170,7 +10413,7 @@ static void draw_desktop(void)
         // No dia 28 todo atalho se chama "<". O jogo nao explica; e so o que
         // sobrou do nome.
         const char *rot = io_hakkyo ? "<"
-                        : ((i == 0 && rot_atalhos == 0x01) ? "Login" : a->label);
+                        : ((i == 0 && rot_atalhos == 0x01) ? EN_73 : a->label);
         int w = textw(rot);
         // O icone escurece (perde a cor); o rotulo DESBOTA. Medido no traco da
         // letra: 69 quando livre, 126 desbotado. Escurecer o texto o deixava em
@@ -10388,17 +10631,17 @@ static const char *jn_text_en(int r)
         // A fala do Ending_Sukisuki tem chave propria: o "I love you" solto
         // casava com o comentario do Ideon, e no italiano saia "azz che
         // credenziali" (no frances, "jtm trop") no lugar do "ti amo".
-        if (!jn_txt[r]) return "p-chan";
-        const char *t = TRAD ? tr("JINE_Ending_Sukisuki002") : NULL;
-        return (t && strcmp(t, "JINE_Ending_Sukisuki002") != 0) ? t : "I love you";
+        if (!jn_txt[r]) return EN_89;
+        const char *t = TRAD ? tr(EN_90) : NULL;
+        return (t && strcmp(t, EN_90) != 0) ? t : EN_91;
     }
     if (jn_kind[r] == JK_BAD) {
         // "and youre just a liar..." e o "goodbye" sao UMA fala no jogo
         // (Jine_Ending_bad002): traduzida, ela vem inteira daqui, com o adeus
         // junto - pela frase solta em ingles ela nao casava e saia em ingles
         if (TRAD && jn_txt[r] == N_BAD - 2) {
-            const char *t = tr("Jine_Ending_bad002");
-            if (strcmp(t, "Jine_Ending_bad002") != 0) return t;
+            const char *t = tr(EN_77);
+            if (strcmp(t, EN_77) != 0) return t;
         }
         return fim_bad[jn_txt[r]];
     }
@@ -10501,18 +10744,14 @@ static const char *jn_text_en(int r)
 /* O fade da entrada do post e do hardware: a camada de cima (o veu embaixo,
    a da legenda em cima) recebe o fundo da janela e a mistura alfa vai dele
    para o post - um fade de verdade, sem pontilhado. idade < 0 desliga. */
+static uint8_t tw_veu_tira[2];                  /* o veu sai no proximo vblank */
 static int tw_fade_b = -1, tw_fade_t = -1;     /* 16 = so o fundo ... 0 = so o post */
 static void tw_veu(int baixo, int idade, const uint8_t *d)
 {
     int *f = baixo ? &tw_fade_b : &tw_fade_t;
     uint8_t *v = baixo ? veu_gfx : band_gfx;
     if (idade < 0 || idade >= TW_D_ENT || t16_on || kakusei) {
-        if (*f >= 0) {
-            *f = -1;
-            dmaFillHalfWords(0, v, 256 * 192);
-            if (baixo) { veu_refaz = 1; REG_BLDALPHA_SUB = VEU_ALFA; }
-            else { bgHide(2); REG_BLDALPHA = (4 << 8) | 12; }
-        }
+        if (*f >= 0) { *f = -1; tw_veu_tira[baixo] = 1; }
         return;
     }
     if (*f < 0) {
@@ -10526,7 +10765,7 @@ static void tw_veu(int baixo, int idade, const uint8_t *d)
         if (d) {
             static uint8_t barra[256 * TW_TITLE];
             memcpy(barra, d + 3 * 256, 256 * (TW_TITLE - 1));
-            const char *tt = tr("Tweeter");
+            const char *tt = tr(EN_82);
             int x0 = 7 + texto_px(tt, (int)strlen(tt)) + 2;
             int x1 = baixo ? 238 : 253;
             for (int y = 0; y < TW_TITLE - 1; y++)
@@ -10534,18 +10773,102 @@ static void tw_veu(int baixo, int idade, const uint8_t *d)
             DC_FlushRange(barra, sizeof barra);
             dmaCopy(barra, v + 3 * 256, 256 * (TW_TITLE - 1));
         }
-        if (!baixo) bgShow(2);
+        tw_veu_tira[baixo] = 0;
     }
-    int a = 16 - idade * 16 / TW_D_ENT;
-    *f = a;
-    uint16_t al = (uint16_t)(((16 - a) << 8) | a);   /* EVA = o fundo, EVB = o post */
-    if (baixo) REG_BLDALPHA_SUB = al; else REG_BLDALPHA = al;
+    *f = 16 - idade * 16 / TW_D_ENT;
+}
+
+/* No vblank, ANTES das copias dos posts. Ligar a camada no meio do quadro fazia
+   o hardware contar as linhas a partir dali (o veu descia um pedaco da tela por
+   um quadro), e ligada depois da copia o post podia aparecer inteiro antes. */
+static void tw_veu_vbl(void)
+{
+    for (int b = 0; b < 2; b++) {
+        int a = b ? tw_fade_b : tw_fade_t;
+        if (a >= 0) {
+            uint16_t al = (uint16_t)(((16 - a) << 8) | a);   /* EVA = o fundo, EVB = o post */
+            if (b) { REG_BLDALPHA_SUB = al; bgShow(veu_bg); }
+            else   { REG_BLDALPHA = al; bgShow(2); }
+        } else if (tw_veu_tira[b]) {
+            tw_veu_tira[b] = 0;
+            if (b) { veu_refaz = 1; REG_BLDALPHA_SUB = VEU_ALFA; }
+            else   { bgHide(2); REG_BLDALPHA = (4 << 8) | 12; }
+            dmaFillHalfWords(0, b ? veu_gfx : band_gfx, 256 * 192);
+        }
+    }
+}
+
+/* Fechando com o post ainda entrando: o quanto ele ja aparecia passa para a
+   paleta (as cores do post a caminho da do fundo) e o veu sai no mesmo vblank.
+   Sem isto a janela encolhia com o post inteiro - ele "carregava" na saida - e
+   com o veu por cima, nas cores da mesa. A moldura e a barra de titulo nao
+   clareiam: as cores delas vao para indices livres. */
+static void tw_veu_fixa(void)
+{
+    if (tw_fade_b < 0 && tw_fade_t < 0) return;
+    int f[2] = { tw_fade_t, tw_fade_b };
+    for (int b = 0; b < 2; b++) {
+        int a = f[b];
+        if (a <= 0) continue;
+        uint8_t *d = b ? tw_buf : tw_top;
+        uint16_t *pal = b ? pal_tw : pal_tw_top;
+        static uint8_t usa[256], clone[256], fixo[256];
+        memset(usa, 0, sizeof usa); memset(clone, 0, sizeof clone); memset(fixo, 0, sizeof fixo);
+        usa[0] = usa[C_VEU] = usa[254] = usa[255] = 1;
+        for (int k = 0; k < 256 * 192; k++) usa[d[k]] = 1;
+        int livre = 253;
+        for (int y = 0; y < 192; y++)
+            for (int x = 0; x < 256; x++) {
+                if (y >= 3 + TW_TITLE && y < 189 && x >= 3 && x < 253) { x = 252; continue; }
+                uint8_t v = d[y * 256 + x];
+                if (fixo[v]) continue;                   /* ja e um clone */
+                if (!clone[v]) {
+                    while (livre > 0 && usa[livre]) livre--;
+                    if (livre <= 0) continue;
+                    usa[livre] = fixo[livre] = 1; clone[v] = (uint8_t)livre; pal[livre] = pal[v];
+                }
+                d[y * 256 + x] = clone[v];
+            }
+        uint16_t fd = pal[tweet_bg[100 * 256 + 128]];
+        for (int k = 0; k < 256; k++) {
+            if (fixo[k]) continue;
+            int c = 0;
+            for (int sh = 0; sh < 15; sh += 5) {
+                int o = (pal[k] >> sh) & 31, g = (fd >> sh) & 31;
+                c |= ((o * (16 - a) + g * a) >> 4) << sh;
+            }
+            pal[k] = (uint16_t)(0x8000 | c);
+        }
+    }
+    tw_fade_b = tw_fade_t = -1;
+    for (int b = 0; b < 2; b++) if (f[b] >= 0) tw_veu_tira[b] = 1;
+    const uint16_t *kb = kk(pal_tw);
+    memcpy(jan_pa, kb, 512);
+    if (f[1] < 0) for (int k = 0; k < 256; k++) jan_pa[k] = BG_PALETTE_SUB[k];
+    if (f[0] >= 0) memcpy(jan_pt, kk(pal_tw_top), 512);
+    DC_FlushRange(tw_buf, 256 * 192); DC_FlushRange(tw_top, 256 * 192);
+    swiWaitForVBlank();
+    tw_veu_vbl();
+    if (f[1] >= 0) { bgHide(veu_bg); dmaCopy(jan_pa, BG_PALETTE_SUB, 512); dmaCopy(tw_buf, sub_gfx, 256 * 192); }
+    if (f[0] >= 0) { dmaCopy(jan_pt, BG_PALETTE, 512); dmaCopy(tw_top, main_gfx, 256 * 192); }
+    audio_frame();
 }
 
 /* 1 = a tela de cima do Tuiter e o post (ou a rodinha) da KAngel, nao a
    webcam: um quadro da Ame que ficou na fila nao pode cobri-la. */
 static int tw_cima = 0;
 static void anim_compoe(uint8_t *dst);
+static unsigned tw_ramp(unsigned alvo, int idade);
+static unsigned tw_conta(int i, int qual);
+static uint32_t tw_sinal(int i, int idade, int zoom)
+{
+    tw_par = tw_page;
+    uint32_t a = tw_ramp(tw_conta(i, 0), idade), b = tw_ramp(tw_conta(i, 1), idade);
+    tw_par = -1;
+    int com = idade / TW_D_COM;
+    if (com > REP_MAX + 2) com = REP_MAX + 2;
+    return 1u + (uint32_t)i + 1021u * (uint32_t)(com + 20 * (zoom != 0)) + 65537u * a + 2654435761u * b + 7919u * (uint32_t)tw_page;
+}
 static void tw_frame(int forca)
 {
     // Com a linha do tempo no ar quem manda nas telas e ela: as cenas que a
@@ -10561,7 +10884,7 @@ static void tw_frame(int forca)
     // rodinha para sempre: com idade negativa o tw_draw_post desenha o
     // "loading" e nem chega a indexar o tweets[].
     // "N/A" na tabela do jogo e "esta conta nao posta aqui": saia escrito no post.
-    int sem_ura = p_a < N_TWEET && !strcmp(tweets[p_a].body, "N/A");
+    int sem_ura = p_a < N_TWEET && !strcmp(tweets[p_a].body, EN_92);
     if (sem_ura) p_a = N_TWEET;
     if (p_a >= N_TWEET) ia = (tw_ov_a < 0 && (pr->a >= N_TWEET || sem_ura)) ? -2 : -1;
     if (tw_vazio && state == ST_TWEET) {   /* nada publicado: as duas contas sem post */
@@ -10570,19 +10893,43 @@ static void tw_frame(int forca)
     }
     if (p_k >= N_TWEET) ik = -1;
 
-    int vive_a = (ia >= 0 && ia <= TW_D_ENT + TW_D_COM + TW_CNT_L) || forca;
-    int vive_k = (ik >= 0 && ik <= TW_D_ENT + TW_D_COM * (REP_MAX + 1) + TW_CNT_L) || forca;   /* os comentarios chegam um a um */
+    int vive_a = (ia >= 0 && ia <= TW_D_ENT + TW_D_COM + TW_CNT_L + 8) || forca;
+    int vive_k = (ik >= 0 && ik <= TW_D_ENT + TW_D_COM * (REP_MAX + 1) + TW_CNT_L + 8) || forca;   /* os comentarios chegam um a um */
     /* o conteudo conta o tempo a partir do fim da entrada */
     int ca = ia < 0 ? ia : ia < TW_D_ENT ? 0 : ia - TW_D_ENT;
     int ck = ik < 0 ? ik : ik < TW_D_ENT ? 0 : ik - TW_D_ENT;
-    if (ia == -1 && (tw_t % 7) == 0) vive_a = 1;   /* rodinha girando */
-    if (ik < 0 && (tw_t % 7) == 0) vive_k = 1;
+    static int tw_t_ant = 0;                  /* o tw_t da volta passada (ele pode pular) */
+    int passo = tw_t - tw_t_ant;
+    if (forca || passo < 1 || passo > 8) passo = 1;
+    tw_t_ant = tw_t;
+    int roda = tw_t / 7 != (tw_t - passo) / 7;
+    if (ia == -1 && roda) vive_a = 1;         /* rodinha girando */
+    if (ik < 0 && roda) vive_k = 1;
+
+    // O post so e redesenhado quando algo nele muda (o numero que sobe, o
+    // comentario que chega). Redesenhar os dois a cada volta passava do quadro e a
+    // entrada do de cima levava o dobro do tempo.
+    static uint32_t sig_a, sig_k;
+    int poupa = !forca && state == ST_TWEET && fim_atual < 0 && !io_on && gl_t <= 0 && !t16_on && !kakusei;
+    uint32_t na = poupa && ia >= 0 && p_a < N_TWEET ? tw_sinal(p_a, ca, tw_zoom_b) : 0;
+    uint32_t nk = poupa && ik >= 0 && p_k < N_TWEET ? tw_sinal(p_k, ck, tw_zoom_k) : 0;
+    int igual_a = na && na == sig_a, igual_k = nk && nk == sig_k;
+    if (vive_a) sig_a = na;
+    if (vive_k) sig_k = nk;
+    if (igual_a) {
+        if (vive_a && !tw_zoom_b) tw_veu(1, ia, tw_buf);
+        vive_a = 0;
+    }
+    if (igual_k) {
+        if (vive_k && !tw_zoom_k) tw_veu(0, ik, tw_top);
+        vive_k = 0;
+    }
 
     if (vive_a) {
         if (p_a < N_TWEET && tw_zoom_b && tweets[p_a].img >= 0)
             tw_draw_zoom(tw_buf, tweets[p_a].img);
         else
-            { tw_av_ok = 1; tw_draw_post(tw_buf, p_a, 1, ca); tw_av_ok = 0; tw_veu(1, forca ? -1 : ia, tw_buf); }
+            { tw_av_ok = 1; tw_par = tw_page; tw_draw_post(tw_buf, p_a, 1, ca); tw_par = -1; tw_av_ok = 0; tw_veu(1, forca ? -1 : ia, tw_buf); }
         tw_palette(pal_tw, p_a < N_TWEET ? tweets[p_a].img : -1);
         tw_av_pal(pal_tw, p_a);
         tw_pend = 1;
@@ -10630,12 +10977,12 @@ static void tw_frame(int forca)
             tw_palette(pal_tw_top, tweets[p_k].img);
         } else {
             tw_av_ok = 1;
-            tw_draw_post(tw_top, p_k, 0, ck);
+            tw_par = tw_page; tw_draw_post(tw_top, p_k, 0, ck); tw_par = -1;
             tw_av_ok = 0;
             tw_veu(0, forca ? -1 : ik, tw_top);
             tw_palette(pal_tw_top, ik >= 0 ? tweets[p_k].img : -1);
             if (ik >= 0) tw_av_pal(pal_tw_top, p_k);
-            if (ck > 0 && ik >= TW_D_ENT && ck % TW_D_COM == 0 && ck / TW_D_COM <= rep_vis) sfx(SND_KUSOREP);
+            if (ck > 0 && ik >= TW_D_ENT && ck / TW_D_COM != (ck > passo ? ck - passo : 0) / TW_D_COM && ck / TW_D_COM <= rep_vis) sfx(SND_KUSOREP);
         }
         tw_top_pend = 1;
         tw_cima = 1;
@@ -10657,14 +11004,18 @@ static void enter_tweet(void)
     tw_spin = 0;
     tw_page = novo ? novo - 1 : 0;
     if (novo && tw_page < N_TWPAIR && !tw_dia[tw_page])
-        tw_dia[tw_page] = (uint8_t)day;
+        tw_publica(tw_page);
     tw_vazio = 0;
     if (!novo) {                  /* sem post novo: abre no mais recente */
         int k = -1;
         for (int p = 0; p < N_TWPAIR; p++)
             if (tw_dia[p] && (k < 0 || tw_dia[p] > tw_dia[k] || (tw_dia[p] == tw_dia[k] && p > k))) k = p;
         if (k >= 0) tw_page = k;
+#ifdef TWEETS_TODOS
+        else tw_page = 0;         /* TESTE: abre no primeiro post do jogo */
+#else
         else tw_vazio = 1;        /* nada publicado: nao mostra post que ela nunca fez */
+#endif
     }
     tw_out = 0;
     tw_drag = 0;
@@ -10747,7 +11098,7 @@ static void draw_select(int choosing_day)
             itoa2(save_slots[i].num, buf);
             text_b(main_gfx, 20 + 4 * FONT_W, y, buf + 1, col);
             if (save_slots[i].last_day) {
-                text_b(main_gfx, 74, y, "Day", col);
+                text_b(main_gfx, 74, y, EN_93, col);
                 itoa2(save_slots[i].last_day, buf);
                 text_b(main_gfx, 74 + 4 * FONT_W, y, buf, col);
             } else {
@@ -10773,7 +11124,7 @@ static void draw_select(int choosing_day)
             int cur = (i == 2);
             if (cur) fill_b(main_gfx, 12, y - 3, 232, 15, C_PANEL);
             uint8_t col = cur ? 1 : C_TEXT;
-            text_b(main_gfx, 24, y, "Day", col);
+            text_b(main_gfx, 24, y, EN_93, col);
             itoa2(d, buf);
             text_b(main_gfx, 24 + 4 * FONT_W, y, buf, col);
         }
@@ -11386,6 +11737,7 @@ static void live_feed_push(int idx, int hot)
 static void enter_result(void)
 {
     int tick, frame;
+    sfx_solto_livra();
     sfx(SND_RESULT_START);
     // Sem isto a tela de cima ficava no ultimo quadro da live e o "SEE YOU..."
     // era escrito por cima dele.
@@ -11417,9 +11769,17 @@ static void draw_blocks(void)
     }
 }
 
+/* O icon_no_image que o mklogin pinta no canto da arte (o papel com as figuras):
+   embaixo o us_ico_fotos poe o My Pictures no lugar; em cima nao vai nada. */
+static void us_tira_noimage(uint8_t *g)
+{
+    fill_b(g, 234, 174, 20, 16, login_bg[182 * 256 + 230]);
+}
+
 static void draw_login_frame(void)
 {
     dmaCopy(login_bg, main_gfx, 256 * 192);
+    us_tira_noimage(main_gfx);
     draw_blocks();
 }
 
@@ -11429,6 +11789,7 @@ static void draw_user(void)
     char buf[8];
     dmaCopy(login_bg, sub_gfx, 256 * 192);
     draw_endings(sub_gfx);
+    us_tira_noimage(sub_gfx);
 
     // icone do slot, centralizado
     int ix = ((256 - SLOT_SZ) / 2) & ~1;   /* par: a copia e de 16 bits */
@@ -11489,13 +11850,13 @@ static void draw_user(void)
                                     px(70 + k, LOAD_Y + 15, C_PANELED); }
     for (int k = 0; k < 16; k++) { px(70, LOAD_Y + k, C_PANELED);
                                    px(185, LOAD_Y + k, C_PANELED); }
-    text_cabe(sub_gfx, 72, LOAD_Y + 4, "Load Game", 112, C_TEXT, 1);
+    text_cabe(sub_gfx, 72, LOAD_Y + 4, EN_94, 112, C_TEXT, 1);
 
     // Start Over (sublinhado, como o link do jogo): a linha do tamanho do texto
     {
-        int ow = text_cabe(NULL, 0, 0, "Start Over", 200, 0, 0);
+        int ow = text_cabe(NULL, 0, 0, EN_95, 200, 0, 0);
         int ox = 128 - ow / 2;
-        text_cabe(sub_gfx, ox, OVER_Y, "Start Over", 200, C_GOOD_BLUE, 0);
+        text_cabe(sub_gfx, ox, OVER_Y, EN_95, 200, C_GOOD_BLUE, 0);
         for (int k = 0; k < ow; k++) px(ox + k, OVER_Y + 8, C_GOOD_BLUE);
     }
 
@@ -11550,11 +11911,12 @@ static int adieu = 0;             /* o Save 0 ja acabou: o jogo fica no fim */
 static unsigned om_zips = 0;      /* Settings.unLockedZip: as pastas ja abertas */
 static uint8_t ft_visto[16];      /* Settings.imageHistory: as fotos de cena vistas */
 static int ft_viu(int i) { return i >= 0 && i < N_FOTO && ((ft_visto[i >> 3] >> (i & 7)) & 1); }
+static int ft_pend = 0;
 static void ft_marca(int i)
 {
     if (i < 0 || i >= N_FOTO || ft_viu(i)) return;
     ft_visto[i >> 3] |= (uint8_t)(1 << (i & 7));
-    sav_salva();                   /* addImage(doSave: true) */
+    ft_pend = 1;                   /* addImage(doSave: true): gravada fora da entrada do post (ft_grava) */
 }
 
 static void sav_salva(void)
@@ -11567,6 +11929,8 @@ static void sav_salva(void)
     memcpy(s.fotos, ft_visto, 16);
     s.himitu = (unsigned char)sx_escondido;
     s.lingua = (unsigned char)lingua;
+    s.leg_tx = leg_cor[0]; s.leg_ed = leg_cor[1];
+    s.leg_fl = (unsigned char)(0x80 | (leg_borda ? 1 : 0) | (leg_negrito ? 2 : 0));
     sav_grava(&s);
 }
 
@@ -11583,6 +11947,10 @@ static void sav_carrega(void)
     memcpy(ft_visto, s.fotos, 16);
     sx_escondido = s.himitu ? 1 : 0;
     lingua = (s.lingua >= LINGUA_JP && s.lingua <= LINGUA_VN) ? s.lingua : LINGUA_EN;
+    if (s.leg_fl & 0x80) {
+        leg_cor[0] = (uint16_t)(s.leg_tx | 0x8000); leg_cor[1] = (uint16_t)(s.leg_ed | 0x8000);
+        leg_borda = s.leg_fl & 1; leg_negrito = (s.leg_fl >> 1) & 1;
+    }
 
 
 
@@ -11662,12 +12030,41 @@ static void d0_desenha(uint8_t *g)
     text_b(g, x + (w - textw(m)) / 2, y + 18, m, C_TEXT);
     text_b(g, x + (w - textw("Continue?")) / 2, y + 28, "Continue?", C_TEXT);
     fill_b(g, x + 16, y + 44, 80, 14, C_PANEL);
-    text_b(g, x + 16 + (80 - textw("Cancel")) / 2, y + 47, "Cancel", C_TEXT);
+    text_b(g, x + 16 + (80 - textw(EN_96)) / 2, y + 47, EN_96, C_TEXT);
     fill_b(g, x + 128, y + 44, 80, 14, C_PANEL);
     text_b(g, x + 128 + (80 - textw("OK")) / 2, y + 47, "OK", C_TEXT);
 }
 
 static int us_tela = 0;           /* 0 escolha do Data, 1 o Data, 2 saves de teste */
+/* Start Over: a pergunta antes de recomecar o Data do dia 1 (1 = no ar) */
+static int us_perg = 0;
+/* Caixa justa: barra de titulo (Warning), a pergunta, e os dois botoes de
+   64 px com o icone na ponta. */
+#define UP_X 28
+#define UP_Y 64
+#define UP_W 200
+#define UP_H 54
+#define UP_BW 64
+#define UP_BY (UP_Y + 36)
+#define UP_BC (UP_X + 24)                 /* Cancel */
+#define UP_BO (UP_X + UP_W - 24 - UP_BW)  /* OK */
+static void us_perg_desenha(uint8_t *g)
+{
+    int x = UP_X, y = UP_Y, w = UP_W, h = UP_H;
+    fill_b(g, x, y, w, h, C_PANELBG);
+    for (int i = 0; i < w; i++) { pxb(g, x + i, y, C_PANELED); pxb(g, x + i, y + h - 1, C_PANELED); }
+    for (int i = 0; i < h; i++) { pxb(g, x, y + i, C_PANELED); pxb(g, x + w - 1, y + i, C_PANELED); }
+    fill_b(g, x + 1, y + 1, w - 2, 12, C_BUBED);              /* o cabecalho */
+    text_cabe(g, x + 5, y + 3, tr("Warning"), w - 10, C_PANEL, 0);
+    text_cabe(g, x + 4, y + 20, tr("Are you sure you want to start over?"), w - 8, C_TEXT, 1);
+    for (int b = 0; b < 2; b++) {
+        int bx = b ? UP_BO : UP_BC;
+        fill_b(g, bx, UP_BY, UP_BW, 14, C_PANEL);
+        for (int i = 0; i < UP_BW; i++) { pxb(g, bx + i, UP_BY, C_PANELED); pxb(g, bx + i, UP_BY + 13, C_PANELED); }
+        for (int i = 0; i < 14; i++) { pxb(g, bx, UP_BY + i, C_PANELED); pxb(g, bx + UP_BW - 1, UP_BY + i, C_PANELED); }
+        text_cabe(g, bx + 2, UP_BY + 3, b ? "OK" : tr(EN_96), UP_BW - 16, C_TEXT, 1);
+    }
+}
 static const char *fim_tit(int q)
 {
     const char *en = FIM_NOME(q);
@@ -11711,7 +12108,7 @@ static void grade_balao(uint8_t *g)
             uint8_t v = ame_face[fy * FACE_SZ + fx];
             if (v) pxb(g, x + 4 + fx, y + 2 + fy, grade_rosto(v));
         }
-    text_b(g, x + 22, y + 5, "Ame", C_BUBED);
+    text_b(g, x + 22, y + 5, EN_5, C_BUBED);
     if (tem_jp_u8(nome)) text_u8(g, x + 5, y + 18, nome, C_BUBED);   /* ja traduzido */
     else for (int i = 0; nome[i]; i++) draw_char_b(g, x + 5 + i * FONT_W, y + 18, nome[i], C_BUBED);
     int ty = y + 27;
@@ -11810,11 +12207,30 @@ static void us_ico_fotos(void)
         }
     }
     // apaga o icone antigo com a cor da barra ao lado dele
-    uint8_t fundo = login_bg[182 * 256 + 230];
-    fill_b(sub_gfx, 234, 174, 20, 16, fundo);
+    us_tira_noimage(sub_gfx);
     for (int y = 0; y < 12; y++)
         for (int x = 0; x < 16; x++)
             if (IC[y][x] == '#') pxb(sub_gfx, 236 + x, 176 + y, (uint8_t)cor);
+}
+
+/* Sem cartao SD e sem chip de save (o melonDS do PC com o DLDI desligado, que e
+   o padrao dele) o jogo nao salva nada. O gatinho avisa, uma vez por boot,
+   na escolha do Data, ja na lingua escolhida (fontes/texto_*_manual.json). */
+static int sv_aviso = 0;          /* 0 nao conferido, 1 na tela, 2 visto */
+static void sv_aviso_desenha(void)
+{
+    int q = tip_qual, y = tip_y, x = tip_x, ro = tip_rosto;
+    const char *pt = tip_port;
+    // as cores do gatinho (237..239) nao existem na paleta da tela de saves
+    for (int i = 0; i < CAT_NCOL; i++) {
+        pal_login[CAT_SLOT[i]] = cat_rgb[i];
+        BG_PALETTE_SUB[CAT_SLOT[i]] = cat_rgb[i];
+    }
+    tip_port = tr("Nowhere to save! Turn on the SD card (DLDI) in your emulator, "
+                  "or your progress will be lost when you close it.");
+    tip_qual = -1; tip_rosto = 0; tip_y = 100; tip_x = 200;   /* embaixo dos Datas */
+    draw_tip();
+    tip_qual = q; tip_y = y; tip_x = x; tip_rosto = ro; tip_port = pt;
 }
 
 static void us_desenha(void)
@@ -11839,6 +12255,8 @@ static void us_desenha(void)
         // em volta do desenho e dentro da barra: a antiga cortava a engrenagem embaixo
         if (us_sel == 4) box(3, 2, 19, 18, C_SEL);          /* a engrenagem */
         if (us_sel == 5) box(233, 173, 22, 18, C_SEL);      /* as Minhas Fotos */
+        if (us_sel == 6 && grade_sel >= 0)                  /* um quadradinho dos finais */
+            box((256 - BAR_N * BAR_BLK) / 2 + grade_sel * BAR_BLK - 1, BAR_Y - 1, BAR_BLK, 9, C_SEL);
     } else {
         // o Data: icone, nome, o dia e o botao
         int ix = (256 - SLOT_SZ) / 2;
@@ -11859,10 +12277,10 @@ static void us_desenha(void)
         fill_b(sub_gfx, 70, LOAD_Y, 116, 16, C_PANELBG);
         box(70, LOAD_Y, 116, 16, C_PANELED);
         // Start_Menu_Continue com dados; Newgame00 sem
-        text_cabe(sub_gfx, 72, LOAD_Y + 4, tem ? "Load Game" : "New Game", 112, C_TEXT, 1);
+        text_cabe(sub_gfx, 72, LOAD_Y + 4, tem ? EN_94 : EN_97, 112, C_TEXT, 1);
         if (tem) {                    /* NewAccount: Start_Menu_Newgame01 */
-            int ow = text_cabe(NULL, 0, 0, "Start Over", 200, 0, 0), ox = 128 - ow / 2;
-            text_cabe(sub_gfx, ox, OVER_Y, "Start Over", 200, C_GOOD_BLUE, 0);
+            int ow = text_cabe(NULL, 0, 0, EN_95, 200, 0, 0), ox = 128 - ow / 2;
+            text_cabe(sub_gfx, ox, OVER_Y, EN_95, 200, C_GOOD_BLUE, 0);
             for (int q = 0; q < ow; q++) px(ox + q, OVER_Y + 8, C_GOOD_BLUE);
         }
         if (us_aberta) {
@@ -11881,7 +12299,9 @@ static void us_desenha(void)
             }
         }
     }
+    if (us_tela == 1 && us_perg) us_perg_desenha(sub_gfx);
     grade_balao(sub_gfx);
+    if (sv_aviso == 1) sv_aviso_desenha();
 }
 
 /* Comeca a partida nova do Data escolhido (Boot.StartGame). */
@@ -11949,6 +12369,22 @@ static int us_tique(int k)
             if (k & KEY_A) { sfx(SND_UI_CONFIRM); d0_perg = 0; bgm_stop(); ad_comeca(); }
             return 1;
         }
+        // 6 = a grade de finais: o direcional anda so pelos finais ja vistos, e o
+        // balao de cada um abre sozinho. Entra das Minhas Fotos, para a esquerda.
+        if (us_sel == 6 && grade_sel < 0) us_sel = 1;         /* um toque fechou o balao */
+        if (us_sel == 6 || (us_sel == 5 && (k & (KEY_LEFT | KEY_L)))) {
+            int i = us_sel == 6 ? grade_sel : BAR_N, j = -1;
+            if (k & (KEY_LEFT | KEY_L)) {
+                for (j = i - 1; j >= 0 && !(endings & (1 << j)); j--) ;
+            } else if (k & (KEY_RIGHT | KEY_R)) {
+                for (j = i + 1; j < BAR_N && !(endings & (1 << j)); j++) ;
+                if (j >= BAR_N) { us_sel = 5; grade_sel = -1; sfx(SND_UI_SELECT); return 1; }
+            } else if (k & (KEY_UP | KEY_B)) {
+                us_sel = d0_livre() ? 3 : 1; grade_sel = -1; sfx(SND_UI_SELECT); return 1;
+            }
+            if (j >= 0) { us_sel = 6; grade_sel = j; sfx(SND_UI_SELECT); }
+            if (us_sel == 6) return 1;                        /* sem final nenhum: segue o de antes */
+        }
         int ant = us_sel, vai = -1, lista = 0;
         if (k & (KEY_RIGHT | KEY_R)) { if (us_sel < 2) us_sel++; }
         if (k & (KEY_LEFT | KEY_L))  { if (us_sel > 0 && us_sel < 3) us_sel--; }
@@ -12002,6 +12438,16 @@ static int us_tique(int k)
         return 1;
     }
     // us_tela == 1: o Data escolhido
+    if (us_perg) {                        /* Start Over: tem certeza? */
+        int sim = (k & KEY_A) != 0, nao = (k & KEY_B) != 0;
+        if (toque && tp.py >= UP_BY - 2 && tp.py < UP_BY + 16) {
+            if (tp.px >= UP_BC && tp.px < UP_BC + UP_BW) nao = 1;
+            else if (tp.px >= UP_BO && tp.px < UP_BO + UP_BW) sim = 1;
+        }
+        if (nao) { sfx(SND_UI_CANCEL); us_perg = 0; }
+        else if (sim) { us_perg = 0; us_novo(); }
+        return 1;
+    }
     if ((k & KEY_B) || (toque && tp.px >= 16 && tp.px < 42 && tp.py >= US_IY + 2 && tp.py < US_IY + 28)) {
         sfx(SND_UI_CANCEL);
         us_tela = 0;
@@ -12033,10 +12479,13 @@ static int us_tique(int k)
     if (k & (KEY_UP | KEY_DOWN | KEY_X)) { sfx(SND_UI_CLICK); us_aberta = 1; return 1; }
     int tem = (us_dias[us_data] & 1) != 0;
     if (tem && ((k & KEY_Y) || (toque && tp.py >= OVER_Y && tp.py < OVER_Y + 10))) {
-        us_novo(); return 1;                  /* o Comecar do Zero, sem toque: Y */
+        sfx(SND_UI_CLICK); us_perg = 1;       /* o Comecar do Zero, sem toque: Y - pergunta antes */
+        return 1;
     }
     if ((k & KEY_A) || (toque && tp.py >= LOAD_Y && tp.py < LOAD_Y + 16 && tp.px >= 70 && tp.px < 186)) {
-        if (us_dia <= 1) us_novo();           /* o dia 1 e a partida nova */
+        // o dia 1 e a partida nova: com dias gravados, e o mesmo Start Over
+        if (us_dia <= 1 && tem) { sfx(SND_UI_CLICK); us_perg = 1; }
+        else if (us_dia <= 1) us_novo();
         else {                                /* Boot.Resume */
             sfx(SND_UI_CONFIRM);
             slot_sel = 7; day_sel = 0; day_top = 0; day_open = 0;
@@ -12057,11 +12506,12 @@ static int slot_days(int i)
 static void draw_welcome(void)
 {
     dmaCopy(login_bg, main_gfx, 256 * 192);
+    us_tira_noimage(main_gfx);
     // "Welcome" a esquerda, uma linha vertical no centro, o icone a direita
     {   // termina antes da linha do meio, alinhado a direita: o "Te damos la
         // bienvenida" do espanhol comecava no x do ingles e passava da linha
-        int w = text_cabe(NULL, 0, 0, "Welcome", 116, C_SEL, 0);
-        text_cabe(main_gfx, 122 - w, WEL_Y + 11, "Welcome", 116, C_SEL, 0);
+        int w = text_cabe(NULL, 0, 0, EN_98, 116, C_SEL, 0);
+        text_cabe(main_gfx, 122 - w, WEL_Y + 11, EN_98, 116, C_SEL, 0);
     }
     for (int y = WEL_Y - 14; y < WEL_Y + SLOT_SZ + 14; y++)
         pxb(main_gfx, 128, y, C_PANELED);
@@ -12070,7 +12520,9 @@ static void draw_welcome(void)
     // largura em 0,2 s, troca, e abre em 0,2 s (Boot.showWelcome). Carregando
     // um dia, ja e a KAngel.
     int ico = 1, larg = SLOT_SZ;
-    if (day_sel == slot_days(slot_sel) - 1) {
+    // o novo_jogo (us_novo): a conta antiga do slot_sel/day_sel nunca batia
+    // com o slot 7 da partida nova, e a Ame ja entrava como KAngel
+    if (novo_jogo) {
         if (t < 12)      { ico = 0; larg = SLOT_SZ * (12 - t) / 12; }
         else if (t < 24) { ico = 1; larg = SLOT_SZ * (t - 12) / 12; }
     }
@@ -12164,6 +12616,49 @@ static int fjp_carrega(void)
     return 1;
 }
 
+/* A Galmuri7 do coreano (nitrofs/fonte_ko7.dat, tools/mkfonte_ko.py): so as
+   letras dos rotulos do Task Manager, que com a Galmuri9 passavam da barra de
+   titulo e encostavam no numero de cima. Liga com u8_peq = 1 em volta do texto. */
+static int u8_peq = 0;
+static uint8_t *fk7_dat = NULL;
+static int fk7_n = 0, fk7_alt = 0, fk7_base = 0;
+static const uint16_t *fk7_cod, *fk7_bits;
+static const uint8_t *fk7_adv;
+static int fk7_carrega(void)
+{
+    static int tentou = 0;
+    if (fk7_dat) return 1;
+    if (tentou) return 0;
+    tentou = 1;
+    FILE *f = fs_mount() ? fopen("fonte_ko7.dat", "rb") : NULL;
+    if (!f) return 0;
+    long n = fs_tam(f);
+    uint8_t *d = (n > 8 && n < 8192) ? (uint8_t *)malloc((size_t)n) : NULL;
+    if (!d || !fs_le(f, 0, d, (size_t)n) || memcmp(d, "FJP1", 4) || d[6] < 6 || d[6] > 16) {
+        free(d);
+        fclose(f);
+        return 0;
+    }
+    fclose(f);
+    fk7_n = d[4] | (d[5] << 8);
+    fk7_alt = d[6]; fk7_base = d[7];
+    fk7_cod = (const uint16_t *)(d + 8);
+    fk7_adv = d + 8 + 2 * fk7_n;
+    fk7_bits = (const uint16_t *)(d + 8 + 6 * fk7_n);
+    fk7_dat = d;
+    return 1;
+}
+static int fk7_acha(unsigned u)
+{
+    int a = 0, b = fk7_n - 1;
+    while (a <= b) {
+        int m = (a + b) / 2;
+        if (fk7_cod[m] == u) return m;
+        if (fk7_cod[m] < u) a = m + 1; else b = m - 1;
+    }
+    return -1;
+}
+
 static int fjp_acha(unsigned u)
 {
     int a = 0, b = fjp_n - 1;
@@ -12204,6 +12699,20 @@ static int text_u8(uint8_t *b, int x, int y, const char *s, uint8_t c)
             if (b) draw_char_b(b, x, y, (char)u, c);
             x += FONT_W;
             continue;
+        }
+        if (u8_peq && lingua == LINGUA_KO && fk7_carrega()) {   /* a Galmuri7 */
+            int j = fk7_acha(u);
+            if (j >= 0) {
+                if (b) {
+                    const uint16_t *g = fk7_bits + j * fk7_alt;
+                    int y0 = y + 7 - fk7_base;
+                    for (int r = 0; r < fk7_alt; r++)
+                        for (int k = 0; k < 16; k++)
+                            if (g[r] >> k & 1) pxb(b, x + k, y0 + r, c);
+                }
+                x += fk7_adv[j];
+                continue;
+            }
         }
         int i = fjp_carrega() ? fjp_acha(u) : -1;
         if (i < 0) { x += 6; continue; }                   /* fora da fonte (emoji) */
@@ -12278,9 +12787,9 @@ static int text_u8_esc(uint8_t *b, int x, int y, const char *s, int n, uint8_t c
 static const char *dia_pref(void)
 {
     return lingua == LINGUA_PT ? "DIA" : lingua == LINGUA_ES ? "D\xa0" "A"
-         : lingua == LINGUA_IT ? "GIORNO" : lingua == LINGUA_DE ? "TAG"
+         : lingua == LINGUA_IT ? EN_99 : lingua == LINGUA_DE ? EN_100
          : lingua == LINGUA_VN ? "NG\xc3\x80Y"
-         : lingua == LINGUA_FR ? "JOUR" : lingua == LINGUA_RU ? "\xc5\x45\x48\xd4" : "DAY";
+         : lingua == LINGUA_FR ? EN_101 : lingua == LINGUA_RU ? "\xc5\x45\x48\xd4" : EN_102;
 }
 static const char *dia_txt(int n)
 {
@@ -12302,7 +12811,7 @@ static const char *com_dia(const char *rot, int n)
     char *b = anel[k ^= 1];
     const char *t = tr(rot);
     int l = (int)strlen(t);
-    if (l >= 3 && !strcmp(t + l - 3, "DAY")) l -= 3;
+    if (l >= 3 && !strcmp(t + l - 3, EN_102)) l -= 3;
     if (l > 120) l = 120;
     memcpy(b, t, (size_t)l);
     snprintf(b + l, 160 - l, "%s", dia_txt(n));
@@ -12959,6 +13468,9 @@ static void lingua_troca(int nova)
     if (tjp_f) { fclose(tjp_f); tjp_f = NULL; }
     memset(tr_c, 0, sizeof tr_c);
     tr_pos = 0;
+#if defined(CHIP_TESTE) && CHIP_TESTE == 5
+    { void fs_chip_teste(const char *); fs_chip_teste("troca de idioma"); }
+#endif
     lingua = nova; sav_salva();
 }
 
@@ -13072,6 +13584,7 @@ static void jf_fecha(void)
 
 static void draw_jine(void)
 {
+    jn_desenhos++;
     mh_on = 0;
     jn_fc = -1;
     jn_fc = jn_fundo();
@@ -13166,13 +13679,13 @@ static void draw_jine(void)
             } else if (jn_kind[r] == JK_EV2SEP) {
                 t = ev2_txt[jn_txt[r]];  /* Jine_Label_Status_*: o porque da conversa */
             } else if (jn_txt[r] == 0) {
-                t = "Idea get!";
+                t = EN_103;
             } else if (jn_txt[r] == 4) {
-                t = "Goal";              /* Jine_Label_Aim */
+                t = EN_104;              /* Jine_Label_Aim */
             } else if (jn_txt[r] == 5) {
                 t = fim_bad_sep;         /* Ending_Work_Last: "Ame not found." */
             } else if (jn_txt[r] == 6) {
-                t = "Wake up";           /* Jine_Label_Awake */
+                t = EN_105;           /* Jine_Label_Awake */
             } else {
                 t = DAYPART[jn_txt[r] - 1];
             }
@@ -13223,7 +13736,7 @@ static void draw_jine(void)
                 p += w; while (*p == ' ') p++;
             }
             if (jn_read[r]) {
-                const char *rd = tr("Read");
+                const char *rd = tr(EN_106);
                 int rn = (int)strlen(rd);
                 jn_text_at(bx - 4 - texto_px(rd, rn), y + h - (CJK ? 13 + VLP : 9),
                            rd, rn, C_PANELED);
@@ -13231,7 +13744,7 @@ static void draw_jine(void)
         } else if (jn_who[r] == 1) {          // jogador: figurinha a direita
             draw_sprite(JN_BUB_R - STAMP_SZ, y, jn_sp[r], STAMP_SZ, 1);
             if (jn_read[r]) {
-                const char *rd = tr("Read");
+                const char *rd = tr(EN_106);
                 int rn = (int)strlen(rd);
                 jn_text_at(JN_BUB_R - STAMP_SZ - 4 - texto_px(rd, rn),
                            y + STAMP_SZ - (CJK ? 13 + VLP : 9), rd, rn, C_PANELED);
@@ -13273,7 +13786,7 @@ static void draw_jine(void)
     // Na tela de cima nao ha toque: um X ali seria um botao que nao e botao.
     // No INTERNET OVERDOSE a conversa e o roteiro andando: nao se fecha (fechada,
     // ela voltava torta e o atalho do Tweeter abria por cima - softlock).
-    jn_barra(jn_buf, "JINE", !jn_topo && !jn_duplo && !io_on);
+    jn_barra(jn_buf, EN_80, !jn_topo && !jn_duplo && !io_on);
 
     // --- barra de rolagem --------------------------------------------------
     if (jn_max > 0) {
@@ -13400,18 +13913,51 @@ static void draw_jine(void)
     if (hp_on && hp_fase == 3 && hp_caixa == 2) hp_desenha_caixa_em(jn_buf);
 
     // Ending_Needy: o Kyouizon nas duas telas (a conversa e a tela inteira do
-    // jogo: a de cima mostra a metade de cima, a de baixo a de baixo)
-    ky_pal_ok = 0;
-    if (ky_kw >= 0 && jn_duplo) {
-        static const ef_regiao_t CIMA = { 0.125f, 0.0f, 0.75f, 0.5f };
-        static const ef_regiao_t BAIXO = { 0.125f, 0.5f, 0.75f, 0.5f };
-        ef_kyouizon_tela(jn_buf, jn_buf, pal_jn, ky_pal_a, ky_kw, vbl_count, &CIMA);
-        ef_kyouizon_tela(jn_buf2, jn_buf2, pal_jn, ky_pal_b, ky_kw, vbl_count, &BAIXO);
-        ky_pal_ok = 1;
-    }
-
+    // jogo: a de cima mostra a metade de cima, a de baixo a de baixo). Vai em
+    // pedacos, no ky_passo: a imagem so vai para a tela pronta.
     jn_fc = -1;
+    if (ky_kw >= 0 && jn_duplo) {
+        ky_y = 0;
+        return;
+    }
+    ky_y = -1;
+    ky_pal_ok = 0;
     jn_pend = 1;          // o laco principal copia logo depois do vblank
+}
+
+/* O Kyouizon do surto em pedacos de KY_PASSO_L linhas por volta do laco: as
+   duas telas inteiras de uma vez levavam ~15 quadros, e com o jogo parado o
+   toque se perdia e a musica, sem ser alimentada, estalava. A imagem e a
+   paleta novas ficam de lado ate a ultima linha; ate la fica a de antes. */
+#define KY_PASSO_L 48
+static uint16_t ky_pal_an[256], ky_pal_bn[256];
+static void ky_passo(void)
+{
+    if (ky_y < 0) return;
+    if (!(ky_kw >= 0 && jn_duplo)) { ky_y = -1; return; }
+    static const ef_regiao_t CIMA = { 0.125f, 0.0f, 0.75f, 0.5f };
+    static const ef_regiao_t BAIXO = { 0.125f, 0.5f, 0.75f, 0.5f };
+#if PERF_SONDA
+    unsigned a0 = pf_agora();   /* sonda: o T passa a ser o Kyouizon */
+#endif
+    int n = KY_PASSO_L;
+    while (n > 0 && ky_y < 384) {
+        int tela = ky_y / 192, y = ky_y % 192, ate = y + n;
+        if (ate > 192) ate = 192;
+        ef_kyouizon_tela(tela ? jn_buf2 : jn_buf, tela ? jn_buf2 : jn_buf, pal_jn,
+                         tela ? ky_pal_bn : ky_pal_an, ky_kw, vbl_count, tela ? &BAIXO : &CIMA, y, ate);
+        n -= ate - y; ky_y += ate - y;
+    }
+#if PERF_SONDA
+    pf_t16 += pf_agora() - a0;
+#endif
+    if (ky_y >= 384) {
+        memcpy(ky_pal_a, ky_pal_an, sizeof ky_pal_a);
+        memcpy(ky_pal_b, ky_pal_bn, sizeof ky_pal_b);
+        ky_pal_ok = 1;
+        ky_y = -1;
+        jn_pend = 1;      // o laco principal copia logo depois do vblank
+    }
 }
 
 // O fundo do Ending_Needy. Ate a metade da rampa ele vai para o azul-arroxeado
@@ -13742,6 +14288,10 @@ static void botao_x(uint8_t *d, int x, int y, uint8_t c)
         d != tw_top && d != tr_buf) {
         bt_xb_x = x; bt_xb_y = y; bt_xb_st = state;
     }
+    // O X de todas as janelas comuns e o do jogo (button_close: o roxo
+    // 77,35,207 = C_BUBED). Cada janela usava a cor de texto da paleta dela:
+    // branco no rosa na Internet e nos Remedios, azulado na mesa.
+    if (c == C_BAR || c == C_TEXT) c = C_BUBED;
     for (int i = 0; i < XB_SZ; i++) {
         pxb(d, x + i, y, c);
         pxb(d, x + i, y + XB_SZ - 1, c);
@@ -13792,17 +14342,28 @@ static void tw_str(uint8_t *d, int x, int y, const char *t, int n, uint8_t c)
 /* Os posts que ja sairam (tw_dia marcado), do mais novo para o mais antigo -
    e a pagina no ar, mesmo que seja uma de final que nunca foi marcada. Antes a
    janela folheava as 371 duplas do jogo, inclusive as que ela nunca postou. */
+#ifdef TWEETS_TODOS   /* TESTE (make TWEETS=1): todos os posts do jogo na timeline, para gravar video */
+/* os que ela ainda nao fez ficam embaixo (dia 0), fixos: o da tela nao sobe */
+#define TW_DIA_ORD(p) (tw_dia[p] ? tw_dia[p] : 0)
+#define TW_NA_LISTA(p) (tw_dia[p] || (p) == tw_page || \
+                        tw_pairs[p].k < N_TWEET || tw_pairs[p].a < N_TWEET)
+#else
+#define TW_DIA_ORD(p) (tw_dia[p] ? tw_dia[p] : 255)
+#define TW_NA_LISTA(p) (tw_dia[p] || (p) == tw_page)
+#endif
 static int tw_ordem(int *v)
 {
     int n = 0;
     for (int p = 0; p < N_TWPAIR; p++)
-        if (tw_dia[p] || p == tw_page) v[n++] = p;
+        if (TW_NA_LISTA(p)) v[n++] = p;
     for (int i = 1; i < n; i++) {               /* por dia, o mais novo antes */
         int x = v[i], j = i - 1;
-        int dx = tw_dia[x] ? tw_dia[x] : 255;
+        int dx = TW_DIA_ORD(x);
         while (j >= 0) {
-            int dj = tw_dia[v[j]] ? tw_dia[v[j]] : 255;
-            if (dj > dx || (dj == dx && v[j] > x)) break;
+            int dj = TW_DIA_ORD(v[j]);
+            /* no mesmo dia, o mais novo antes; os ainda nao publicados
+               (dia 0, so com TWEETS=1) na ordem do jogo */
+            if (dj > dx || (dj == dx && (dx ? v[j] > x : v[j] < x))) break;
             v[j + 1] = v[j]; j--;
         }
         v[j + 1] = x;
@@ -13835,6 +14396,7 @@ static void tw_palette(uint16_t *pal, int img)
     pal[C_PANELBG]   = ARGB16(1, 26, 24, 31);
     pal[C_PANELED]   = ARGB16(1, 17, 16, 19);   // cinza dos detalhes
     pal[C_TEXT]      = ARGB16(1, 7, 8, 16);
+    pal[C_BUBED]     = ARGB16(1, 9, 4, 25);   /* o roxo do X (button_close) */
     pal[C_SEL]       = ARGB16(1, 16, 10, 26);
     pal[C_HEART]     = ARGB16(1, 28, 6, 15);
     pal[C_GOOD_BLUE] = ARGB16(1, 6, 18, 10);
@@ -13988,17 +14550,7 @@ static int dica_y(const char *s, int n)
 /* O botao Y em 9x9 para caber na faixa de 9 px do titulo (o BTS_YS tem 11 e
    a borda de baixo sumia sob o nome da conta). Mesmas cores do botao:
    1 contorno, 2 corpo, 3 brilho, 5 a letra. */
-static const uint8_t BT_Y9[9][9] = {
-    { 0, 0, 1, 1, 1, 1, 1, 0, 0 },
-    { 0, 1, 3, 3, 2, 2, 2, 1, 0 },
-    { 1, 3, 5, 2, 2, 2, 5, 2, 1 },
-    { 1, 2, 2, 5, 2, 5, 2, 2, 1 },
-    { 1, 2, 2, 2, 5, 2, 2, 2, 1 },
-    { 1, 2, 2, 2, 5, 2, 2, 2, 1 },
-    { 1, 2, 2, 2, 5, 2, 2, 2, 1 },
-    { 0, 1, 2, 2, 2, 2, 2, 1, 0 },
-    { 0, 0, 1, 1, 1, 1, 1, 0, 0 },
-};
+/* BT_Y9: o Y de 9 px da arte dos botoes (botoes.h, tools/mkbotoes.py) */
 static void bt_y9(uint8_t *d, int x, int y, int base)
 {
     for (int r = 0; r < 9; r++)
@@ -14033,6 +14585,40 @@ static void dica_txt(uint8_t *d, int x, int y, const char *s, int n, uint8_t c, 
     }
 }
 
+/* TweetData: o RT (qual 0) e o favorito (1) de um post da conta aberta, com os
+   seguidores de quando ele saiu. O peso do post (BuzzPower) volta do numero
+   fixo do mktweet, que e 25000 x coeficiente + constante + 3 x Buzz. O
+   Random.Range(1, 10) do original vira um sorteio fixo por dupla, para o numero
+   nao mudar a cada vez que a janela abre. */
+static unsigned tw_conta(int i, int qual)
+{
+    const tweet_t *p = &tweets[i];
+    unsigned fixo = qual ? p->fav : p->rt;
+    int par = tw_par;
+    if (!fixo || par < 0 || par >= N_TWPAIR || !tw_seg[par] ||
+        (tw_pairs[par].k != i && tw_pairs[par].a != i)) return fixo;
+    int buzz = qual ? ((int)p->fav - 2983) / 3 : ((int)p->rt - 616) / 3;
+    if (buzz < 0) buzz = 0;
+    float ff = expf((tw_seg[par] - 1) * 0.0676586f);
+    long long f = (long long)(ff + 0.5f);
+    uint32_t h = (uint32_t)par * 2654435761U ^ (qual ? 0x9E37u : 0x7F4Au);
+    h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12;
+    int r = 1 + (int)(h % 9);                                  /* 1..9 */
+    long long v;
+    if (f > 100000)
+        v = qual ? f * 13555 / 100000 - 5555 + buzz * r : f * 888 / 100000 + 1111 + buzz * r;
+    else if (f > 10000)
+        v = qual ? f * 66 / 1000 + 1333 + buzz * r : f * 18 / 1000 + 166 + buzz * r;
+    else if (f > 1000)
+        v = qual ? f * 88 / 100 + 111 : f * 34 / 1000 + 5;   /* Random.Range(0, 1) = 0 */
+    else {
+        float lg = log10f((float)f);
+        v = qual ? (long long)((lg > 0.5f ? lg : 0.5f) * buzz * 2) + r
+                 : (long long)((lg > 1.0f ? lg : 1.0f) * buzz) + r;
+    }
+    return v < 0 ? 0 : (unsigned)v;
+}
+
 static void tw_draw_post(uint8_t *d, int i, int bottom, int idade)
 {
     memcpy(d, tweet_bg, 256 * 192);
@@ -14043,7 +14629,7 @@ static void tw_draw_post(uint8_t *d, int i, int bottom, int idade)
     fill_b(d, 3, 3, 250, TW_TITLE, C_PANEL);
     for (int x = 3; x < 253; x++) pxb(d, x, 3 + TW_TITLE - 1, C_SEL);
     {
-        const char *tt = tr("Tweeter");
+        const char *tt = tr(EN_82);
         tw_str(d, 7, (CJK && tem_u8(tt, 99)) ? 4 : 3, tt, (int)strlen(tt), C_BAR);
     }
     if (bottom) botao_x(d, 240, 3, C_BAR);
@@ -14077,7 +14663,7 @@ static void tw_draw_post(uint8_t *d, int i, int bottom, int idade)
         const char *dica = !bottom ? "(Press Y to enlarge)"
                          : (tw_page == TWP_MV) ? "(Tap photo to play)"
                                                : "(Tap photo to enlarge)";
-        const char *tt = tr("Tweeter");
+        const char *tt = tr(EN_82);
         dica = tr(dica);
         int nd = 0; while (dica[nd]) nd++;
         int nt = (int)strlen(tt);
@@ -14225,9 +14811,9 @@ static void tw_draw_post(uint8_t *d, int i, int bottom, int idade)
         // comentarios, um a um.
         int y = ty + 3;
         tw_sprite(d, TW_X + 2, y, TWO_IC(0), TW_IC, TW_IC);
-        tw_num(d, TW_X + 34, y + 1, tw_ramp(p->rt, idade), C_GOOD_BLUE);
+        tw_num(d, TW_X + 34, y + 1, tw_ramp(tw_conta(i, 0), idade), C_GOOD_BLUE);
         tw_sprite(d, 190, y, TWO_IC(1), TW_IC, TW_IC);    /* favoritos na outra ponta */
-        tw_num(d, 222, y + 1, tw_ramp(p->fav, idade), C_HEART);
+        tw_num(d, 222, y + 1, tw_ramp(tw_conta(i, 1), idade), C_HEART);
         y += 12;
         const char *lc[REP_MAX + 1];
         uint8_t li[REP_MAX + 1];
@@ -14279,9 +14865,9 @@ static void tw_draw_post(uint8_t *d, int i, int bottom, int idade)
     if (cy > 150) cy = 150;
     int lx = ix / 2, rx = ix + iw + ix / 2;
     tw_sprite(d, lx - TW_IC / 2, cy - 12, TWO_IC(0), TW_IC, TW_IC);
-    tw_num(d, lx, cy + 2, tw_ramp(p->rt, idade), C_GOOD_BLUE);
+    tw_num(d, lx, cy + 2, tw_ramp(tw_conta(i, 0), idade), C_GOOD_BLUE);
     tw_sprite(d, rx - TW_IC / 2, cy - 12, TWO_IC(1), TW_IC, TW_IC);
-    tw_num(d, rx, cy + 2, tw_ramp(p->fav, idade), C_HEART);
+    tw_num(d, rx, cy + 2, tw_ramp(tw_conta(i, 1), idade), C_HEART);
 
     // comentario: chega 1 s depois do post
     int sep = (p->img >= 0) ? TW_IMG_Y + TW_IMG_H + 1 : TW_COM_Y - 4;
@@ -14312,8 +14898,17 @@ static void tw_draw_post(uint8_t *d, int i, int bottom, int idade)
     // dela, nao o do save.
     if (io_on && tw_ov_k >= 0) dd = dia_tela();
     {
+        // No rodape, a direita. Se o texto ou o comentario ja chegou ali (o
+        // portugues e mais comprido; a segunda linha do comentario ia ate a
+        // borda), o dia sobe para a barra de titulo do post - no de baixo,
+        // antes do B e do X. Texto nao se corta.
         const char *ds = dia_txt(dd);
-        tw_str(d, 196, 182, ds, (int)strlen(ds), C_PANELED);
+        int dw = texto_px(ds, (int)strlen(ds)), ocupado = 0;
+        for (int y = 181; y < 191 && !ocupado; y++)
+            for (int x = 194; x < 196 + dw + 2 && x < 253; x++)
+                if (d[y * 256 + x] != tweet_bg[y * 256 + x]) { ocupado = 1; break; }
+        if (!ocupado) tw_str(d, 196, 182, ds, (int)strlen(ds), C_PANELED);
+        else tw_str(d, (bottom ? 220 : 250) - dw, 3, ds, (int)strlen(ds), C_BAR);
     }
     (void)b;
     if (bottom) {
@@ -14384,7 +14979,17 @@ static void tm_begin(const int *dif)
 static void tm_tick(void)
 {
     if (tm_t < 0) return;
-    int antes = tm_t++;
+    // O relogio e o vblank, nao a volta do laco: no fim de uma live pesada (o
+    // estresse alto poe efeito na tela) o laco anda a poucas voltas por
+    // segundo e a contagem - e o botao de sair, que espera por ela - se
+    // arrastava. Um engasgo nao pula mais que 6 quadros.
+    static unsigned tm_ult;
+    int dq = tm_t == 0 ? 1 : (int)(vbl_count - tm_ult);
+    tm_ult = vbl_count;
+    if (dq < 1) dq = 1;
+    if (dq > 6) dq = 6;
+    int antes = tm_t;
+    tm_t += dq;
     for (int k = 0; k < tm_n; k++) {
         int em = TM_WAIT0 + k * TM_STEP;
         if (antes < em && tm_t >= em) tm_sound(tm_ord[k]);
@@ -14473,6 +15078,17 @@ static void draw_map(void)
 #define TR_BT0       226                   /* + 1..8: as cores do botoes.h */
 
 /* Um botao do botoes.h (sprite 16x16 de 256 cores) desenhado no bitmap. */
+/* O toque de mentira da canetinha: desce na diagonal ate a ponta (embaixo, a
+   esquerda), aperta e volta. Roda sozinho a cada 2 s, e o toque de verdade na
+   tela o comeca de novo na hora. 0 parada, 1 no meio, 2 apertada. */
+static uint32_t bt_tq_ini = 0;
+static int bt_tq_fase(void)
+{
+    if (keysDown() & KEY_TOUCH) bt_tq_ini = vbl_count;
+    int f = (int)((vbl_count - bt_tq_ini) % 120);
+    return f < 3 ? 1 : f < 9 ? 2 : f < 12 ? 1 : 0;
+}
+
 static void tr_icone(int i, int x0, int y0)
 {
     const uint8_t *px = BT_PIX + BT_OFF[i];
@@ -14491,12 +15107,13 @@ static void tr_cabecalho(int pula)
     fill_b(tr_buf, 0, 0, 256, 11, TR_CAB_LILAS);
     fill_b(tr_buf, 0, 11, 256, 1, TR_CAB_ANIL);
     fill_b(tr_buf, 2, 3, 6, 6, TR_CAB_ANIL);
-    text_b(tr_buf, 10, 2, "Travel", C_TEXT);
+    text_b(tr_buf, 10, 2, EN_107, C_TEXT);
     // Sem os botoes de janela (pedido do dono): so o A e a canetinha, no canto.
     if (pula) {
         uint32_t h = keysHeld();
         tr_icone(BTS_AS + ((h & KEY_A) ? 1 : 0), 228, 0);
-        tr_icone(BTS_CANS + ((h & KEY_TOUCH) ? 1 : 0), 242, 0);
+        int d = bt_tq_fase();             /* o toque de mentira, como no bt_poe */
+        tr_icone(BTS_CANS + (d == 2 ? 1 : 0), 242 - d, d);
     }
 }
 
@@ -14681,7 +15298,7 @@ static void enter_trip(void)
     tr_vbl0 = vbl_count;
     tr_fim = 0;
     live_open();               /* pode nao ter havido live ainda hoje */
-    live_set_clip(CAM_OUT(), 0);               /* WebCamManager.GoOut */
+    live_clip = CLIP_NONE; live_set_clip(CAM_OUT(), 0);   /* sempre do comeco: o 2o Sleep do dia pedia o mesmo clipe e ela sumia parada */               /* WebCamManager.GoOut */
     live_af = 0;
     live_ak = -1;
     escurecer_desktop();
@@ -14802,8 +15419,8 @@ static void live_show_frame(int frame)
         pal_top[C_BAR]     = ARGB16(1, 2, 1, 6);     /* texto da legenda */
         pal_top[C_DOWN]    = ARGB16(1, 28, 3, 6);    /* barra de progresso */
         pal_top[C_SUBW]    = ARGB16(1, 31, 31, 31);  /* legenda: branco */
-        pal_top[C_SUBK]    = ARGB16(1, 2, 1, 6);     /* legenda: quase preto */
-        pal_top[C_SUBP]    = ARGB16(1, 31, 11, 23);  /* legenda: rosa */
+        pal_top[C_SUBK]    = leg_cor[1];             /* legenda: a borda escolhida */
+        pal_top[C_SUBP]    = leg_cor[0];             /* legenda: o texto escolhido */
         if (!cj_on && !id_espaco && !io_on)            /* os emoji da legenda */
             for (int e = 0; e < EMOJI_NCOL; e++) pal_top[EM_BAND[e]] = emoji_rgb[e];
         if (sx_no_quadro) pal_top[IO_AGUA] = ARGB16(1, 31, 31, 31);   /* o secret.txt */
@@ -14881,7 +15498,7 @@ static void stat_d(uint8_t *b, int x0, int y, int old, int d, int lo, int hi,
 static int tempo_curto(uint8_t *b, int x, int y, int de, int passos, uint8_t c)
 {
     int ny = de + passos;
-    const char *dst = (ny >= 3) ? "Tomorrow" : DAYPART[ny];
+    const char *dst = (ny >= 3) ? EN_108 : DAYPART[ny];
     text_b(b, x, y, DAYPART[de], c);
     int ax = x + textw(DAYPART[de]) + 6;
     for (int i = 0; i < passos; i++) tri_r(b, ax + i * 7, y, c);
@@ -15048,18 +15665,18 @@ static void draw_hang_top(void)
     text_b(mt_buf, 10, 10, hg_nome(hg_sel), C_SEL);
     for (int x = 10; x < 246; x++) pxb(mt_buf, x, 22, C_PANEL);
     static const char *const DESC[N_HG] = {
-        "Let's play a game together!",
-        "Have a chat with Ame.",
-        "Love is in the air.",
+        EN_12,
+        EN_13,
+        EN_14,
     };
     text_b(mt_buf, 10, 30, (hg_sel == 2 && chapada)
-                           ? "You're toxic, I'm slippin' under." : DESC[hg_sel],
+                           ? EN_68 : DESC[hg_sel],
            C_TEXT);
 
     int y = 72;
-    if (e[0]) { mt_linha(y, 1, "Stress",    stress,    e[0], 0, stress_teto); y += 24; }
-    if (e[2]) { mt_linha(y, 2, "Affection", affection, e[2], 0, amor_teto); y += 24; }
-    if (e[1]) { mt_linha(y, 3, "Darkness",  darkness,  e[1], 0, 100); y += 24; }
+    if (e[0]) { mt_linha(y, 1, EN_65,    stress,    e[0], 0, stress_teto); y += 24; }
+    if (e[2]) { mt_linha(y, 2, EN_66, affection, e[2], 0, amor_teto); y += 24; }
+    if (e[1]) { mt_linha(y, 3, EN_63,  darkness,  e[1], 0, 100); y += 24; }
 
     mt_tempo(150, daypart % 3, e[3]);
     bt_bmp_a(mt_buf, 244, 180);
@@ -15078,11 +15695,11 @@ static void draw_hang(void)
     for (int i = 0; i < HG_H; i++) { px(HG_X, HG_Y + i, C_SEL);
                                      px(HG_X + HG_W - 1, HG_Y + i, C_SEL); }
     fill_b(sub_gfx, HG_X, HG_Y, HG_W, 12, C_PANEL);
-    text_b(sub_gfx, HG_X + 4, HG_Y + 2, "Hang Out", C_BAR);
+    text_b(sub_gfx, HG_X + 4, HG_Y + 2, EN_67, C_BAR);
     botao_x(sub_gfx, HG_X + HG_W - 4 - XB_SZ, HG_Y + 2, C_BAR);
 
     hg_icone(3, HG_X + 6, HG_Y + 15);          /* o icone do proprio app */
-    text_b(sub_gfx, HG_X + 42, HG_Y + 24, "Hang Out", C_SEL);
+    text_b(sub_gfx, HG_X + 42, HG_Y + 24, EN_67, C_SEL);
 
     for (int i = 0; i < N_HG; i++) {
         int cx = HG_X + 6 + i * HG_COL + HG_COL / 2;
@@ -15190,7 +15807,6 @@ static void end_game(void)
         int d2[N_STATS] = { 0, HG_EF[0][0], HG_EF[0][2], 0 };
         tm_queue(d2);
     }
-    jn_recv();
     anim_randomize();
     dirty = 1;
     dt_pal = bottom_pal;
@@ -15228,9 +15844,20 @@ static void mvl_abre(void);
    Event_PV_toukou - o `FetchTweetImage` trata o ImageId "MV_thumbnail" como
    caso especial e pendura um PlayMV() no clique, em vez do visualizador de
    imagem de sempre. */
+/* Duas versoes do clipe com os mesmos trechos de 2 s: a nitida (192x144) e a
+   leve (128x96). Atrasou quadro (cartucho lento, quadro pesado), a proxima
+   emenda passa para a leve; depois de um tempo sem atraso tenta a nitida de
+   novo, e se cair outra vez espera o dobro antes da proxima tentativa. */
+#define MV_HI "mv_hi.dat"
+#define MV_LO "mv.dat"
+static int mv_alta = 0, mv_tem_hi = 0, mv_calmo = 0, mv_espera = 0;
+#define MV_SONDA 0   /* TESTE: 1 mostra H (nitida) ou L (leve) no canto da tela */
 static void mv_comeca(void)
 {
-    mv_on = psy_vid_abre_arq("mv.dat", 0, 1, pal_mv) > 0;
+    mv_on = psy_vid_abre_arq(MV_HI, 0, 1, pal_mv) > 0;
+    mv_tem_hi = mv_alta = mv_on;
+    if (!mv_on) mv_on = psy_vid_abre_arq(MV_LO, 0, 1, pal_mv) > 0;
+    mv_calmo = 0; mv_espera = 150;          /* 10 s a 15 fps */
     if (!mv_on) return;
     mvl_abre();
     mv_q = 0; mv_som = 0; mv_pix = 0; mv_solto = 0;
@@ -15253,7 +15880,7 @@ static void mv_comeca(void)
     if (!jan_fechando()) dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);   /* fechando: quem poe e o jan_minimiza */
     // A tela de cima passa a ser o filme e mais nada: a paleta dele mora nos
     // indices baixos e o resto vai a preto, senao sobra cor da arte anterior.
-    for (int i = 64; i < 256; i++) pal_mv[i] = 0x8000;
+    for (int i = 64; i < 256; i++) pal_mv[i] = 0x8000; if (MV_SONDA) pal_mv[255] = 0xFFFF;
     dmaCopy(kk(pal_mv), BG_PALETTE, 256 * 2);
     bgm_stop();
 }
@@ -15403,17 +16030,41 @@ static void mv_tick(void)
     }
 
     int q = dt_v / mv_vbl_q;
+    if (mv_tem_hi) {
+        if (q - mv_q >= 2 || (MV_SONDA == 2 && mv_q == 300)) {   /* dois quadros atrasados: aperto (MV_SONDA 2 finge um aos 20 s) */
+            if (mv_alta) {
+                mv_alta = 0;
+                psy_vid_prefere(MV_LO);
+                if (mv_espera < 1200) mv_espera *= 2;
+            }
+            mv_calmo = 0;
+        } else if (!mv_alta && q > mv_q && ++mv_calmo >= mv_espera) {
+            mv_alta = 1;
+            mv_calmo = 0;
+            psy_vid_prefere(MV_HI);
+        }
+    }
     while (mv_q < q && !psy_vid_fim()) {
         mv_pix = psy_vid_quadro();
         mv_q++;
         if (psy_vid_pal_novo()) {
             // emenda de trecho: a paleta nova tem de entrar ANTES do quadro
-            for (int i = 64; i < 256; i++) pal_mv[i] = 0x8000;
+            for (int i = 64; i < 256; i++) pal_mv[i] = 0x8000; if (MV_SONDA) pal_mv[255] = 0xFFFF;
             dmaCopy(kk(pal_mv), BG_PALETTE, 256 * 2);
         }
     }
     if (mv_pix) {
-        fx_video(mt_buf, mv_pix);
+        if (psy_vid_w() == 192) fx_video43(mt_buf, mv_pix);
+        else fx_video(mt_buf, mv_pix);
+#if MV_SONDA
+        {   /* TESTE: H = versao nitida, L = leve (o que esta na tela) */
+            const char *a = psy_vid_arq();
+            uint8_t c = (a && a[2] == '_') ? 1 : 0;   /* "mv_hi.dat" */
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < 8; x++)   /* cheio = nitida, so a moldura = leve */
+                    if (c || y == 0 || y == 7 || x == 0 || x == 7) mt_buf[(2 + y) * 256 + 246 + x] = 255;
+        }
+#endif
         mt_pend = 1;
     }
     if (psy_vid_fim()) mv_fim();
@@ -15674,16 +16325,15 @@ static int io_txt_caixa(uint8_t *d, int x, int y, int w, int maxl, int lh,
    titulo de 10 px. Nas cores da cena: o rosa do texto e o claro do dialogo. */
 static void bt_bmp_b9(uint8_t *b, int cx, int cy)
 {
-    static const char *const LB[5] = { "##.", "#.#", "##.", "#.#", "##." };
-    for (int y = -4; y <= 4; y++)
-        for (int x = -4; x <= 4; x++) {
-            int d2 = x * x + y * y;
-            if (d2 > 20) continue;
-            pxb(b, cx + x, cy + y, d2 > 13 ? IO_TXT : IO_DLG);
+    // o B de 9 px da arte (BTS_BS, centro em 4,4), em duas cores da cena: o
+    // contorno e a letra no rosa do texto, o miolo no claro do dialogo
+    const uint8_t *px = BT_PIX + BT_OFF[BTS_BS];
+    for (int tl = 0; tl < 4; tl++)
+        for (int k = 0; k < 64; k++) {
+            uint8_t v = px[tl * 64 + k];
+            if (v) pxb(b, cx - 4 + (tl & 1) * 8 + (k & 7), cy - 4 + (tl >> 1) * 8 + (k >> 3),
+                       v <= 2 ? IO_TXT : IO_DLG);
         }
-    for (int r = 0; r < 5; r++)
-        for (int c = 0; c < 3; c++)
-            if (LB[r][c] == '#') pxb(b, cx - 1 + c, cy - 2 + r, IO_TXT);
 }
 
 /* Os emoji nestas telas: a faixa deles (227..234) e a das cores da cena. Cada cor vai
@@ -15858,7 +16508,7 @@ static void io_janela(uint8_t *d, int i, int com_texto)
     fill_b(d, x + 1, y + 1, IO_JW - 2, 10, IO_DLG);
     for (int k = 1; k < IO_JW - 1; k++) pxb(d, x + k, y + 11, IO_TIT);
     fill_b(d, x + 3, y + 3, 5, 5, IO_TIT);
-    text_cabe(d, x + 10, y + 2, "Vanity Search", IO_JW - 36, IO_TIT, 0);
+    text_cabe(d, x + 10, y + 2, EN_43, IO_JW - 36, IO_TIT, 0);
     if (i == io_jan_b) bt_bmp_b9(d, x + IO_JW - 19, y + 6);   /* o B, antes do X */
     {   // o X
         int bx = x + IO_JW - 11, by = y + 2;
@@ -15911,7 +16561,7 @@ static void io_pulso(uint8_t *d)
     fill_b(d, SR_JX, SR_JY, SR_JW, SR_JH, IO_DLGT);
     fill_b(d, SR_JX + 1, SR_JY + 1, SR_JW - 2, 11, IO_DLG);
     fill_b(d, SR_JX + 4, SR_JY + 4, 6, 6, IO_TIT);          /* o quadradinho */
-    text_b(d, SR_JX + 13, SR_JY + 3, "Self-Destruct", IO_DLGT);
+    text_b(d, SR_JX + 13, SR_JY + 3, EN_109, IO_DLGT);
     // o miolo e azul-violeta no original (nao preto)
     fill_b(d, SR_CX0, SR_CY0, SR_CW, SR_CH, IO_TIT);
     // o antebraco: a faixa EM PE, da altura toda (a barra varre em Y)
@@ -15934,8 +16584,8 @@ static void io_pulso(uint8_t *d)
         for (int k = 0; k < bw2; k++) { pxb(d, bx + k, by, IO_DLGT); pxb(d, bx + k, by + bh - 1, IO_DLGT); }
         for (int k = 0; k < bh; k++) { pxb(d, bx, by + k, IO_DLGT); pxb(d, bx + bw2 - 1, by + k, IO_DLGT); }
         {   // o "GO !" do WristcutView, na lingua (SystemText WristGO)
-            const char *g = TRAD ? tr("WristGO") : "GO !";
-            if (!strcmp(g, "WristGO")) g = "GO !";
+            const char *g = TRAD ? tr(EN_110) : "GO !";
+            if (!strcmp(g, EN_110)) g = "GO !";
             int w = text_cabe(NULL, 0, 0, g, bw2 - 6, IO_TIT, 0);
             text_cabe(d, bx + (bw2 - w) / 2, by + (bh - 7) / 2, g, bw2 - 6, IO_TIT, 0);
         }
@@ -16027,7 +16677,7 @@ static void io_lista_janela(uint8_t *d, const char *titulo,
             char nb[8];
             itoa2(i + 1, nb);
             text_b(d, x + 5, yy, nb, IO_DLGT);
-            text_b(d, x + 22, yy, "Anonymous", IO_TIT);
+            text_b(d, x + 22, yy, EN_111, IO_TIT);
             lin = io_quebra(d, x + 5, yy + cab, tab[i], cols, maxlin, IO_DLGT);
         } else {
             lin = io_quebra(d, x + 5, yy, tab[i], cols, maxlin, IO_DLGT);
@@ -16073,9 +16723,9 @@ static void io_app_moldura(uint8_t *d, int x, int y, int w, int h, const char *t
 static void io_ego_janela(uint8_t *d, int x, int y, int w, int h, int quantos)
 {
     if (quantos > N_IO_EGO) quantos = N_IO_EGO;
-    io_app_moldura(d, x, y, w, h, "Search Results");
+    io_app_moldura(d, x, y, w, h, EN_112);
     fill_b(d, x + 8, y + 15, w - 16, 12, C_PANELED);
-    text_b(d, x + 12, y + 17, "KAngel", C_BAR);
+    text_b(d, x + 12, y + 17, EN_113, C_BAR);
     const int lp = CJK ? 12 + VLP : 9;
     const int cols = (w - 14) / FONT_W;
     const int topo = y + 32, fundo = y + h - 3;
@@ -16120,7 +16770,7 @@ static void io_st_janela(uint8_t *d, int x, int y, int w, int h, const char *fio
                          const char *const *tab, int n, int quantos, int num0)
 {
     if (quantos > n) quantos = n;
-    io_app_moldura(d, x, y, w, h, "/st/");
+    io_app_moldura(d, x, y, w, h, EN_114);
     // O corpo cinza do KeijibanMini. A paleta aqui e a da mesa, dividida com as
     // outras janelas, entao vai pelo IO_DLG: e o mesmo cinza do pal_st.
     fill_b(d, x + 1, y + 12, w - 2, h - 13, IO_DLG);
@@ -16156,7 +16806,7 @@ static void io_st_janela(uint8_t *d, int x, int y, int w, int h, const char *fio
         cab[c++] = ':'; cab[c] = 0;
         if (yy + 8 < fundo) {
             text_b(d, x + 6, yy, cab, C_SEL);
-            text_b(d, x + 6 + 4 * FONT_W, yy, "Anonymous", C_GOOD_BLUE);
+            text_b(d, x + 6 + 4 * FONT_W, yy, EN_111, C_GOOD_BLUE);
         }
         const char *m = corpo;
         for (int l = 0; l < lin && *m; l++) {
@@ -16224,7 +16874,7 @@ static void io_chuva(uint8_t *d, int quantos)
         int x = (int)((s1 >> 16) % 232);
         s1 = s1 * 1664525u + 1013904223u;
         int y = 4 + (int)((s1 >> 16) % 168);
-        text_b(d, x, y, "DIE", IO_DIE);
+        text_b(d, x, y, EN_115, IO_DIE);
     }
 }
 
@@ -16248,8 +16898,8 @@ static void io_dialogo(uint8_t *d)
     fill_b(d, IO_DX + 1, IO_DY + 1, IO_DW - 2, 11, IO_BORDA);
     for (int k = 0; k < IO_DW - 2; k++) pxb(d, IO_DX + 1 + k, IO_DY + 12, IO_TIT);
     fill_b(d, IO_DX + 4, IO_DY + 3, 6, 6, IO_TIT);
-    text_b(d, IO_DX + 13, IO_DY + 3, "DIE", IO_TIT);
-    text_b(d, IO_DX + IO_DW / 2 - 9, IO_DY + 26, "DIE", IO_TIT);
+    text_b(d, IO_DX + 13, IO_DY + 3, EN_115, IO_TIT);
+    text_b(d, IO_DX + IO_DW / 2 - 9, IO_DY + 26, EN_115, IO_TIT);
     for (int b = 0; b < 2; b++) {
         int bx = IO_DX + 16 + b * 74, by = IO_DY + IO_DH - 22;
         fill_b(d, bx, by, 58, 14, IO_DLG);
@@ -16356,7 +17006,7 @@ static void io_frasco(uint8_t *d, int x, int y, int doses)
     int ap = doses >= 5;
     if (doses > 4) doses = 4;
     fill_b(d, x + 48, y + IO_FH - 16 + ap, IO_FW - 54, 12, ap ? IO_TIT : IO_BORDA);
-    text_cabe(d, x + 48, y + IO_FH - 14 + ap, "Take", IO_FW - 54, ap ? IO_BORDA : IO_TIT, 1);
+    text_cabe(d, x + 48, y + IO_FH - 14 + ap, EN_116, IO_FW - 54, ap ? IO_BORDA : IO_TIT, 1);
 }
 
 /* As cores da cena, diretas.
@@ -16550,7 +17200,7 @@ static void io_hakdialogo(uint8_t *d)
             for (int x = 0; x < w; x += 2)
                 if ((bb[r] >> x) & 1) pxb(d, IO_HX + IO_HW / 2 - w / 4 + x / 2, IO_HY + 24 + r / 2, IO_DLGT);
     }
-    static const char *const BT[2] = { "Cancel", "OK" };
+    static const char *const BT[2] = { EN_96, "OK" };
     for (int b = 0; b < 2; b++) {
         int bx = IO_HX + 8 + b * 60, by = IO_HY + IO_HH - 20;
         fill_b(d, bx, by, 56, 14, IO_DLG);
@@ -16812,31 +17462,44 @@ static void om_desenha(void)
     fill_b(d, 0, 0, 256, 192, C_PANELBG);
     fill_b(d, 0, 0, 256, 12, C_PANEL);
     for (int i = 0; i < 256; i++) { pxb(d, i, 12, C_PANELED); pxb(d, i, 191, C_PANELED); }
-    char tit[24] = "Fan Art";
-    if (om_modo) memcpy(tit, "My Pictures", 12);
-    if (om_zip) {
-        char nb[8];
-        utoa_r((unsigned)om_zip, nb);
-        int k = om_modo ? 11 : 7; tit[k++] = ' '; tit[k++] = '-'; tit[k++] = ' ';
-        for (int j = 0; nb[j]; j++) tit[k++] = nb[j];
-        tit[k++] = '.'; tit[k++] = 'z'; tit[k++] = 'i'; tit[k++] = 'p'; tit[k] = 0;
-        if (om_fonte) {                   /* "New Folder N" no jogo */
-            k = 11; tit[k++] = ' '; tit[k++] = '-'; tit[k++] = ' ';
-            const char *fd = "Folder ";
-            for (int j = 0; fd[j]; j++) tit[k++] = fd[j];
-            for (int j = 0; nb[j]; j++) tit[k++] = nb[j];
-            tit[k] = 0;
+    /* O titulo em tres pedacos: o nome da janela (traduzido: "Minhas Fotos"), a
+       pasta ("- 5.zip" / "- Folder 5") e o Title da fanart (o @ do artista).
+       Antes ia tudo numa frase so, e o tr() nao achava a traducao. Ate o X de
+       fechar: se nao cabe na letra normal, vai tudo na estreita. */
+    {
+        const char *base = om_modo ? EN_117 : "Fan Art";
+        const char *bt = TRAD ? tr(base) : base;
+        int jp = tem_jp_u8(bt);
+        char pa[24] = "", nm[28] = "";
+        if (om_zip) {
+            char nb[8];
+            utoa_r((unsigned)om_zip, nb);
+            snprintf(pa, sizeof pa, !om_fonte ? " - %s.zip" : lingua == LINGUA_PT ? " - Pasta %s" : " - Folder %s", nb);   /* "New Folder N" no jogo */
+            if (om_sel >= 0) {
+                const char *tt = om_tit + om_lista[om_sel] * 23;
+                if (om_img(om_lista[om_sel]) == N_FOTO) tt = "???";   /* ainda nao vista */
+                snprintf(nm, sizeof nm, " - %.22s", tt);
+            }
         }
-    }
-    text_b(d, 4, 2, tit, C_TEXT);
-    if (om_zip && om_sel >= 0) {
-        // o Title da fanart (o @ do artista), ao lado do nome da pasta
-        int w = 0; while (tit[w]) w++;
-        const char *tt = om_tit + om_lista[om_sel] * 23;
-        if (om_img(om_lista[om_sel]) == N_FOTO) tt = "???";   /* ainda nao vista */
-        int n = 0; while (n < 22 && tt[n]) n++;
-        text_b(d, 4 + w * FONT_W, 2, " - ", C_TEXT);
-        text_n(d, 4 + (w + 3) * FONT_W, 2, tt, n, C_SEL);
+        const int MAXW = 228;                         /* o X de fechar comeca em 233 */
+        int npa = (int)strlen(pa), nnm = (int)strlen(nm), nbt = (int)strlen(bt);
+        int wb = jp ? text_u8(NULL, 0, 0, bt, C_TEXT) : nbt * FONT_W;
+        int est = wb + (npa + nnm) * FONT_W > MAXW;
+        if (est && !jp) wb = fe_w(bt, nbt);
+        int x = 4;
+        if (jp) text_u8(d, x, 2, bt, C_TEXT);
+        else if (est) fe_txt(d, x, 2, bt, nbt, C_TEXT);
+        else for (int i = 0; i < nbt; i++) draw_char_b(d, x + i * FONT_W, 2, bt[i], C_TEXT);
+        x += wb;
+        if (est) {
+            fe_txt(d, x, 2, pa, npa, C_TEXT); x += fe_w(pa, npa);
+            fe_txt(d, x, 2, nm, 3, C_TEXT); x += fe_w(nm, 3);
+            fe_txt(d, x, 2, nm + 3, nnm - 3 > 0 ? nnm - 3 : 0, C_SEL);
+        } else {
+            text_n(d, x, 2, pa, npa, C_TEXT); x += npa * FONT_W;
+            text_n(d, x, 2, nm, 3, C_TEXT); x += 3 * FONT_W;
+            if (nnm > 3) text_n(d, x, 2, nm + 3, nnm - 3, C_SEL);
+        }
     }
     if (!om_zip) {
         for (int z = 0; z < om_nz(); z++) {
@@ -17478,7 +18141,7 @@ static void io_desenha(void)
         // titulo), como no original: DIE, os tres /st/ e cada Vanity Search.
         // Quanto mais janelas, mais estreitos - ate sobrar so o icone.
         {
-            static const char *const T0[4] = { "DIE", "/st/", "/st/", "/st/" };
+            static const char *const T0[4] = { EN_115, EN_114, EN_114, EN_114 };
             int nst = 3 - (io_fase == IOF_DIALOGO ? io_stfech : 0);
             int n = 1 + nst + lim;
             // No maximo 5 botoes (as janelas de cima); com menos, eles somem um
@@ -17491,7 +18154,7 @@ static void io_desenha(void)
             if (w > 16) w = 16;
             for (int b = 0; b < mostra; b++) {
                 int i = n - mostra + b;                 /* as de cima */
-                const char *t = tr(i == 0 ? T0[0] : i < 1 + nst ? T0[1] : "Vanity Search");
+                const char *t = tr(i == 0 ? T0[0] : i < 1 + nst ? T0[1] : EN_43);
                 int bx = x0 + b * (w + 2), by = TASKBAR_Y + 3;
                 for (int k = 0; k < w; k++) { pxb(dt_buf, bx + k, by, IO_BORDA); pxb(dt_buf, bx + k, by + 11, IO_BORDA); }
                 for (int k = 0; k < 12; k++) { pxb(dt_buf, bx, by + k, IO_BORDA); pxb(dt_buf, bx + w - 1, by + k, IO_BORDA); }
@@ -17940,7 +18603,7 @@ static void sr_pulso(uint8_t *d)
     fill_b(d, SR_JX, SR_JY, SR_JW, SR_JH, IO_DLGT);
     fill_b(d, SR_JX + 1, SR_JY + 1, SR_JW - 2, 11, IO_TIT);
     fill_b(d, SR_JX + 4, SR_JY + 4, 6, 6, IO_TXT);        /* o quadradinho */
-    text_b(d, SR_JX + 13, SR_JY + 3, "Self-Destruct", IO_TXT);
+    text_b(d, SR_JX + 13, SR_JY + 3, EN_109, IO_TXT);
     fill_b(d, SR_CX0, SR_CY0, SR_CW, SR_CH, IO_FUNDO);
     // o pulso: a faixa no meio, de cima a baixo
     int pw = SR_U(150);
@@ -17958,7 +18621,7 @@ static void sr_pulso(uint8_t *d)
     fill_b(d, x, y + h - 1, w, 1, IO_DLGT);
     fill_b(d, x + w - 1, y, 1, h, IO_DLGT);
     {   // "GO!" o tempo todo: a contagem dos cortes que faltam nao e do jogo
-        const char *rot = tr("GO!");
+        const char *rot = tr(EN_118);
         text_b(d, x + w / 2 - textw(rot) / 2, y + (h - 7) / 2, rot, IO_FUNDO);
     }
     {   // o badge (27x27) no canto de cima/esquerda: amarelo com a exclamacao
@@ -18013,21 +18676,6 @@ static void sr_mesa(uint8_t *d)
 static void sr_mesa_jan(uint8_t *d)
 {
     if (sr_on && sr_fase == SRA_PULSO) sr_pulso(d);
-    if (sr_torto) {
-        // o giro do io_inclina, mas a borda repete a propria linha: o indice
-        // da mesa preta do dia 28 aqui e outra cor
-        static uint8_t lin[256];
-        for (int y = 0; y < 192; y++) {
-            int dx = ((y - 96) * sr_torto) / 2200;
-            if (!dx) continue;
-            uint8_t *r = d + y * 256;
-            memcpy(lin, r, 256);
-            for (int x = 0; x < 256; x++) {
-                int o = x - dx;
-                r[x] = lin[o < 0 ? 0 : o > 255 ? 255 : o];
-            }
-        }
-    }
 }
 
 // Action_HaishinStart com alpha Darkness: a transformacao sai INVERTIDA.
@@ -18293,13 +18941,13 @@ static void id_num(char *b, int v)
 static uint16_t id_bl_b0[256];    /* a paleta de baixo antes do BloomLight */
 static void id_tm_desenha(int fora)
 {
-    static const char *const ROT[3] = { "Stress", "Affection", "Mental Darkness" };
+    static const char *const ROT[3] = { EN_65, EN_66, EN_64 };
     uint8_t *d = mt_buf;
     memset(d, IC_FUNDO, 256 * 192);
     fill_b(d, 0, 0, 256, 12, IC_BARRA);
-    text_b(d, 4, 2, "Task Manager", IC_BTX);
+    text_b(d, 4, 2, EN_62, IC_BTX);
     char b[16];
-    text_b(d, 6, 16, "Followers", IC_TX2);
+    text_b(d, 6, 16, EN_72, IC_TX2);
     utoa_r((unsigned)id_val[0], b);
     text_esc(d, 6, 26, b, IC_TX, 2);
     if (fora) {
@@ -18370,7 +19018,7 @@ static void id_posts_desenha(void)
     uint8_t *d = dt_buf;
     memset(d, IB_FUNDO, 256 * 192);
     fill_b(d, 0, 0, 256, 12, IB_BARRA);
-    text_b(d, 4, 2, "Tweeter", IB_BTX);
+    text_b(d, 4, 2, EN_82, IB_BTX);
     int y = 14;
     // A rodinha do icon_loading_poketter no alto, como no Tuiter do resto do
     // port: as cores dela (do tweet_pal) vao para 214.. da paleta desta tela.
@@ -19379,9 +20027,9 @@ static void ad_icone(uint8_t *b)
     for (int l = 0; l < 5; l++)
         for (int i = 3; i < 15; i++) pxb(b, AD_ICO_X + i, AD_ICO_Y + 4 + l * 3, C_TEXT);
     {   // centrado debaixo do icone, na estreita se a traducao for longa
-        int w = text_cabe(NULL, 0, 0, "secret.txt", 64, C_TEXT, 0);
+        int w = text_cabe(NULL, 0, 0, EN_83, 64, C_TEXT, 0);
         int x = AD_ICO_X + 9 - w / 2;
-        text_cabe(b, x < 1 ? 1 : x, AD_ICO_Y + 25, "secret.txt", 64, C_TEXT, 0);
+        text_cabe(b, x < 1 ? 1 : x, AD_ICO_Y + 25, EN_83, 64, C_TEXT, 0);
     }
 }
 
@@ -19415,7 +20063,7 @@ static void ad_baixo(void)
     fill_b(b, x + 1, y + 1, w - 2, 10, C_PANEL);
     int cols = (w - 8) / FONT_W;
     if (ad_painel == 1) {
-        text_b(b, x + 4, y + 2, "JINE", C_TEXT);
+        text_b(b, x + 4, y + 2, EN_80, C_TEXT);
         // as mensagens mais novas embaixo, as que couberem
         int yy = y + h - 3;
         for (int i = ad_nj - 1; i >= 0; i--) {
@@ -19426,7 +20074,7 @@ static void ad_baixo(void)
             dy_texto(b, x + 7, yy + 1, ad_jine[i], cols - 2, C_BUBED);
         }
     } else if (ad_painel == 2) {
-        text_b(b, x + 4, y + 2, "Tweeter", C_TEXT);
+        text_b(b, x + 4, y + 2, EN_82, C_TEXT);
         int yy = y + 13;
         for (int i = ad_np - 1; i >= 0 && yy < y + h - 9; i--) {
             // do post mais novo para tras; as respostas ficam embaixo dele
@@ -19693,7 +20341,7 @@ static void ad_carta_pagina(void)
     uint8_t *b = dt_buf;
     fill_b(b, 0, 0, 256, 192, C_PANELBG);
     fill_b(b, 0, 0, 256, 12, C_PANEL);
-    text_cabe(b, 4, 2, "secret.txt", 236, C_TEXT, 0);
+    text_cabe(b, 4, 2, EN_83, 236, C_TEXT, 0);
     text_b(b, 244, 2, "x", C_TEXT);
     const char *t = ad_pag;
     int y = 16;
@@ -19872,7 +20520,9 @@ static void sr_tick(void)
             sr_fase = SRB_ESPERA; sr_vbl = vbl_count;
         } else {                          /* Status_Stress1/2_Night */
             anim_forca(ANIM_CRAZY);
-            sr_torto = 0;                 /* MainPanel.DORotate(0) */
+            // (o MainPanel.DORotate(0) daqui NAO endireita a mesa: o surto girou
+            // os hakkyoRotationObjectTr, nao o MainPanel. No video do Dark Angel
+            // a tela segue torta na live da noite e nos dias 20 e 21.)
             sr_on = 0;
             sr_live = p - 2;
             live_sel = scr_live = sr_live == 1 ? LIVE_DARK1 : LIVE_DARK2;
@@ -20290,6 +20940,14 @@ static int io_af_ang = 0, io_af_esc = 256, io_af_escy = 256, io_af_jx = 0, io_af
 static void io_gira_tick(void)
 {
     int giro = io_on ? io_giro : 0;
+    // o Go Berserk (Status_Stress2_Day) gira o mesmo hakkyoRotationObjectTr: a
+    // tela inteira - webcam, live, JINE - fica torta ate o fim da partida
+    int giro_sr = !io_on && sr_torto;
+    // quem ja manda no afim da tela (o fim Needy) fica dono dele; com o 3D
+    // ligado (Diary, Galactic) a tela volta a reta
+    if (giro_sr && (tilt || (REG_DISPCNT & ENABLE_3D))) giro_sr = 0;
+    tq_giro = 0;
+    if (giro_sr) { giro = sr_torto; tq_giro = (237 * giro) / 100; }
     // o GAME OVER do INTERNET OVERDOSE continua torto, como no original (o
     // hakkyoRotationObjectTr nao volta)
     if (state == ST_GAMEOVER && fim_atual == FIM_KOWAIINTERNET) giro = 100;
@@ -20342,10 +21000,23 @@ static void io_gira_tick(void)
         io_af_jx = jx; io_af_jy = jy;
     }
     {   // nada mudou: nada a gravar (cada gravacao era uma emenda na tela)
-        static int ant[8] = { -999 };
-        int agora[8] = { quer, ang, esc, jx, jy, vira * 2 + (io_crazy_vbl != 0), t16_on, state };
+        static int ant[9] = { -999 };
+        // girada pelo surto a partida toda: quem zera o afim sem trocar de
+        // estado (um tremor, um scroll) leva o giro embora - regrava a cada 16 quadros
+        int agora[9] = { quer, ang, esc, jx, jy, vira * 2 + (io_crazy_vbl != 0), t16_on, state,
+                         giro_sr ? (int)(vbl_count >> 4) : 0 };
         if (!memcmp(ant, agora, sizeof agora)) return;
         memcpy(ant, agora, sizeof agora);
+    }
+    if (giro_sr) {
+        // os cantos leem as linhas abaixo da 191, que ninguem desenha: era lixo
+        // da VRAM (tracinhos na borda). Zeradas, mostram o preto do fundo.
+        dmaFillHalfWords(0, main_gfx + 256 * 192, 256 * 16);
+        dmaFillHalfWords(0, sub_gfx + 256 * 192, 256 * 16);
+        if (!t16_on) {
+            dmaFillHalfWords(0, band_gfx + 256 * 192, 256 * 16);
+            dmaFillHalfWords(0, veu_gfx + 256 * 192, 256 * 16);
+        }
     }
     int bgs[4] = { bg_cima, 2, bg_baixo, veu_bg };
     for (int i = 0; i < 4; i++) {
@@ -21141,6 +21812,7 @@ static void enter_pill(void)
     pal_pill[C_UP]      = ARGB16(1, 6, 12, 30);
     pal_pill[C_SEL]     = ARGB16(1, 31, 14, 24);
     pal_pill[C_TEXT]    = ARGB16(1, 7, 5, 14);
+    pal_pill[C_BUBED]   = ARGB16(1, 9, 4, 25);   /* o roxo do X (button_close) */
     pal_pill[C_PANEL]   = ARGB16(1, 18, 14, 28);
     pal_pill[C_TRACK]   = ARGB16(1, 28, 17, 22);   /* os titulos da bula */
     pal_pill[C_BAR]     = ARGB16(1, 31, 31, 31);
@@ -21243,7 +21915,6 @@ static void end_drug(void)
         int d2[N_STATS] = { 0, e.stress, 0, e.yami };
         tm_queue(d2);
     }
-    jn_recv();
     gl_t = (dr_od && dr_fx != FX_PSY) ? GL_FADE : 0;   /* antes da pose nova */
     anim_randomize();
     dirty = 1;
@@ -21277,7 +21948,7 @@ static int pill_livre(int i)
 #if PILL_TODOS
     (void)i; return 1;
 #else
-    return darkness >= pill_yami[i];
+    return pill_teste || darkness >= pill_yami[i];
 #endif
 }
 
@@ -21302,7 +21973,7 @@ static void draw_pill(void)
     fill_b(sub_gfx, 0, 0, 256, 192, C_PANELBG);
 
     // a barra nova, a mesma do JINE (rodada 6, item 10)
-    barra_jan(sub_gfx, "Medication", 1, C_PKBAR, C_PKROXO);
+    barra_jan(sub_gfx, EN_119, 1, C_PKBAR, C_PKROXO);
 
     // --- embalagem: o fundo vazio e as doses que ainda estao dentro ------
     int sx = PL_SPR_X + (pl_shake ? ((pl_shake / 2) % 3) - 1 : 0);
@@ -21336,36 +22007,36 @@ static void draw_pill(void)
     int y = 15;
     // (a fonte do japones/chines/coreano e mais alta: 12 px de linha)
     #define PL_TIT(t) do { text_cabe(sub_gfx, PL_TXT_X, y, (t), 252 - PL_TXT_X, C_TRACK, 0); y += CJK ? 12 : 9; } while (0)
-    PL_TIT("Name");
+    PL_TIT(EN_120);
     text_cabe(sub_gfx, PL_TXT_X, y, pill_name[pl_sel], 252 - PL_TXT_X, C_TEXT, 0);     y += CJK ? 14 : 12;
-    PL_TIT("Recommended Dose");
+    PL_TIT(EN_121);
     text_cabe(sub_gfx, PL_TXT_X, y, pill_dose_txt[pl_sel], 252 - PL_TXT_X, C_TEXT, 0); y += CJK ? 14 : 12;
 
     // Sem dose escolhida a coluna mostra o resto da bula; com dose, os efeitos.
     if (pl_dose == 0) {
-        PL_TIT("Effects");
+        PL_TIT(EN_122);
         y += text_wrap(PL_TXT_X, y, cols, pill_eff[pl_sel], C_TEXT) * 9 + 3;
-        PL_TIT("Side Effects");
+        PL_TIT(EN_123);
         y += text_wrap(PL_TXT_X, y, cols, pill_side[pl_sel], C_TEXT) * 9 + 3;
-        PL_TIT("Ame's Notes");
+        PL_TIT(EN_124);
         y += text_wrap(PL_TXT_X, y, cols, pill_memo[pl_sel], C_TEXT) * 9 + 4;
         if (y <= 172) text_b(sub_gfx, PL_TXT_X, y, "Tap the pack.", C_SEL);
     } else {
         pill_fx_t e = pill_efeito();
         // a coluna dos numeros e a mesma nas duas linhas
-        int lw1 = text_cabe(NULL, 0, 0, "Stress", 58, C_TEXT, 0);
-        int lw2 = text_cabe(NULL, 0, 0, "Darkness", 58, C_TEXT, 0);
+        int lw1 = text_cabe(NULL, 0, 0, EN_65, 58, C_TEXT, 0);
+        int lw2 = text_cabe(NULL, 0, 0, EN_63, 58, C_TEXT, 0);
         int nx = (lw1 > lw2 ? lw1 : lw2) + 6;
         if (nx < 64) nx = 64;
         for (int x = PL_TXT_X; x < 250; x++) pxb(sub_gfx, x, y, C_PANELED);
         y += 6;
         if (e.stress) {
-            text_cabe(sub_gfx, PL_TXT_X, y + 9, "Stress", 58, C_TEXT, 0);
+            text_cabe(sub_gfx, PL_TXT_X, y + 9, EN_65, 58, C_TEXT, 0);
             stat_d(sub_gfx, PL_TXT_X + nx, y, stress, e.stress, 0, 100, C_UP, C_DOWN, C_TEXT);
             y += 22;
         }
         if (e.yami) {
-            text_cabe(sub_gfx, PL_TXT_X, y + 9, "Darkness", 58, C_TEXT, 0);
+            text_cabe(sub_gfx, PL_TXT_X, y + 9, EN_63, 58, C_TEXT, 0);
             stat_d(sub_gfx, PL_TXT_X + nx, y, darkness, e.yami, 0, 100, C_UP, C_DOWN, C_TEXT);
             y += 22;
         }
@@ -21675,9 +22346,9 @@ static void io_bank_baixo(int f, int g)
         // o PULAR no meio da barra, por cima das faixas (o A e um sprite)
         bk_skip_x = 0;
         if (pula) {
-            int w = text_cabe(NULL, 0, 0, "SKIP", 60, IO_OLHO, 0);
+            int w = text_cabe(NULL, 0, 0, EN_125, 60, IO_OLHO, 0);
             bk_skip_x = (256 - (15 + w)) / 2 + 15;
-            text_cabe(dt_buf, bk_skip_x, TASKBAR_Y + 5, "SKIP", 60, IO_OLHO, 0);
+            text_cabe(dt_buf, bk_skip_x, TASKBAR_Y + 5, EN_125, 60, IO_OLHO, 0);
         }
         io_pal();
         pal_bottom[IO_VERM2] = ARGB16(1, 24, 1, 2);
@@ -21808,6 +22479,27 @@ static int io_bank_fx(int f)
 }
 
 /* A filmagem, dobrada de 128x96 para os 256x192 da tela. */
+/* O videoclipe nitido: 192x144 para 256x192 (4/3). A cada 3 pixels da fonte
+   saem 4 (o primeiro dobra), e a cada 3 linhas saem 4. Escrito em meias-palavras:
+   o par (a, a) e o par (b, c). */
+static void fx_video43(uint8_t *d, const uint8_t *v)
+{
+    int oy = 0;
+    for (int y = 0; y < 144; y++) {
+        const uint8_t *l = v + y * 192;
+        uint16_t *r = (uint16_t *)(d + oy * 256);
+        for (int x = 0, o = 0; x < 192; x += 3, o += 2) {
+            r[o]     = (uint16_t)(l[x] * 0x0101u);
+            r[o + 1] = (uint16_t)(l[x + 1] | (l[x + 2] << 8));
+        }
+        oy++;
+        if (y % 3 == 0) {                    /* a linha dobrada */
+            memcpy(d + oy * 256, d + (oy - 1) * 256, 256);
+            oy++;
+        }
+    }
+}
+
 static void fx_video(uint8_t *d, const uint8_t *v)
 {
     // Cada pixel da fonte vira um quadrado de 2x2. Escrito em MEIAS-PALAVRAS: o
@@ -21991,7 +22683,11 @@ static void t16_tick(void)
     for (;;) {
     int vc = REG_VCOUNT;
     int resta = vc >= 192 ? (263 - vc) + 192 : 192 - vc;
-    if (!primeira && resta < custo + 6) break;
+    // O Kakusei nao forca a primeira faixa: uma faixa dele custa ~6 ms (a grade
+    // de ruido em ponto flutuante, ~9 ms, vem junto na primeira) e, forcada a
+    // cada quadro em cima da area de trabalho, o jogo caia a 8 quadros/s
+    // (sonda Q8). Ele so anda com folga: os aneis se movem mais devagar, nada trava.
+    if (!primeira && resta < custo + 6 + t16_depois) break;
     primeira = 0;
     int k = t16_tela;
     if (t16_pend[k] >= 0) return;              /* a anterior ainda nao entrou */
@@ -22209,7 +22905,7 @@ static void enter_sleep(void)
     sl_dest = sl_sel;
     sl_de = daypart % 3;
     live_open();
-    live_set_clip(CAM_OUT(), 0);               /* WebCamManager.GoOut() */
+    live_clip = CLIP_NONE; live_set_clip(CAM_OUT(), 0);   /* sempre do comeco: o 2o Sleep do dia pedia o mesmo clipe e ela sumia parada */               /* WebCamManager.GoOut() */
     draw_desktop();
     dt_pal = pal_bottom;
     sfx(SND_UI_CONFIRM);
@@ -22218,6 +22914,7 @@ static void enter_sleep(void)
 static void end_sleep(void)
 {
     if (sl_fim) return;
+    ev_forca_fim();               /* dormir e uma acao: a conversa pendente cai */
     sl_fim = 1;
     // Action_SleepToTwilight/Night/Tomorrow: todas chamam ResetShader(). E
     // DORMIR que devolve o som, nao a virada do periodo - o Magic Paper custa
@@ -22275,6 +22972,7 @@ static void enter_net(void)
     memcpy(pal_net, bottom_pal, 256 * 2);
     for (int i = 240; i < 256; i++) pal_net[i] = pal_bottom[i];
     pal_net[C_BAR] = ARGB16(1, 31, 31, 31);   /* o X branco no quadradinho rosa */
+    pal_net[C_BUBED] = ARGB16(1, 9, 4, 25);   /* o X agora e o roxo do jogo (button_close) */
     sfx(SND_UI_CLICK);
     draw_net();
 }
@@ -22320,7 +23018,7 @@ static void na_lista(int topo, int fim, int n, int rank)
         if (y + alt < topo) break;
         if (na_modo == NA_ST) {
             text_b(sub_gfx, 8, y, cab, C_SEL);
-            text_b(sub_gfx, 8 + 24, y, "Anonymous", C_GOOD_BLUE);
+            text_b(sub_gfx, 8 + 24, y, EN_111, C_GOOD_BLUE);
         } else {
             fill_b(sub_gfx, 8, y, 10, 10, C_SEL);      /* foto de perfil */
             text_b(sub_gfx, 24, y + 1, "anon", C_PANELED);
@@ -22350,7 +23048,7 @@ static void draw_netapp(void)
     fill_b(sub_gfx, 0, 0, 256, 12, C_PANEL);
 
     if (na_modo == NA_DIN) {
-        text_b(sub_gfx, 4, 2, "Dinder", C_BAR);
+        text_b(sub_gfx, 4, 2, EN_44, C_BAR);
         botao_x(sub_gfx, XB_X, XB_Y, C_BAR);
         const uint8_t *p = din_pic[na_match ? N_DIN : na_din];
         int x0 = (256 - DIN_W) / 2, y0 = 28;
@@ -22372,9 +23070,9 @@ static void draw_netapp(void)
         } else {
             text_cabe(sub_gfx, 8, 17, "Anyone out there...?", 240, C_PANELED, 1);
             fill_b(sub_gfx, 22, 148, 84, 22, C_PANELED);
-            text_cabe(sub_gfx, 24, 155, "Nope", 80, C_BAR, 1);
+            text_cabe(sub_gfx, 24, 155, EN_126, 80, C_BAR, 1);
             fill_b(sub_gfx, 150, 148, 84, 22, C_SEL);
-            text_cabe(sub_gfx, 152, 155, "Like", 80, C_BAR, 1);
+            text_cabe(sub_gfx, 152, 155, EN_127, 80, C_BAR, 1);
         }
         sub_gfx = vram;
         dt_pend = 1;
@@ -22386,7 +23084,7 @@ static void draw_netapp(void)
         /* A janela maximizada: o mesmo desenho em duas passadas. Em cima o
            cabecalho e o comeco da lista; embaixo a continuacao, a barrinha de
            rolagem e a barra de baixo. */
-        text_b(sub_gfx, 4, 2, "/st/", C_BAR);
+        text_b(sub_gfx, 4, 2, EN_114, C_BAR);
         text_b(sub_gfx, 8, 16, st_titulo, C_DOWN);
         for (int x = 8; x < 248; x++) pxb(sub_gfx, x, 26, C_PANELED);
         // Cada passada desenha DOZE pixels alem do seu recorte: assim a linha
@@ -22417,7 +23115,7 @@ static void draw_netapp(void)
         // ate o fim (a cruz e a caneta vao em sprite, no bt_quadro)
         // so o B fecha (rodada 6, item 17): o "A  close" saiu daqui
     } else if (na_modo == NA_ST) {
-        text_b(sub_gfx, 4, 2, "/st/", C_BAR);
+        text_b(sub_gfx, 4, 2, EN_114, C_BAR);
         botao_x(sub_gfx, XB_X, XB_Y, C_BAR);
         if (io_on) {
             // o titulo da thread do final e comprido: quantas linhas estreitas
@@ -22461,10 +23159,10 @@ static void draw_netapp(void)
         if (!io_on && na_n <= ST_POSTS)
             text_b(sub_gfx, 8, 178, "A  post as anon", C_BAR);
     } else {
-        text_b(sub_gfx, 4, 2, "Search Results", C_BAR);
+        text_b(sub_gfx, 4, 2, EN_112, C_BAR);
         botao_x(sub_gfx, XB_X, XB_Y, C_BAR);
         fill_b(sub_gfx, 8, 16, 240, 12, C_PANELED);
-        text_b(sub_gfx, 12, 18, "KAngel", C_BAR);
+        text_b(sub_gfx, 12, 18, EN_113, C_BAR);
         if (na_n == 0) {
             // a lupa do icone da propria busca, balancando enquanto procura
             int f = (int)(vbl_count - na_vbl0);
@@ -22581,7 +23279,7 @@ static int st_desenha(int medir)
             // para cima escrevia "Anonymous" por cima do titulo da thread.
             if (y >= st_y0) {
                 text_b(sub_gfx, 8, y, cab, C_SEL);
-                text_b(sub_gfx, 8 + 26, y, "Anonymous", C_GOOD_BLUE);
+                text_b(sub_gfx, 8 + 26, y, EN_111, C_GOOD_BLUE);
             }
             const char *m = corpo;
             for (int l = 0; l < linhas && *m; l++) {
@@ -22633,11 +23331,11 @@ static void draw_map_top(void)
     }
 
     int y = 72;
-    if (p->stress) { mt_linha(y, 1, "Stress",    stress,    p->stress, 0, stress_teto);
+    if (p->stress) { mt_linha(y, 1, EN_65,    stress,    p->stress, 0, stress_teto);
                      y += 24; }
-    if (p->favor)  { mt_linha(y, 2, "Affection", affection, p->favor,  0, amor_teto);
+    if (p->favor)  { mt_linha(y, 2, EN_66, affection, p->favor,  0, amor_teto);
                      y += 24; }
-    if (p->yami)   { mt_linha(y, 3, "Darkness",  darkness,  p->yami,   0, 100);
+    if (p->yami)   { mt_linha(y, 3, EN_63,  darkness,  p->yami,   0, 100);
                      y += 24; }
 
     // a passagem do tempo, como o rodape da janela do jogo
@@ -22663,18 +23361,14 @@ static void enter_map(void)
 /* O A rosa desenhado no bitmap de cima (pal_trip, indices 245..249). */
 static void bt_bmp_a(uint8_t *b, int cx, int cy)
 {
-    static const char *const LA[7] = { ".###.", "#...#", "#...#", "#####",
-                                       "#...#", "#...#", "#...#" };
-    for (int y = -7; y <= 7; y++)
-        for (int x = -7; x <= 7; x++) {
-            int d2 = x * x + y * y;           /* raio 6,4 */
-            if (d2 > 47) continue;
-            uint8_t c = d2 > 34 ? 245 : (x + y < -5) ? 247 : (x + y > 4) ? 248 : 246;
-            pxb(b, cx + x, cy + y, c);
+    // o A grande da arte (BTS_A, centro em 7,7): as cores 1..5 dele em 245..249
+    const uint8_t *px = BT_PIX + BT_OFF[BTS_A];
+    for (int tl = 0; tl < 4; tl++)
+        for (int k = 0; k < 64; k++) {
+            uint8_t v = px[tl * 64 + k];
+            if (v) pxb(b, cx - 7 + (tl & 1) * 8 + (k & 7), cy - 7 + (tl >> 1) * 8 + (k >> 3),
+                       (uint8_t)(244 + v));
         }
-    for (int r = 0; r < 7; r++)
-        for (int c = 0; c < 5; c++)
-            if (LA[r][c] == '#') pxb(b, cx - 2 + c, cy - 3 + r, 249);
 }
 
 /* A passagem do tempo dos paineis de cima, como no original: "Noon ▶▶ Night"
@@ -22700,9 +23394,9 @@ static void mt_tempo(int y, int de, int passos)
             int w = (r < 5 ? r : 10 - r) + 1;
             for (int i = 0; i < w; i++) pxb(mt_buf, 119 + k * 8 + i, y - 2 + r, C_PANEL);
         }
-    const char *aviso = (de + passos >= 3) ? "The time will change to tomorrow."
-                      : (para == 1 ? "The time will change to dusk."
-                                   : "The time will change to night.");
+    const char *aviso = (de + passos >= 3) ? EN_128
+                      : (para == 1 ? EN_129
+                                   : EN_130);
     text_cabe(mt_buf, 10, y + 14, aviso, 236, C_PANELED, 1);
 }
 
@@ -22728,6 +23422,7 @@ static void trip_palette(void)
     pal_trip[C_PANELBG] = ARGB16(1, 30, 30, 31);
     pal_trip[C_PANELED] = ARGB16(1, 15, 14, 17);
     pal_trip[C_TEXT]    = ARGB16(1, 6, 6, 14);
+    pal_trip[C_BUBED]   = ARGB16(1, 9, 4, 25);   /* o roxo do X (button_close) */
     pal_trip[C_SEL]     = ARGB16(1, 16, 8, 26);
     pal_trip[C_DOWN]    = ARGB16(1, 28, 6, 10);
     pal_trip[C_GOOD_BLUE] = ARGB16(1, 2, 7, 29);   // azul do delta
@@ -22798,8 +23493,8 @@ static const char *tm_topic(int i, int v)
 static const char *go_texto(void)
 {
     int fim = daypart + time_pend;
-    if (fim >= 3) return "Go to Tomorrow";
-    return fim == 1 ? "Go to Dusk" : "Go to Night";
+    if (fim >= 3) return EN_131;
+    return fim == 1 ? EN_132 : EN_133;
 }
 
 static int go_icone(void)
@@ -22883,7 +23578,7 @@ static int nc_escolhe(void)
     X(sr_vermelho) X(sr_torto) X(id_150) X(id_300) X(id_500) X(rot_logado) \
     X(rot_atalhos) X(tw_out) X(tw_visto) X(anim_base_i) X(live_speed) \
     X(sub_estilo) X(chip_lv) X(chip_used) X(ev_visto) X(ev2_visto) X(tw_dia) \
-    X(jn_who) X(jn_txt) X(jn_stamp) X(jn_kind) X(jn_sp) X(jn_read)
+    X(jn_who) X(jn_txt) X(jn_stamp) X(jn_kind) X(jn_sp) X(jn_read) X(tw_seg) X(jn_usada)
 static uint8_t sv_buf[SV_BLK] __attribute__((aligned(4)));
 /* Ela digitando (JK_DOTS) so existe com a fala a caminho. Sobrando no
    historico (um save, ou um dia que virou no meio da conversa), o "..." ficava
@@ -22980,6 +23675,7 @@ static int sv_le(int n, int dia)
 #define X(v) memcpy(&(v), sv_buf + p, sizeof(v)); p += (int)sizeof(v);
     SV_LISTA
 #undef X
+    ig_pend = 0;
     jn_tira_dots();
     return 1;
 }
@@ -22994,6 +23690,7 @@ static void sv_grava_dia(void)
    tambem ao carregar um dia (o Load do jogo roda o FetchDayEvent de novo). */
 static void dia_comeca(void)
 {
+    bgm_checa();                  /* Event_CheckBGM: a faixa do dia */
     // o dia virou sem ninguem digitando: um "..." que sobrou e de ontem
     if (!rot_on && !ev_on && !ev2_on) jn_tira_dots();
     // O JINE marca a passagem do tempo, como os Separator_* do jogo.
@@ -23014,7 +23711,7 @@ static void dia_comeca(void)
 #define SEG_TESTE 0
 #endif
         if (SEG_TESTE) followers += 5000;
-        chip_angel();
+        angel_manha = 0;
         // FetchDayEvent, antes de tudo: o Internet Angel 6 ja transmitido e o
         // Ending_DarkAngel.
         if (chip_used[T_ANGEL] >= N_LEVEL + 1 && fim_atual < 0 && fim_pend < 0) {
@@ -23073,6 +23770,13 @@ static void dia_comeca(void)
         // FetchDayEvent, dia 24: com amor 80+ ela sai para ver os pais - o
         // ExecuteActionConfirmed(OdekakeZikka), sem o jogador escolher.
         if (day == 24 && affection >= 80 && !rot_on) zk_pend = 1;
+        // FetchDayEvent: os chips do Internet Angel (e a musica deles) sao os
+        // ULTIMOS da fila - com evento de dia fixo, corte, surto ou o INTERNET
+        // OVERDOSE na manha, esperam a proxima manha livre.
+        if (day != 3 && day != 5 && day < 30 && ev2_forcar < 0 && !zk_pend &&
+            !(day == 27 && mv_gravou) && !(day == 29 && mv_gravou) &&
+            !sr_pend && !io_pend && !io_on && !da_fim_pend && !id_pend && ev_forcado < 0)
+            chip_angel();
     }
 }
 
@@ -23099,6 +23803,7 @@ static void fim_escada30(void)
 static void go_avancar(void)
 {
     if (time_pend <= 0) return;
+    if (!rot_on) n_toast = 0;        /* o "Ir para a noite" limpa os avisos (Clean) */
     // A resposta de figurinha ainda pendente morre aqui (no original ela nao
     // responde depois que o tempo andou, o Moved): senao chegava no turno
     // seguinte, depois da primeira mensagem dele (rodada 6, item 12).
@@ -23199,8 +23904,15 @@ static void go_avancar(void)
         bn_sns = 0;
     }
     anim_volta();
-    jn_recv();                     // ela comenta a cada virada de periodo
-                                   // (calada sozinha se o final esta a vista)
+    // FetchUzagarami (anoitecer) e FetchNightEvent (noite): uma fala avulsa,
+    // so com estresse abaixo de 80 (com mais, o Event_CheckBGM no lugar) e, a
+    // noite, so se nenhuma conversa fixa ja foi marcada. Era a cada acao e a
+    // cada periodo, e as 138 falas acabavam no meio da partida.
+    // (calada sozinha se o final esta a vista)
+    if ((daypart == 1 || daypart == 2) && stress < 80 &&
+        !(daypart == 2 && (ev2_forcar >= 0 || ev_forcado >= 0)))
+        jn_recv();
+    else if ((daypart == 1 || daypart == 2) && stress >= 80) bgm_checa();
     ev_talvez();                   // e de vez em quando puxa um assunto
     dirty = 1;
     if (day != tl_from && !id_pend) {   // virou o dia: a regua aparece
@@ -23464,7 +24176,6 @@ static void end_netrun(void)
         int d2[N_STATS] = { e->fol, e->stress, e->love, e->yami };
         tm_queue(d2);
     }
-    jn_recv();
     anim_randomize();
     dirty = 1;
     dt_pal = pal_bottom;
@@ -23528,14 +24239,14 @@ static void draw_net(void)
         //     (o espaco da faixa que saiu); o passo muda com a descricao
         int nl = !!e->fol + !!e->stress + !!e->yami + !!e->love;
         int ps = pv_passo(y, 176, nl, &y);
-        if (e->fol)    { net_linha(y, "Followers", followers, e->fol, 0);       y += ps; }
-        if (e->stress) { net_linha(y, "Stress",    stress,    e->stress, stress_teto);  y += ps; }
-        if (e->yami)   { net_linha(y, "Darkness",  darkness,  e->yami, 100);    y += ps; }
-        if (e->love)   { net_linha(y, "Affection", affection, e->love, amor_teto);    y += ps; }
+        if (e->fol)    { net_linha(y, EN_72, followers, e->fol, 0);       y += ps; }
+        if (e->stress) { net_linha(y, EN_65,    stress,    e->stress, stress_teto);  y += ps; }
+        if (e->yami)   { net_linha(y, EN_63,  darkness,  e->yami, 100);    y += ps; }
+        if (e->love)   { net_linha(y, EN_66, affection, e->love, amor_teto);    y += ps; }
     }
 
     int ny = daypart + e->time;
-    const char *dst = (ny >= 3) ? "Tomorrow" : DAYPART[ny];
+    const char *dst = (ny >= 3) ? EN_108 : DAYPART[ny];
     (void)dst; (void)b;
     tempo_curto(sub_gfx, 10, 180, daypart, e->time, C_TEXT);
 
@@ -23666,24 +24377,31 @@ static void chip_angel(void)
 {
     // Scenario_Angel6: com 1 milhao, no surto e sem o Angel 5 transmitido, a
     // ficha 6 no lugar da 5 - que no surto nao vem.
-    if (sr_surto && chip_used[T_ANGEL] < 5) {
-        if (!da_chip && followers >= 1000000) {
+    // (abaixo de 1 milhao as fichas 1 a 4 seguem vindo: o !isHakkyo do jogo e so da 5)
+    if (sr_surto && chip_used[T_ANGEL] < 5 && followers >= 1000000) {
+        if (!da_chip) {
             da_chip = 1;
             chip_lv[T_ANGEL] = N_LEVEL + 1;
             da_msg = 0; da_vbl = 0;       /* ChipGet_Angel_6, na area de trabalho */
         }
         return;
     }
+    // FetchDayEvent: so de manha, uma por dia, e no lugar da conversa sorteada.
+    // Scenario_Angel1..5: PlayBgmByType(BGM_event_happy) - o "Even Angels
+    // Feel Joy" - e a ficha. A musica fica ate o dia virar.
     int prox = chip_used[T_ANGEL] + 1;
     if (prox <= N_LEVEL && chip_lv[T_ANGEL] < prox &&
         followers >= ANGEL_F[prox - 1]) {
         chip_lv[T_ANGEL] = (uint8_t)prox;
         epi_pend = T_ANGEL;
         chip_avisa(T_ANGEL);
+        bgm_outra("bgm_happy.raw"); bgm_cena = 1;   /* BGM_event_happy */
+        angel_manha = 1;
     } else if (!chip_lv[10] && followers >= 30000) {   /* EventManager: Scenario_PR1 */
         chip_lv[10] = 1;
         epi_pend = 10;
         chip_avisa(10);
+        angel_manha = 1;
     }
 }
 
@@ -23707,7 +24425,6 @@ static void acao_bonus(int jk, const char *lugar)
     default: break;
     }
     chip_hint(jk, lugar);
-    chip_angel();
 }
 
 static int dr_pico(void) { return DR_PICO[dr_pill][pill_tier()]; }
@@ -23763,8 +24480,8 @@ static void draw_pick_top(void)
         nm = 2 + (bn_sns != 0) + (t == 1 || t == 2 || t == 9 || t == 5 || t == 6) +
              (bn_haru != 0);
     ns = (live_stress[L] != 0) + (live_favor[L] != 0) + (live_yami[L] != 0);
-    int bw = 10 + textw("Streaming Bonus") + 10 + pk_conta_w("Comm.", bn_comm, 1);
-    if (live_ok[L]) bw += pk_conta_w("Impact", bn_impact, live_ok[L]);
+    int bw = 10 + textw(EN_134) + 10 + pk_conta_w("Comm.", bn_comm, 1);
+    if (live_ok[L]) bw += pk_conta_w(EN_135, bn_impact, live_ok[L]);
     if (live_haru[L]) bw += pk_conta_w("Rabbit", bn_haru, live_haru[L]);
     int blin = bw - 10 > 246 ? 2 : 1;
     int sr = 20, gap = 6, ty = 166;
@@ -23798,7 +24515,7 @@ static void draw_pick_top(void)
         // FollowerDiffComponent: so setas, sem numero - o quanto rende depende
         // dos multiplicadores logo abaixo.
         trip_sprite(mt_buf, 8, y - 4, SP_ICO0_X, SP_ICO_W, SP_ICO_H);
-        text_b(mt_buf, 38, y, "Followers", C_SEL);
+        text_b(mt_buf, 38, y, EN_72, C_SEL);
         int ns = live_fol[L] / 4 + 1;
         if (ns > 6) ns = 6;
         for (int i = 0; i < ns; i++) mt_seta(150 + i * 8, y - 1, 1, C_GOOD_BLUE);
@@ -23815,21 +24532,21 @@ static void draw_pick_top(void)
         y += gap;
     }
 
-    if (live_stress[L]) { mt_linha(y, 1, "Stress", stress, live_stress[L], 0, stress_teto); y += sr; }
-    if (live_favor[L])  { mt_linha(y, 2, "Affection", affection, live_favor[L], 0, amor_teto); y += sr; }
-    if (live_yami[L])   { mt_linha(y, 3, "Darkness", darkness, live_yami[L], 0, 100); y += sr; }
+    if (live_stress[L]) { mt_linha(y, 1, EN_65, stress, live_stress[L], 0, stress_teto); y += sr; }
+    if (live_favor[L])  { mt_linha(y, 2, EN_66, affection, live_favor[L], 0, amor_teto); y += sr; }
+    if (live_yami[L])   { mt_linha(y, 3, EN_63, darkness, live_yami[L], 0, 100); y += sr; }
 
     // TooltipManager.ShowAction: a secao so aparece quando a acao mexe em algum
     // contador. Toda live sobe o Communication.
     if (y + blin * 12 <= ty - (mt_tempo_peq ? 0 : 4)) {
-        int x = 10, x0 = 10 + textw("Streaming Bonus") + 10;
-        text_b(mt_buf, x, y, "Streaming Bonus", C_SEL);
+        int x = 10, x0 = 10 + textw(EN_134) + 10;
+        text_b(mt_buf, x, y, EN_134, C_SEL);
         x = x0;
         /* o que nao cabe na linha desce para a de baixo, alinhado */
         x = pk_conta(x, y, "Comm.", bn_comm, 1);
         if (live_ok[L]) {
-            if (x + pk_conta_w("Impact", bn_impact, live_ok[L]) - 10 > 246) { x = x0; y += 12; }
-            x = pk_conta(x, y, "Impact", bn_impact, live_ok[L]);
+            if (x + pk_conta_w(EN_135, bn_impact, live_ok[L]) - 10 > 246) { x = x0; y += 12; }
+            x = pk_conta(x, y, EN_135, bn_impact, live_ok[L]);
         }
         if (live_haru[L]) {
             if (x + pk_conta_w("Rabbit", bn_haru, live_haru[L]) - 10 > 246) { x = x0; y += 12; }
@@ -23847,7 +24564,7 @@ static void draw_pick(void)
 {
     mh_on = 0;
     fill_b(dt_buf, 0, 0, 256, 192, C_PANELBG);
-    barra_jan(dt_buf, "Stream", 1, C_PKBAR, C_PKROXO);   /* como a do JINE */
+    barra_jan(dt_buf, EN_136, 1, C_PKBAR, C_PKROXO);   /* como a do JINE */
     for (int t = 0; t < N_TOPIC; t++) pk_chip(t);
     dt_pend = 1;
     dt_pal = pal_pick;
@@ -24109,7 +24826,7 @@ static void draw_live_bottom(void)
     int x_live = lt_b(sub_gfx, 4, 2, "* live", C_TEXT);
     lv_start_vis = 1;
     // o PULAR mora no canto de baixo/direita, com o START desenhado antes dele
-    lv_skip_x = 252 - text_cabe(NULL, 0, 0, "SKIP", 60, C_TEXT, 0);
+    lv_skip_x = 252 - text_cabe(NULL, 0, 0, EN_125, 60, C_TEXT, 0);
     // O aviso de que ela nao le os comentarios mora AQUI em cima, entre o
     // "* live" e o START: na barra de baixo ele empurrava para fora o nome da
     // velocidade (e o Y desenhado sumia junto ao trocar de velocidade).
@@ -24137,7 +24854,7 @@ static void draw_live_bottom(void)
     int w = textw(b);
     text_b(sub_gfx, 4, 25, b, C_TEXT);
     if (CJK) {             /* "1234人が視聴中  -  DAY 5" */
-        int x2 = lt_b(sub_gfx, (lingua == LINGUA_VN ? 8 : 5) + w, 25, "watching now", C_TEXT);   /* o vietnamita separa com espaco */
+        int x2 = lt_b(sub_gfx, (lingua == LINGUA_VN ? 8 : 5) + w, 25, EN_137, C_TEXT);   /* o vietnamita separa com espaco */
         text_b(sub_gfx, x2 + FONT_W, 25, com_dia("-  DAY", dia_tela()), C_TEXT);
     } else {
     text_b(sub_gfx, 8 + w, 25, com_dia("watching now  -  DAY", dia_tela()), C_TEXT);
@@ -24214,6 +24931,12 @@ static void draw_live_bottom(void)
         }
     }
 
+    // Live.RefreshYomuCommentLabel: lendo os escolhidos, e nas lives em que ela
+    // nao le, o fundo do chat fica cinza (0,8).
+    if (!ad_live_on && (live_uncontrol[scr_live] || live_sem_ler || live_reading)) {
+        int ty = (live_uncontrol[scr_live] || live_sem_ler) ? FEED_TRAVADO : FEED_Y0;
+        fill_b(sub_gfx, 0, ty - 2, 256, LB_BAR_Y - ty + 2, C_CHATZ);
+    }
     // O chat cresce de baixo para cima e cada comentario ocupa as linhas que
     // precisar - antes ele era cortado no caractere 39 e o resto sumia.
     int fy = FEED_Y1;
@@ -24322,7 +25045,7 @@ static void draw_live_bottom(void)
     }
     int fim_barra = 252;
     if (live_pulavel()) {
-        text_cabe(sub_gfx, lv_skip_x, LB_BAR_Y, "SKIP", 60, C_TEXT, 0);
+        text_cabe(sub_gfx, lv_skip_x, LB_BAR_Y, EN_125, 60, C_TEXT, 0);
         if (lv_start_vis) {
             // O START da largura do SKIP, abaixo dele e sem encostar: a pilula do botao
             // do jogo, com as cores dele (na paleta da live, C_ST0). Vai na barra, nao em
@@ -24336,13 +25059,13 @@ static void draw_live_bottom(void)
                     int bx = x == 0 || x == sw - 1, by = y == 0 || y == sh - 1;
                     if (bx && by) continue;                          /* cantos redondos */
                     pxb(sub_gfx, sx + x, sy + y,
-                        (uint8_t)(C_ST0 + ((bx || by) ? 0 : y <= 1 ? 2 : y >= sh - 2 ? 3 : 1)));
+                        (uint8_t)(C_ST0 + ((bx || by) ? 0 : (y <= 1 || y >= sh - 2) ? 1 : 2)));   /* arte nova: borda, faixas, miolo */
                 }
             for (int l = 0; l < 5; l++) {
                 int cx = sx + 1 + (sw - 2) * (2 * l + 1) / 10;     /* espalhadas por igual */
                 for (int r = 0; r < 5; r++)
                     for (int c = 0; c < 3; c++)
-                        if (LT[l][r] & (1 << c)) pxb(sub_gfx, cx - 1 + c, sy + 1 + r, (uint8_t)(C_ST0 + 4));
+                        if (LT[l][r] & (1 << c)) pxb(sub_gfx, cx - 1 + c, sy + 1 + r, (uint8_t)C_ST0);   /* letra da cor da borda */
             }
         }
         fim_barra = lv_skip_x - 4;
@@ -24376,6 +25099,9 @@ static void draw_live_bottom(void)
         // o mesmo balao da area de trabalho, com o P-chan embaixo, por cima do chat
         int q0 = tip_qual, x0 = tip_x, y0 = tip_y, r0 = tip_rosto;
         tip_qual = lv_tut_q; tip_rosto = 0; tip_x = 200; tip_y = 18;
+        // o da velocidade (Dia 2) desce para o pe do chat, com o P-chan no canto
+        // esquerdo, em cima do Y que a troca (pedido do dono)
+        if (lv_tut_q == TIP_SPEED) { tip_x = 20; tip_y = 192; }
         for (int i = 0; i < CAT_NCOL; i++) pal_live[CAT_SLOT[i]] = cat_rgb[i];
         draw_tip();
         tip_qual = q0; tip_x = x0; tip_y = y0; tip_rosto = r0;
@@ -24405,7 +25131,9 @@ static void enter_live(void)
     else if (!ad_live_on && day == 2) lv_tut_poe(TIP_SPEED, 264);
     live_step = 0; live_t = 0; live_reading = 0; live_read_i = 0;
     live_read_fase = 0;
-    live_say = 0; live_pg = 0; live_pglen = 0; live_more = 0;
+    live_mob_n = 0; live_mob_k = -1;
+    sfx_solto_livra();
+    live_say = 0; live_pg = 0; live_pglen = 0; live_more = 0; live_anti = 0; live_anti_some = 0;
     live_fim = 0; live_hold = LIVE_SPD_MS[live_speed] * 60 / 1000;
     for (int r = 0; r < LIVE_ROWS; r++) live_rh[r] = 0;
     live_clip = CLIP_KASHIKOMA; live_loop = 0; live_af = 0; live_ak = -1;
@@ -24432,6 +25160,7 @@ static void enter_live(void)
     bgShow(2);
     for (int i = 0; i < SC_N; i++) pal_live[C_SC0 + i] = sc_rgb[i];
     for (int i = 0; i < 5; i++) pal_live[C_ST0 + i] = BT_PAL[i + 1];
+    pal_live[C_CHATZ] = ARGB16(1, 25, 25, 25);
     // a paleta vai com o chat, no vblank (dt_pal): posta aqui, a tela que
     // ainda estava la (a mesa apagada, a escolha da live) ficava um quadro com
     // as cores da live
@@ -24454,12 +25183,58 @@ static void enter_live(void)
     t = 0;
 }
 
+/* Live.AddMob / FetchComment: o publico generico. A faixa de seguidores escolhe
+   as frases (mais as de faixa 0, que servem para todas); o ultimo da lista nunca
+   sai, como no Random.Range(0, Count - 1) do jogo. Devolve o indice da linha no
+   SCR(). */
+static int live_mob_sorteia(void)
+{
+    int r = followers > 100000 ? 3 : followers > 10000 ? 2 : 1, n = 0;
+    for (int i = 0; i < N_MOB; i++)
+        if (mob_hora[i] == live_mob_h && (mob_rank[i] == r || mob_rank[i] == 0)) n++;
+    int alvo = n > 1 ? rand() % (n - 1) : 0;
+    for (int i = 0; i < N_MOB; i++)
+        if (mob_hora[i] == live_mob_h && (mob_rank[i] == r || mob_rank[i] == 0) && alvo-- == 0)
+            return MOB_ROW - live_first[scr_live] + i;
+    return MOB_ROW - live_first[scr_live];
+}
+static void live_mob_poe(void)
+{
+    int k = live_mob_k >= 0 ? live_mob_k : live_mob_sorteia();
+    live_mob_k = -1;
+    live_mob_n--;
+    int h = live_oiwai[scr_live] && rand() % 3 < 2;   /* LiveComment: o isOiwai colore */
+    live_feed_push(k, h);
+    if (h) { sfx(SND_SUPERCHAT); sc_solta(); }
+    live_watch += (rand() % 3) - 1;
+}
+
 // Avanca uma entrada do roteiro de Haishin_Day0.
 static void live_advance(void)
 {
+    if (live_mob_n > 0) { live_mob_poe(); return; }
     if (live_step >= N_SCRIPT) return;
     const script_t *e = &SCR(live_step);
-    if (e->kind == SC_TALK) {
+    if (e->kind == SC_MOB) {
+        // Live.AddMob: quanto mais seguidores e maior o nivel, mais publico
+        int lv = live_level[scr_live];
+        live_mob_h = e->bad;
+        live_mob_n = (int)(log10f((float)(followers > 1 ? followers : 1)) * lv / 2.0f);
+        if (live_mob_n < 1) live_mob_n = 1;
+        live_step++;
+        return;
+    } else if (e->kind == SC_SOM) {
+        if (e->bad == 0) sfx(SND_TETEHEN);
+        else sfx_solto(e->bad == 1 ? "se_gagagagaga.adp" : e->bad == 2 ? "se_chime_horror.adp" : "se_dosa.adp");
+        live_step++;
+        return;
+    } else if (e->kind == SC_ANTI) {
+        live_diz("");                             /* o Playing vem com a fala vazia */
+        live_redraw = 1;
+        live_anti = e->text; live_anti_some = 0;
+        sfx(SND_KUSOREP);                         /* SE_tweet_kusorep */
+    } else if (e->kind == SC_TALK) {
+        if (live_anti) live_anti_some = 1;        /* setAnti(false) depois desta */
         live_diz(e->text);
         live_set_clip(e->clip, e->loop);
         // Playing(SoundType.SE_zubasi), logo depois do corte do pescoco
@@ -24488,7 +25263,7 @@ static void live_advance(void)
         live_reading = 1;
         int tem = 0;
         for (int i = 0; i < LIVE_SLOTS; i++) if (live_slot[i] >= 0) tem = 1;
-        if (tem) {
+        if (tem && live_yomi[scr_live]) {         /* isYomiReactionExist */
             live_diz(read_line[rand() % N_READLINE]);
             live_set_clip(live_read_clip[live_sel], 1);
         } else {
@@ -24511,13 +25286,28 @@ static int da_corte(void)
             live_clip == CLIP_B_WRISTCUT1_2_ANGEL5 ||
             live_clip == CLIP_B_WRISTCUT1_3_ANGEL5);
 }
+/* A legenda sobe para cima da cabeca dela quando a faixa de baixo cobriria o que
+   a cena quer mostrar (pedido do dono, como o braco do Dark Angel): a roupa
+   caindo da Sexy Stream 2 (os clipes do porori, da queda em diante) e a bola de
+   ginastica da Sexy Stream 4. */
+static int leg_em_cima(void)
+{
+    if (da_corte()) return 1;
+    switch (live_clip) {
+    case CLIP_CHANCE_PORORI_WIN: case CLIP_CHANCE_PORORI_WIN2: case CLIP_CHANCE_PORORI_WIN3:
+    case CLIP_CHANCE_PORORI_WIN_STOP: case CLIP_POINTING_PORORI: case CLIP_PORORI_POKAN:
+    case CLIP_BALANCEBALL_START: case CLIP_BALANCEBALL:
+        return 1;
+    }
+    return 0;
+}
 static void draw_live_overlay(void)
 {
     // barra de progresso, como a de um video: vermelha no que ja passou
     int n = N_SCRIPT ? N_SCRIPT : 1;
     int p = live_step * 256 / n;
     if (p > 256) p = 256;
-    for (int y = PROG_Y; y < PROG_Y + PROG_H; y++)
+    for (int y = PROG_Y; y < PROG_Y + PROG_H && !lv_tut_fim; y++)   /* (nao por cima do SEE YOU) */
         for (int x = 0; x < 256; x++)
             pxb(main_gfx, x, y, x < p ? C_DOWN : C_TRACK);
 
@@ -24545,21 +25335,22 @@ static void draw_live_overlay(void)
         // faixa taparia a cara dos dois, entao nessa live ela sobe.
         h = jp ? nl * 13 + 5 : nl * 9 + 7;
         if (h > (jp ? 48 : 40)) h = jp ? 48 : 40;
-        y0 = (live_topic[scr_live] == 7 || da_corte()) ? 6 : SUB_BOT - h;
+        y0 = (live_topic[scr_live] == 7 || leg_em_cima()) ? 6 : SUB_BOT - h;
         memset(band_rt, C_PANEL, 256 * h);
         int para = 0;
         for (int i = 0; jp && i < nl; i++) {
             int n0 = (int)(ini[i] - live_pg), k = len[i];
             if (n0 >= live_rev) break;               /* ainda digitando */
             if (n0 + k > live_rev) k = live_rev - n0;
-            uint8_t ed = SUB_EDGE[sub_estilo];
+            uint8_t ed = leg_borda ? C_SUBK : 255;
             int cyy = 2 + i * 13;
             if (ed != 255)
                 for (int dy = -1; dy <= 1; dy++)
-                    for (int dx = -1; dx <= 1; dx++)
+                    for (int dx = -1; dx <= 1 + leg_negrito; dx++)
                         if (dx || dy) { emoji_mono = ed; jp_desenha(band_rt, 5 + dx, cyy + dy, ini[i], k, ed); }
-            if (LEG_COR) { emoji_mono = 0; emoji_cor = EM_BAND; } else emoji_mono = SUB_FILL[sub_estilo];
-            jp_desenha(band_rt, 5, cyy, ini[i], k, SUB_FILL[sub_estilo]);
+            if (LEG_COR) { emoji_mono = 0; emoji_cor = EM_BAND; } else emoji_mono = C_SUBP;
+            jp_desenha(band_rt, 5, cyy, ini[i], k, C_SUBP);
+            if (leg_negrito) jp_desenha(band_rt, 6, cyy, ini[i], k, C_SUBP);
             emoji_mono = 0; emoji_cor = NULL;
         }
         for (int i = 0; !jp && i < nl && !para; i++) {
@@ -24567,7 +25358,7 @@ static void draw_live_overlay(void)
             for (int j = 0; j < len[i]; j++) {
                 if ((ini[i] - live_pg) + j >= live_rev) { para = 1; break; }   /* ainda digitando */
                 int cx = 5 + j * FONT_W, cyy = 4 + i * 9;
-                uint8_t ed = SUB_EDGE[sub_estilo];
+                uint8_t ed = leg_borda ? C_SUBK : 255;
                 // O par: com a borda, o emoji_blit via o mesmo byte nove vezes seguidas e
                 // cada duas contavam como um emoji (saia um borrao escuro).
                 if ((uint8_t)ini[i][j] >= 241) {
@@ -24582,7 +25373,7 @@ static void draw_live_overlay(void)
                                     emoji_mono = ed;
                                     em_par_b(band_rt, cx + dx, cyy + dy, ei);
                                 }
-                    if (LEG_COR) { emoji_mono = 0; emoji_cor = EM_BAND; } else emoji_mono = SUB_FILL[sub_estilo];
+                    if (LEG_COR) { emoji_mono = 0; emoji_cor = EM_BAND; } else emoji_mono = C_SUBP;
                     em_par_b(band_rt, cx, cyy, ei);
                     emoji_mono = 0; emoji_cor = NULL;
                     continue;
@@ -24590,18 +25381,62 @@ static void draw_live_overlay(void)
                 segundo = 0;
                 if (ed != 255)
                     for (int dy = -1; dy <= 1; dy++)
-                        for (int dx = -1; dx <= 1; dx++)
+                        for (int dx = -1; dx <= 1 + leg_negrito; dx++)
                             if (dx || dy) {
                                 emoji_mono = ed;
                                 draw_char_b(band_rt, cx + dx, cyy + dy, ini[i][j], ed);
                             }
-                if (LEG_COR) { emoji_mono = 0; emoji_cor = EM_BAND; } else emoji_mono = SUB_FILL[sub_estilo];
-                draw_char_b(band_rt, cx, cyy, ini[i][j], SUB_FILL[sub_estilo]);
+                if (LEG_COR) { emoji_mono = 0; emoji_cor = EM_BAND; } else emoji_mono = C_SUBP;
+                draw_char_b(band_rt, cx, cyy, ini[i][j], C_SUBP);
+                if (leg_negrito) draw_char_b(band_rt, cx + 1, cyy, ini[i][j], C_SUBP);
                 emoji_mono = 0; emoji_cor = NULL;
             }
         }
     }
     band_y0 = y0; band_h = h;
+    {   // o balao do hater (Live.setAnti), no alto: a faixa desta live fica embaixo
+        static uint8_t anti_rt[256 * 40];
+        static int anti_ant = 0;
+        enum { AY = 3, AX = 6, AW = 244 };
+        if (live_anti && live_anti_some && live_pg && live_rev >= live_pglen) live_anti = 0;
+        int ah = 0;
+        if (live_anti) {
+            const char *t = TRAD ? tr(live_anti) : live_anti;
+            const char *lin[3]; int ln[3], nl2 = 0;
+            for (const char *q = t; *q && nl2 < 3; nl2++) {
+                int w = CJK ? jp_quebra(q, AW - 30) : wrap_one(q, (AW - 30) / FONT_W);
+                if (w <= 0) break;
+                lin[nl2] = q; ln[nl2] = w;
+                q += w; while (*q == ' ') q++;
+            }
+            int lp = CJK ? 13 : 9;
+            ah = nl2 * lp + 8;
+            if (ah < 20) ah = 20;
+            if (ah > 40) ah = 40;
+            memset(anti_rt, 0, sizeof anti_rt);
+            fill_b(anti_rt, AX, 0, AW, ah, C_SUBW);
+            for (int x = AX; x < AX + AW; x++) { pxb(anti_rt, x, 0, C_PANELED); pxb(anti_rt, x, ah - 1, C_PANELED); }
+            for (int y = 0; y < ah; y++) { pxb(anti_rt, AX, y, C_PANELED); pxb(anti_rt, AX + AW - 1, y, C_PANELED); }
+            // o perfil anonimo: o quadrado escuro com o ovo
+            int ix = AX + 4, iy = (ah - 14) / 2;
+            fill_b(anti_rt, ix, iy, 14, 14, C_PANEL);
+            for (int y = 0; y < 10; y++)
+                for (int x = 0; x < 8; x++) {
+                    int dx = 2 * x - 7, dy = 2 * y - 11;   /* um oval mais gordo embaixo */
+                    int rx = 8, ry = dy < 0 ? 11 : 8;
+                    if (dx * dx * ry * ry + dy * dy * rx * rx <= rx * rx * ry * ry)
+                        pxb(anti_rt, ix + 3 + x, iy + 2 + y, C_SUBW);
+                }
+            int ty = (ah - nl2 * lp) / 2 + (CJK ? 0 : 1);
+            for (int i = 0; i < nl2; i++) {
+                if (CJK) jp_desenha(anti_rt, AX + 24, ty + i * lp, lin[i], ln[i], C_TEXT);
+                else text_n(anti_rt, AX + 24, ty + i * lp, lin[i], ln[i], C_TEXT);
+            }
+        }
+        if (anti_ant && anti_ant > ah) dmaFillHalfWords(0, band_gfx + AY * 256, anti_ant * 256);
+        if (ah) dmaCopy(anti_rt, band_gfx + AY * 256, 256 * ah);
+        anti_ant = ah;
+    }
     // a faixa velha sai onde a nova nao cobre
     if (band_ant_h && (band_ant_y != y0 || band_ant_h > h || !h))
         dmaFillHalfWords(0, band_gfx + band_ant_y * 256, band_ant_h * 256);
@@ -24664,9 +25499,9 @@ static void draw_bank_bottom(void)
     // desenhado vai antes dele (bt_quadro)
     bk_skip_x = 0;
     if (bank_pulavel() && !ev2_wig) {
-        int w = text_cabe(NULL, 0, 0, "SKIP", 60, C_PANEL, 0);
+        int w = text_cabe(NULL, 0, 0, EN_125, 60, C_PANEL, 0);
         bk_skip_x = (256 - (15 + w)) / 2 + 15;      /* A (12) + 3 + PULAR, centrados */
-        text_cabe(sub_gfx, bk_skip_x, TASKBAR_Y + 5, "SKIP", 60, C_PANEL, 0);
+        text_cabe(sub_gfx, bk_skip_x, TASKBAR_Y + 5, EN_125, 60, C_PANEL, 0);
     }
     sub_gfx = vram;
 }
@@ -24712,6 +25547,26 @@ static void live_diz(const char *t)
     live_say = t;
     if (t && *t) live_page(t);
     else { live_pg = 0; live_pglen = 0; live_rev = 0; live_more = 0; }
+}
+
+/* Live.ReadComment: o comentario escolhido e lido entre aspas. */
+static void live_diz_aspas(const char *t)
+{
+    static char q[sizeof live_jbuf];
+    const char *j = TRAD ? tr(t) : t;
+    int cj = CJK && lingua != LINGUA_VN;
+    snprintf(q, sizeof q, cj ? "\xE3\x80\x8C%s\xE3\x80\x8D" : "\"%s\"", j);
+    strcpy(live_jbuf, q);
+    live_say = live_jbuf;
+    live_page(live_jbuf);
+}
+/* A k-esima fala a mais da resposta da linha sl; -1 = acabou. */
+static int live_extra_de(int sl, int k)
+{
+    int linha = live_first[scr_live] + sl;
+    for (int i = 0; i < N_LIVE_EXTRA; i++)
+        if (live_extra[i].linha == linha && k-- == 0) return i;
+    return -1;
 }
 
 // A VRAM do DS nao aceita escrita de 8 bits - "ptr[i] = c" e descartado em
@@ -24866,8 +25721,8 @@ static int tip_linhas(const char *t)
 
 static void draw_tip(void)
 {
-    if (tip_qual < 0) return;
-    const char *t = tr(tip_body[tip_qual]);   /* dica no japones */
+    if (tip_qual < 0 && !tip_port) return;
+    const char *t = tip_port ? tip_port : tr(tip_body[tip_qual]);   /* dica no japones */
     const int lp = CJK ? 12 + VLP : 9;
     int nl = tip_linhas(t);
     int h = nl * lp + 9 + (tip_rosto ? 10 : 0);
@@ -24955,7 +25810,7 @@ static void draw_tip(void)
                 uint8_t v = ame_face[fy * FACE_SZ + fx];
                 if (v) pxb(sub_gfx, x + 5 + fx, ty - 2 + fy, v);
             }
-        text_b(sub_gfx, x + 22, ty + 1, "Ame", C_BUBED);
+        text_b(sub_gfx, x + 22, ty + 1, EN_5, C_BUBED);
         ty += 12;
     }
     while (*t) {
@@ -24982,8 +25837,8 @@ static void draw_tip(void)
 #define SM_H     (SM_N * SM_ITEM + 8)
 #define SM_Y     (TASKBAR_Y - SM_H)
 #define SM_TWEEN 6                /* _tweenMillisecond 100 = 6 quadros */
-static const char *const SM_TXT[SM_N] = { "New Game", "Load Game", "My Pictures",
-                                          "Control Panel", "Restart", "Shut Down" };
+static const char *const SM_TXT[SM_N] = { EN_97, EN_94, EN_117,
+                                          EN_138, EN_139, EN_140 };
 static int cp_boot = 0;           /* o Control Panel veio da tela de saves */
 static void om_mypics(void);
 static int sm_estado = 0;         /* 0 fechado, 1 subindo, 2 aberto, 3 descendo */
@@ -24996,6 +25851,10 @@ static int cp_lg = 0;                                  /* o idioma escolhido ali
 #define CP_Y_LG 102                /* a fileira do idioma: < nome > */
 #define CP_Y_LEG 138               /* a da legenda das lives (veio da live) */
 static int cp_leg = 4, cp_linha = 0;   /* o estilo escolhido; a fileira das setas */
+/* A cruz anda por tudo: 0 My Music, 1 Sound, 2 idioma, 3 legenda, 4 os botoes
+   (cp_bot: 0 Cancel, 1 OK). Nas janelas Restart/Shut Down so ha os botoes. */
+#define CP_L_BOT 4
+static int cp_bot = 1, cp_rep = 0;
 static int boot_direto = 0;       /* 1 Load Game, 2 New Game: pula o boot */
 static int cp_solta = 0;          /* espera o dedo sair antes de ler de novo */
 static int novo_jogo = 0;         /* New Game: o dia 1 com os status do comeco */
@@ -25045,7 +25904,7 @@ static void sm_botao(void)
         }
     // "START" com as letras juntas (5 px), para caber ao lado do logo; no
     // idioma do jogo, a palavra dele (o botao cresce: sm_dl)
-    const char *T = TRAD ? tr("START") : "START";
+    const char *T = TRAD ? tr(EN_141) : EN_141;
     if (tem_jp_u8(T)) { text_u8(sub_gfx, x0 + 20 + d, y0 + 4 + d, T, C_TEXT); return; }
     for (int j = 0; T[j]; j++) draw_char_b(sub_gfx, x0 + 20 + j * 5 + d, y0 + 4 + d, T[j], C_TEXT);
 }
@@ -25055,7 +25914,7 @@ static int sm_dli(void);
 static int sm_dl(void)
 {
     if (!TRAD) return 0;
-    const char *T = tr("START");
+    const char *T = tr(EN_141);
     int tw = tem_jp_u8(T) ? text_u8(NULL, 0, 0, T, 0) : (int)strlen(T) * 5;
     int w = 20 + tw + 3;
     return w > 48 ? w - 48 : 0;
@@ -25084,7 +25943,7 @@ static void sm_desenha(void)
         }
     // o logo, deitado
     {
-        const char *lg = "Needy Streamer Overload";
+        const char *lg = EN_142;
         int yy = y0 + SM_H - 3;
         for (int j = 0; lg[j]; j++) sm_letra_deitada(3, yy - j * 5, lg[j], C_PANEL);
     }
@@ -25139,44 +25998,455 @@ static void cp_barra(int y, int v)
         }
 }
 
-static void cp_botao(int x, int w, const char *t)
+static void cp_botao(int x, int w, const char *t, int marcado)
 {
     fill_b(sub_gfx, x, CP_BOT_Y, w, 16, C_PANELBG);
-    for (int i = 0; i < w; i++) { pxb(sub_gfx, x + i, CP_BOT_Y, C_PANELED);
-                                  pxb(sub_gfx, x + i, CP_BOT_Y + 15, C_PANELED); }
-    for (int i = 0; i < 16; i++) { pxb(sub_gfx, x, CP_BOT_Y + i, C_PANELED);
-                                   pxb(sub_gfx, x + w - 1, CP_BOT_Y + i, C_PANELED); }
-    text_b(sub_gfx, x + (w - textw(t)) / 2, CP_BOT_Y + 4, t, C_TEXT);
+    uint8_t c = marcado ? C_SEL : C_PANELED;
+    for (int e = 0; e < (marcado ? 2 : 1); e++) {
+        for (int i = 0; i < w; i++) { pxb(sub_gfx, x + i, CP_BOT_Y + e, c);
+                                      pxb(sub_gfx, x + i, CP_BOT_Y + 15 - e, c); }
+        for (int i = 0; i < 16; i++) { pxb(sub_gfx, x + e, CP_BOT_Y + i, c);
+                                       pxb(sub_gfx, x + w - 1 - e, CP_BOT_Y + i, c); }
+    }
+    // o texto no meio do que sobra a esquerda do icone (A/B na ponta direita)
+    text_b(sub_gfx, x + (w - 14 - textw(t)) / 2, CP_BOT_Y + 4, t, C_TEXT);
+}
+
+static void sm_janela_desenha(void);
+
+/* --- a tela Subtitle Color (o Control Panel, fileira Subtitles) -------------
+   Layout B aprovado pelo dono (2026-11-22): a roda de cores a esquerda, as
+   abas Texto/Borda, R G B com setas (para baixo diminui, para cima aumenta),
+   os modelos prontos, Negrito, Borda e Padrao. Em cima, a KAngel com a
+   primeira fala da primeira live, na legenda como ela vai sair.
+   A cruz: cima/baixo trocam a fileira; esquerda/direita mexem nela (segurando
+   repete); L/R trocam Texto/Borda; A confirma (ou marca, na fileira das
+   opcoes); B cancela. */
+#define CW_CX 40
+#define CW_CY 60
+#define CW_R  34
+#define CW_H  24                   /* matizes da roda */
+#define CW_S  4                    /* aneis (saturacao) */
+#define CI_PRE 101                 /* 101..116: texto/borda dos 8 modelos */
+#define CI_FAIXA 117               /* o indigo da faixa da live */
+#define CI_TX 118                  /* a cor escolhida (texto e borda) */
+#define CI_ED 119
+#define CR_Y0 40                   /* a fileira R; G e B a cada 18 */
+#define CR_DY 18
+#define CR_BX 112                  /* a barra */
+#define CR_BW 80
+#define CP_PRE_Y 106
+#define CP_OPC_Y 134
+static uint16_t pal_cor[256];
+static uint8_t cw_map[(2 * CW_R + 1) * (2 * CW_R + 1)];
+static int cw_pronto = 0;
+static int cor_aba = 0, cor_lin = 1, cor_pre = 0, cor_op = 0, cor_bot = 1, cor_rep = 0, cor_dir = 0;
+static uint16_t cor0[2];
+static uint8_t borda0, negrito0;
+static const struct { uint16_t tx, ed; uint8_t borda; } COR_PRE[8] = {
+    { ARGB16(1, 31, 11, 23), ARGB16(1, 2, 1, 6), 1 },      /* rosa com borda (o padrao) */
+    { ARGB16(1, 31, 31, 31), ARGB16(1, 2, 1, 6), 1 },      /* branco com borda */
+    { ARGB16(1, 31, 31, 31), ARGB16(1, 2, 1, 6), 0 },      /* branco */
+    { ARGB16(1, 2, 1, 6),    ARGB16(1, 31, 31, 31), 1 },   /* preto, borda branca (sem ela some na faixa) */
+    { ARGB16(1, 31, 11, 23), ARGB16(1, 2, 1, 6), 0 },      /* rosa */
+    { ARGB16(1, 20, 2, 13),  ARGB16(1, 31, 31, 31), 1 },   /* magenta escuro, borda branca */
+    { ARGB16(1, 12, 3, 20),  ARGB16(1, 31, 31, 31), 1 },   /* roxo escuro, borda branca */
+    { ARGB16(1, 31, 28, 8),  ARGB16(1, 2, 1, 6), 1 },      /* amarelo com borda */
+};
+
+/* matiz 0..359, saturacao e valor 0..256 -> RGB15 */
+static uint16_t hsv15(int h, int sa, int v)
+{
+    h = ((h % 360) + 360) % 360;
+    int i = h / 60, f = (h % 60) * 256 / 60;
+    int p = v * (256 - sa) / 256, q = v * (256 - sa * f / 256) / 256, t = v * (256 - sa * (256 - f) / 256) / 256;
+    int r, g, b;
+    switch (i) {
+    case 0: r = v; g = t; b = p; break;
+    case 1: r = q; g = v; b = p; break;
+    case 2: r = p; g = v; b = t; break;
+    case 3: r = p; g = q; b = v; break;
+    case 4: r = t; g = p; b = v; break;
+    default: r = v; g = p; b = q; break;
+    }
+    r = r * 31 / 256; g = g * 31 / 256; b = b * 31 / 256;
+    return (uint16_t)(0x8000 | (b << 10) | (g << 5) | r);
+}
+static void rgb15_hsv(uint16_t c, int *h, int *sa, int *v)
+{
+    int r = c & 31, g = (c >> 5) & 31, b = (c >> 10) & 31;
+    int mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    *v = mx * 256 / 31;
+    *sa = mx ? (mx - mn) * 256 / mx : 0;
+    int d = mx - mn, hh = 0;
+    if (d) {
+        if (mx == r) hh = 60 * (g - b) / d;
+        else if (mx == g) hh = 120 + 60 * (b - r) / d;
+        else hh = 240 + 60 * (r - g) / d;
+    }
+    *h = (hh + 360) % 360;
+}
+
+static void cor_pal(void)
+{
+    memcpy(pal_cor, pal_bottom, sizeof pal_cor);
+    for (int h = 0; h < CW_H; h++)
+        for (int k = 0; k < CW_S; k++)
+            pal_cor[1 + h * CW_S + k] = hsv15(h * 360 / CW_H + 360 / CW_H / 2, (2 * k + 1) * 256 / (2 * CW_S), 256);
+    for (int i = 0; i < 8; i++) { pal_cor[CI_PRE + 2 * i] = COR_PRE[i].tx; pal_cor[CI_PRE + 2 * i + 1] = COR_PRE[i].ed; }
+    pal_cor[CI_FAIXA] = ARGB16(1, 10, 8, 19);
+    pal_cor[CI_TX] = leg_cor[0];
+    pal_cor[CI_ED] = leg_cor[1];
+}
+
+/* "Aa" na faixa, com a borda e o negrito escolhidos */
+static void cor_amostra(uint8_t *g, int x, int y, int w, int h, uint8_t tx, uint8_t ed, int borda, int neg)
+{
+    fill_b(g, x, y, w, h, CI_FAIXA);
+    int tx0 = x + (w - 12 - neg) / 2, ty0 = y + (h - 8) / 2;
+    if (borda)
+        for (int dy = -1; dy <= 1; dy++)
+            for (int dx = -1; dx <= 1 + neg; dx++)
+                if (dx || dy) text_b(g, tx0 + dx, ty0 + dy, "Aa", ed);
+    text_b(g, tx0, ty0, "Aa", tx);
+    if (neg) text_b(g, tx0 + 1, ty0, "Aa", tx);
+}
+
+static void cor_caixa(uint8_t *g, int x, int y, int w, int h, int marcado)
+{
+    uint8_t c = marcado ? C_SEL : C_PANELED;
+    for (int e = 0; e < (marcado ? 2 : 1); e++) {
+        for (int i = 0; i < w; i++) { pxb(g, x + i, y + e, c); pxb(g, x + i, y + h - 1 - e, c); }
+        for (int i = 0; i < h; i++) { pxb(g, x + e, y + i, c); pxb(g, x + w - 1 - e, y + i, c); }
+    }
+}
+
+static void cor_desenha(uint8_t *g)
+{
+    if (!cw_pronto) {
+        for (int dy = -CW_R; dy <= CW_R; dy++)
+            for (int dx = -CW_R; dx <= CW_R; dx++) {
+                int d2 = dx * dx + dy * dy, idx = 0;
+                if (d2 <= CW_R * CW_R) {
+                    int k = (int)(sqrtf((float)d2) * CW_S / (CW_R + 1));
+                    float a = atan2f((float)dy, (float)dx) / 6.2831853f;
+                    int h = (int)((a + 1.0f) * CW_H) % CW_H;
+                    idx = 1 + h * CW_S + k;
+                }
+                cw_map[(dy + CW_R) * (2 * CW_R + 1) + dx + CW_R] = (uint8_t)idx;
+            }
+        cw_pronto = 1;
+    }
+    // a roda
+    for (int dy = -CW_R; dy <= CW_R; dy++)
+        for (int dx = -CW_R; dx <= CW_R; dx++) {
+            uint8_t v = cw_map[(dy + CW_R) * (2 * CW_R + 1) + dx + CW_R];
+            if (v) pxb(g, CW_CX + dx, CW_CY + dy, v);
+        }
+    if (cor_lin == 0) cor_caixa(g, CW_CX - CW_R - 3, CW_CY - CW_R - 3, 2 * CW_R + 7, 2 * CW_R + 7, 1);
+    {   // onde a cor escolhida cai na roda
+        int h, sa, v;
+        rgb15_hsv(leg_cor[cor_aba], &h, &sa, &v);
+        int r = sa * CW_R / 256;
+        int mx = CW_CX + (cosLerp((int16_t)(h * 32768 / 360)) * r >> 12);
+        int my = CW_CY + (sinLerp((int16_t)(h * 32768 / 360)) * r >> 12);
+        for (int a = 0; a < 16; a++) {
+            int16_t an = (int16_t)(a * 2048);
+            pxb(g, mx + (cosLerp(an) * 3 >> 12), my + (sinLerp(an) * 3 >> 12), C_TEXT);
+            pxb(g, mx + (cosLerp(an) * 4 >> 12), my + (sinLerp(an) * 4 >> 12), C_PANEL);
+        }
+    }
+    // as abas Texto / Borda e a amostra
+    {
+        const char *ab[2] = { tr("Text"), tr("Edge") };
+        int ax[2] = { 84, 136 };
+        for (int i = 0; i < 2; i++) {
+            int w = text_cabe(g, ax[i], 18, ab[i], 48, i == cor_aba ? C_TEXT : C_BUBED, 0);
+            if (i == cor_aba) fill_b(g, ax[i], 28, w > 4 ? w : 24, 2, C_SEL);
+        }
+        cor_amostra(g, 196, 15, 54, 18, CI_TX, CI_ED, leg_borda, leg_negrito);
+    }
+    // R G B
+    for (int i = 0; i < 3; i++) {
+        int y = CR_Y0 + i * CR_DY, v = (leg_cor[cor_aba] >> (5 * i)) & 31;
+        static const char *const N[3] = { "R", "G", "B" };
+        if (cor_lin == 1 + i)
+            for (int r = 0; r < 4; r++) for (int q = -r; q <= r; q++) pxb(g, 83 - r, y + 3 + q, C_BUBED);   /* o > */
+        text_b(g, 86, y, N[i], C_BUBED);
+        for (int sd = 0; sd < 2; sd++) {                   /* as setas: baixo diminui, cima aumenta */
+            int bx = sd ? 196 : 95;
+            fill_b(g, bx, y - 3, 13, 13, C_PANELBG);
+            cor_caixa(g, bx, y - 3, 13, 13, 0);
+            for (int r = 0; r < 4; r++)
+                for (int q = -r; q <= r; q++) pxb(g, bx + 6 + q, sd ? y + 1 + r : y + 5 - r, C_BUBED);
+        }
+        fill_b(g, CR_BX, y + 1, CR_BW, 6, C_TRACK);
+        fill_b(g, CR_BX, y + 1, v * CR_BW / 31, 6, C_SEL);
+        char b[8];
+        utoa_r((unsigned)(v * 255 / 31), b);
+        text_b(g, 214 + (3 - (int)strlen(b)) * 6, y, b, C_BUBED);
+    }
+    // os modelos
+    if (cor_lin == 4)
+        for (int r = 0; r < 4; r++) for (int q = -r; q <= r; q++) pxb(g, 5 - r, CP_PRE_Y - 8 + q, C_BUBED);
+    text_cabe(g, 8, CP_PRE_Y - 11, tr("Presets"), 120, C_BUBED, 0);
+    for (int i = 0; i < 8; i++) {
+        int x = 8 + i * 30;
+        cor_amostra(g, x, CP_PRE_Y, 26, 20, CI_PRE + 2 * i, CI_PRE + 2 * i + 1, COR_PRE[i].borda, 0);
+        cor_caixa(g, x - 1, CP_PRE_Y - 1, 28, 22, cor_lin == 4 && cor_pre == i);
+    }
+    // Negrito, Borda, Padrao
+    {
+        const char *op[3] = { tr("Bold"), tr("Edge"), tr("Default") };
+        int marca[3] = { leg_negrito, leg_borda, -1 };
+        for (int i = 0; i < 3; i++) {
+            int x = 8 + i * 82, w = 76;
+            fill_b(g, x, CP_OPC_Y, w, 15, C_PANELBG);
+            cor_caixa(g, x, CP_OPC_Y, w, 15, cor_lin == 5 && cor_op == i);
+            text_cabe(g, x + 4, CP_OPC_Y + 4, op[i], marca[i] >= 0 ? w - 20 : w - 8, C_TEXT, marca[i] < 0);
+            if (marca[i] >= 0) {
+                fill_b(g, x + w - 14, CP_OPC_Y + 3, 9, 9, C_PANEL);
+                cor_caixa(g, x + w - 14, CP_OPC_Y + 3, 9, 9, 0);
+                if (marca[i]) text_b(g, x + w - 12, CP_OPC_Y + 3, "x", C_SEL);
+            }
+        }
+    }
+    cp_botao(20, 100, EN_96, cor_lin == 6 && cor_bot == 0);
+    cp_botao(136, 100, "OK", cor_lin == 6 && cor_bot == 1);
+}
+
+/* a tela de cima: a KAngel com a primeira fala da primeira live, na legenda */
+static void cor_demo_liga(void)
+{
+    int sv = scr_live;
+    scr_live = 0;
+    const script_t *e = &SCR(0);
+    for (int i = 0; i < N_SCRIPT; i++) if (SCR(i).kind == SC_TALK) { e = &SCR(i); break; }
+    live_open();
+    live_clip = CLIP_NONE;
+    live_set_clip(e->clip, 1);
+    int tk, fr;
+    live_clip_key(live_clip, 0, &tk, &fr);
+    live_show_frame(fr);
+    live_diz(e->text);
+    live_rev = live_pglen;
+    bgShow(2);
+    REG_BLDALPHA = 16;                              /* a faixa opaca, como na live */
+    draw_live_overlay();
+    scr_live = sv;
+}
+static void cor_demo_atualiza(void)
+{
+    pal_top[C_SUBP] = leg_cor[0]; pal_top[C_SUBK] = leg_cor[1];
+    BG_PALETTE[C_SUBP] = leg_cor[0]; BG_PALETTE[C_SUBK] = leg_cor[1];
+    int sv = scr_live; scr_live = 0;
+    draw_live_overlay();
+    scr_live = sv;
+}
+static void cor_demo_desliga(void)
+{
+    live_pg = 0; live_pglen = 0; live_rev = 0; live_anti = 0;
+    clear_b(band_gfx, 0);
+    bgHide(2);
+    REG_BLDALPHA = (4 << 8) | 12;
+    if (cp_boot) {
+        draw_caution();
+        dmaCopy(kk(pal_login), BG_PALETTE, 256 * 2);
+    } else if (sl_vazio) {                          /* o quarto vazio: o fim da saida dela */
+        live_clip = CLIP_NONE;
+        live_set_clip(CAM_OUT(), 0);
+        int tk, fr, nk = live_clip_nkeys(live_clip);
+        live_clip_key(live_clip, nk - 1, &tk, &fr);
+        live_show_frame(fr);
+    } else {
+        set_top_pal(ame_anims[anim_i].pal);
+        anim_k = -1;
+        dirty = 1;
+    }
+    live_clip = CLIP_NONE;
+}
+
+static void cor_abre(void)
+{
+    cor0[0] = leg_cor[0]; cor0[1] = leg_cor[1];
+    borda0 = leg_borda; negrito0 = leg_negrito;
+    cor_lin = 1; cor_aba = 0; cor_bot = 1; cor_op = 0; cor_rep = 0; cor_dir = 0;
+    cor_pre = 0;
+    for (int i = 0; i < 8; i++)
+        if (COR_PRE[i].tx == leg_cor[0] && COR_PRE[i].ed == leg_cor[1] && COR_PRE[i].borda == leg_borda) cor_pre = i;
+    sm_jan = 4;
+    sfx(SND_UI_CLICK);
+    cor_demo_liga();
+    cp_solta = 1;
+    sm_janela_desenha();
+}
+static void cor_sai(int ok)
+{
+    if (ok) { sfx(SND_UI_CONFIRM); sav_salva(); }
+    else {
+        sfx(SND_UI_CANCEL);
+        leg_cor[0] = cor0[0]; leg_cor[1] = cor0[1];
+        leg_borda = borda0; leg_negrito = negrito0;
+    }
+    cor_demo_desliga();
+    sm_jan = 1; cp_linha = 3;
+    cp_solta = 1;
+    sm_janela_desenha();
+}
+static void cor_mudou(void)
+{
+    cor_demo_atualiza();
+    sm_janela_desenha();
+}
+/* um passo na fileira (d = -1 / +1) */
+static void cor_passo(int lin, int d)
+{
+    uint16_t *c = &leg_cor[cor_aba];
+    if (lin == 0) {                                  /* a roda: anda na matiz */
+        int h, sa, v;
+        rgb15_hsv(*c, &h, &sa, &v);
+        if (sa < 64) sa = 200;
+        if (v < 64) v = 256;
+        *c = hsv15(h + d * 15, sa, v);
+    } else if (lin <= 3) {                           /* R G B */
+        int sh = 5 * (lin - 1), v = ((*c >> sh) & 31) + d;
+        if (v < 0 || v > 31) return;
+        *c = (uint16_t)((*c & ~(31 << sh)) | (v << sh) | 0x8000);
+    } else if (lin == 4) {                           /* os modelos: ja aplica */
+        int n = cor_pre + d;
+        if (n < 0 || n > 7) return;
+        cor_pre = n;
+        leg_cor[0] = COR_PRE[n].tx; leg_cor[1] = COR_PRE[n].ed; leg_borda = COR_PRE[n].borda;
+    } else if (lin == 5) {
+        int n = cor_op + d;
+        if (n < 0 || n > 2) return;
+        cor_op = n;
+    } else {
+        int n = d > 0 ? 1 : 0;
+        if (n == cor_bot) return;
+        cor_bot = n;
+    }
+    sfx(SND_UI_SELECT);
+    cor_mudou();
+}
+static void cor_opcao(int i)
+{
+    if (i == 0) leg_negrito = !leg_negrito;
+    else if (i == 1) leg_borda = !leg_borda;
+    else { leg_cor[0] = LEG_TX0; leg_cor[1] = LEG_ED0; leg_borda = 1; leg_negrito = 0; cor_pre = 0; }
+    sfx(SND_UI_CONFIRM);
+    cor_mudou();
+}
+static void cor_input(int k, int held, touchPosition tp)
+{
+    if (k & KEY_B) { cor_sai(0); return; }
+    if (k & (KEY_L | KEY_R)) { cor_aba = !cor_aba; sfx(SND_UI_SELECT); sm_janela_desenha(); return; }
+    if (k & (KEY_UP | KEY_DOWN)) {
+        int n = cor_lin + ((k & KEY_DOWN) ? 1 : -1);
+        if (n >= 0 && n <= 6) { cor_lin = n; cor_rep = 0; sfx(SND_UI_SELECT); sm_janela_desenha(); }
+        return;
+    }
+    // esquerda/direita: um toque um passo; segurando, repete (so na roda e no RGB)
+    if (k & (KEY_LEFT | KEY_RIGHT)) { cor_rep = 0; cor_passo(cor_lin, (k & KEY_RIGHT) ? 1 : -1); return; }
+    if (cor_lin <= 3 && (held & (KEY_LEFT | KEY_RIGHT))) {
+        if (++cor_rep > 18 && (cor_rep & 3) == 0) cor_passo(cor_lin, (held & KEY_RIGHT) ? 1 : -1);
+        return;
+    }
+    if (k & KEY_A) {
+        if (cor_lin == 5) { cor_opcao(cor_op); return; }
+        cor_sai(!(cor_lin == 6 && cor_bot == 0));
+        return;
+    }
+    // o toque
+    if (held & KEY_TOUCH) {
+        int x = tp.px, y = tp.py, novo = (k & KEY_TOUCH) != 0;
+        int dx = x - CW_CX, dy = y - CW_CY;
+        if (dx * dx + dy * dy <= (CW_R + 2) * (CW_R + 2)) {     /* a roda: arrastar vale */
+            float a = atan2f((float)dy, (float)dx) * 57.29578f;
+            int sa = (int)(sqrtf((float)(dx * dx + dy * dy)) * 256 / CW_R);
+            if (sa > 256) sa = 256;
+            uint16_t c = hsv15((int)a, sa, 256);
+            cor_lin = 0;
+            if (c != leg_cor[cor_aba]) { leg_cor[cor_aba] = c; cor_mudou(); }
+            return;
+        }
+        for (int i = 0; i < 3; i++) {                            /* R G B */
+            int ry = CR_Y0 + i * CR_DY;
+            if (y < ry - 5 || y >= ry + 12) continue;
+            if (x >= CR_BX - 2 && x < CR_BX + CR_BW + 2) {       /* a barra: arrastar */
+                int v = (x - CR_BX) * 31 / CR_BW, sh = 5 * i;
+                v = v < 0 ? 0 : v > 31 ? 31 : v;
+                uint16_t *c = &leg_cor[cor_aba];
+                uint16_t nc = (uint16_t)((*c & ~(31 << sh)) | (v << sh) | 0x8000);
+                cor_lin = 1 + i;
+                if (nc != *c) { *c = nc; cor_mudou(); }
+                return;
+            }
+            int d = (x >= 93 && x < 110) ? -1 : (x >= 194 && x < 211) ? 1 : 0;
+            if (d) {
+                cor_lin = 1 + i;
+                if (novo) { cor_rep = 0; cor_passo(cor_lin, d); }
+                else if (++cor_rep > 18 && (cor_rep & 3) == 0) cor_passo(cor_lin, d);
+            }
+            return;
+        }
+        if (!novo) return;
+        if (y >= 14 && y < 32 && x >= 80 && x < 190) {          /* as abas */
+            int a = x >= 132;
+            if (a != cor_aba) { cor_aba = a; sfx(SND_UI_SELECT); sm_janela_desenha(); }
+            return;
+        }
+        if (y >= CP_PRE_Y - 2 && y < CP_PRE_Y + 22 && x >= 7) {  /* os modelos */
+            int i = (x - 7) / 30;
+            if (i >= 0 && i < 8) { cor_lin = 4; cor_pre = i; cor_passo(4, 0); }
+            return;
+        }
+        if (y >= CP_OPC_Y - 1 && y < CP_OPC_Y + 16) {            /* Negrito, Borda, Padrao */
+            int i = (x - 8) / 82;
+            if (i >= 0 && i < 3) { cor_lin = 5; cor_op = i; cor_opcao(i); }
+            return;
+        }
+        if (y >= CP_BOT_Y && y < CP_BOT_Y + 16) {
+            if (x >= 20 && x < 120) cor_sai(0);
+            else if (x >= 136 && x < 236) cor_sai(1);
+        }
+    }
 }
 
 static void sm_janela_desenha(void)
 {
-    static const char *const TIT[4] = { "", "Control Panel", "Restart", "Shut Down" };
+    static const char *const TIT[5] = { "", EN_138, EN_139, EN_140, "Subtitle Color" };
     uint8_t *vram = sub_gfx;
     sub_gfx = dt_buf;
     fill_b(sub_gfx, 0, 0, 256, 192, C_BUB);
     fill_b(sub_gfx, 0, 0, 256, 13, C_BUBED);
     fill_b(sub_gfx, 3, 3, 7, 7, C_PANEL);
-    text_b(sub_gfx, 14, 3, TIT[sm_jan], C_PANEL);
+    if (sm_jan == 4) text_cabe(sub_gfx, 14, 3, tr(TIT[4]), 236, C_PANEL, 0);
+    else text_b(sub_gfx, 14, 3, TIT[sm_jan], C_PANEL);
     for (int y = 13; y < 192; y++) { pxb(sub_gfx, 0, y, C_PANELED); pxb(sub_gfx, 255, y, C_PANELED); }
     for (int x = 0; x < 256; x++) pxb(sub_gfx, x, 191, C_PANELED);
     char b[8];
-    if (sm_jan == 1) {
-        text_b(sub_gfx, 12, CP_Y_BGM - 14, "My Music", C_BUBED);
+    cor_pal();
+    if (sm_jan == 4) cor_desenha(sub_gfx);
+    else if (sm_jan == 1) {
+        text_b(sub_gfx, 12, CP_Y_BGM - 14, EN_143, C_BUBED);
         utoa_r((unsigned)cp_bgm, b);
         text_esc(sub_gfx, 12, CP_Y_BGM - 4, b, C_BUBED, 2);
         cp_barra(CP_Y_BGM, cp_bgm);
-        text_b(sub_gfx, 12, CP_Y_SE - 14, "Sound", C_BUBED);
+        text_b(sub_gfx, 12, CP_Y_SE - 14, EN_144, C_BUBED);
         utoa_r((unsigned)cp_se, b);
         text_esc(sub_gfx, 12, CP_Y_SE - 4, b, C_BUBED, 2);
         cp_barra(CP_Y_SE, cp_se);
-        text_b(sub_gfx, 12, 88, "Language", C_BUBED);
+        text_b(sub_gfx, 12, 88, EN_145, C_BUBED);
         text_b(sub_gfx, 12, CP_Y_LEG - 14, "Subtitles", C_BUBED);
         // a fileira que as setas da cruz mexem (cima/baixo trocam)
-        for (int r = 0; r < 5; r++)
-            for (int i = -r; i <= r; i++) pxb(sub_gfx, 7 - r, (cp_linha ? CP_Y_LEG - 14 : 88) + 3 + i, C_BUBED);   /* o > */
-        // < nome >: as setas trocam, o OK aplica
-        for (int fl = 0; fl < 2; fl++) {
+        if (cp_linha < CP_L_BOT) {
+            static const uint8_t LY[4] = { CP_Y_BGM - 14, CP_Y_SE - 14, 88, CP_Y_LEG - 14 };
+            for (int r = 0; r < 5; r++)
+                for (int i = -r; i <= r; i++) pxb(sub_gfx, 7 - r, LY[cp_linha] + 3 + i, C_BUBED);   /* o > */
+        }
+        // < nome >: as setas trocam, o OK aplica (so o idioma; a legenda e um botao)
+        for (int fl = 0; fl < 1; fl++) {
             int yy = fl ? CP_Y_LEG : CP_Y_LG;
             for (int sd = 0; sd < 2; sd++) {
                 int bx = sd ? 216 : 24;
@@ -25191,18 +26461,23 @@ static void sm_janela_desenha(void)
             }
         }
         lg_nome(sub_gfx, cp_lg, 128, CP_Y_LG, C_BUBED);
-        text_cabe(sub_gfx, 48, CP_Y_LEG, SUB_NOME[cp_leg], 160, C_BUBED, 1);
-        cp_botao(20, 100, "Cancel");
-        cp_botao(136, 100, "OK");
+        // a legenda: um botao que abre a tela Subtitle Color, com a amostra
+        fill_b(sub_gfx, 24, CP_Y_LEG - 4, 208, 16, C_PANELBG);
+        cor_caixa(sub_gfx, 24, CP_Y_LEG - 4, 208, 16, 0);
+        cor_amostra(sub_gfx, 26, CP_Y_LEG - 2, 30, 12, CI_TX, CI_ED, leg_borda, leg_negrito);
+        text_cabe(sub_gfx, 62, CP_Y_LEG, tr("Subtitle Color"), 150, C_BUBED, 0);
+        text_b(sub_gfx, 220, CP_Y_LEG, ">", C_BUBED);
+        cp_botao(20, 100, EN_96, cp_linha == CP_L_BOT && cp_bot == 0);
+        cp_botao(136, 100, "OK", cp_linha == CP_L_BOT && cp_bot == 1);
     } else {
         // RebootDialog / ShutDownDialog
-        const char *m = sm_jan == 2 ? "Return to Title Screen?" : "Goodbye!";
+        const char *m = sm_jan == 2 ? "Return to Title Screen?" : EN_146;
         text_b(sub_gfx, (256 - textw(m)) / 2, 80, m, C_BUBED);
-        cp_botao(20, 100, "Cancel");
-        cp_botao(136, 100, "OK");
+        cp_botao(20, 100, EN_96, cp_bot == 0);
+        cp_botao(136, 100, "OK", cp_bot == 1);
     }
     sub_gfx = vram;
-    dt_pal = pal_bottom;
+    dt_pal = pal_cor;              /* a de baixo com a roda, os modelos e a amostra */
     dt_pend = 1;
 }
 
@@ -25211,7 +26486,8 @@ static void sm_janela_abre(int j)
     sm_jan = j;
     cp_bgm0 = cp_bgm; cp_se0 = cp_se; cp_net0 = cp_net; cp_dica = 0;
     cp_lg = lingua;
-    cp_leg = sub_estilo; cp_linha = 0;
+    cp_leg = sub_estilo; cp_linha = j == 1 ? 0 : CP_L_BOT;
+    cp_bot = 1; cp_rep = 0;
     cp_solta = 1;
     state = ST_SMJAN; t = 0;
     sm_janela_desenha();
@@ -25248,7 +26524,7 @@ static void draw_loadg(void)
     uint8_t *vram = sub_gfx;
     sub_gfx = dt_buf;
     fill_b(sub_gfx, 0, 0, 256, 192, C_PANEL);
-    barra_jan(sub_gfx, "Load Game", 1, C_PKBAR, C_PKROXO);   /* como a do JINE */
+    barra_jan(sub_gfx, EN_94, 1, C_PKBAR, C_PKROXO);   /* como a do JINE */
     lw_ax = lw_ay = -1;
     // a faixa com a grade de finais (Boot.ShowEnds, a mesma da tela de saves)
     fill_b(sub_gfx, 0, 12, 256, LG_FX + 4, C_GOOD_BLUE);
@@ -25272,7 +26548,7 @@ static void draw_loadg(void)
             mh_marca(sx - 2, y - 4, 84, 16);
             lw_ax = sx - 13; lw_ay = y - 1;          /* a esquerda do botao */
         }
-        text_cabe(sub_gfx, sx + 2, y, lw_n[i] ? "Start Over" : "New Game", 76, C_BUBED, 1);
+        text_cabe(sub_gfx, sx + 2, y, lw_n[i] ? EN_95 : EN_97, 76, C_BUBED, 1);
         for (int x = 6; x < 250; x++) px(x, y + 11, C_BUBED);
         // os arquivos
         for (int k = 0; k < LG_NV && lw_off[i] + k < lw_n[i]; k++) {
@@ -25459,7 +26735,7 @@ static int sm_desk(int k)
 
 static void sm_janela_input(int k)
 {
-    if (!cp_boot) anim_tick();                     /* a webcam segue viva */
+    if (!cp_boot && sm_jan != 4) anim_tick();      /* a webcam segue viva (na cor, a KAngel) */
     int held = keysHeld();
     touchPosition tp;
     if ((held & KEY_TOUCH) || (k & KEY_TOUCH)) touchRead(&tp);
@@ -25468,7 +26744,15 @@ static void sm_janela_input(int k)
         if (!(held & KEY_TOUCH)) cp_solta = 0;
         return;
     }
+    if (sm_jan == 4) { cor_input(k, held, tp); return; }
     if (sm_jan == 1) {
+        // a fileira da legenda: abre a tela de cor (A, as setas ou o toque nela)
+        if ((cp_linha == 3 && (k & (KEY_A | KEY_LEFT | KEY_RIGHT))) ||
+            ((k & KEY_TOUCH) && tp.py >= CP_Y_LEG - 5 && tp.py < CP_Y_LEG + 13 && tp.px >= 20 && tp.px < 236)) {
+            cp_linha = 3;
+            cor_abre();
+            return;
+        }
         if (cp_dica) {
             if (k & (KEY_TOUCH | KEY_A | KEY_B)) { cp_dica = 0; cp_solta = 1; sm_janela_desenha(); }
             return;
@@ -25493,15 +26777,38 @@ static void sm_janela_input(int k)
             }
         }
         if (k & (KEY_UP | KEY_DOWN)) {     /* qual fileira as setas mexem */
-            cp_linha = !cp_linha;
-            sfx(SND_UI_SELECT); sm_janela_desenha();
+            int n = cp_linha + ((k & KEY_DOWN) ? 1 : -1);
+            if (n >= 0 && n <= CP_L_BOT) {
+                cp_linha = n; cp_rep = 0;
+                sfx(SND_UI_SELECT); sm_janela_desenha();
+            }
+            return;
+        }
+        // os volumes pela cruz: um toque anda 5, segurando ele repete
+        if (cp_linha <= 1 && (held & (KEY_LEFT | KEY_RIGHT))) {
+            int passo = 0;
+            if (k & (KEY_LEFT | KEY_RIGHT)) { passo = 1; cp_rep = 0; }
+            else if (++cp_rep > 18 && (cp_rep & 3) == 0) passo = 1;
+            if (passo) {
+                int *alvo = cp_linha ? &cp_se : &cp_bgm;
+                int v = *alvo + ((held & KEY_RIGHT) ? 5 : -5);
+                v = v < 0 ? 0 : v > 100 ? 100 : v;
+                if (v != *alvo) {
+                    *alvo = v;
+                    audio_vol(cp_bgm, cp_se);
+                    sfx(SND_UI_SELECT);
+                    sm_janela_desenha();
+                }
+            }
             return;
         }
         {   /* o idioma e a legenda: as setas (botao ou cruz) andam pela lista */
-            int d = 0, fl = cp_linha;
-            if (k & KEY_LEFT) d = -1;
-            if (k & KEY_RIGHT) d = 1;
-            for (int f = 0; f < 2 && (k & KEY_TOUCH); f++) {
+            int d = 0, fl = cp_linha == 3;
+            if (cp_linha == 2) {
+                if (k & KEY_LEFT) d = -1;
+                if (k & KEY_RIGHT) d = 1;
+            }
+            for (int f = 0; f < 1 && (k & KEY_TOUCH); f++) {
                 int yy = f ? CP_Y_LEG : CP_Y_LG;
                 if (tp.py >= yy - 5 && tp.py < yy + 13) {
                     if (tp.px < 48) { d = -1; fl = f; }
@@ -25511,15 +26818,27 @@ static void sm_janela_input(int k)
             if (d) {
                 if (fl) cp_leg = (cp_leg + d + N_SUBST) % N_SUBST;
                 else cp_lg = (cp_lg + d + N_LINGUA + 1) % (N_LINGUA + 1);
-                cp_linha = fl;
+                cp_linha = fl ? 3 : 2;
                 sfx(SND_UI_SELECT); sm_janela_desenha();
                 return;
             }
         }
     }
-    int ok = (k & KEY_A) || ((k & KEY_TOUCH) && tp.py >= CP_BOT_Y && tp.py < CP_BOT_Y + 16 &&
+    // os botoes: esquerda/direita escolhem Cancel ou OK
+    if (cp_linha == CP_L_BOT && (k & (KEY_LEFT | KEY_RIGHT))) {
+        int n = (k & KEY_RIGHT) ? 1 : 0;
+        if (n != cp_bot) { cp_bot = n; sfx(SND_UI_SELECT); sm_janela_desenha(); }
+        return;
+    }
+    if (sm_jan != 1 && (k & (KEY_UP | KEY_DOWN))) return;
+    // o A confirma de qualquer fileira (o icone A fica no OK); com a cruz no
+    // Cancel, o A cancela
+    int a_cancela = (k & KEY_A) && cp_linha == CP_L_BOT && cp_bot == 0;
+    int ok = ((k & KEY_A) && !a_cancela) ||
+             ((k & KEY_TOUCH) && tp.py >= CP_BOT_Y && tp.py < CP_BOT_Y + 16 &&
                              tp.px >= 136 && tp.px < 236);
-    int cancela = (k & KEY_B) || ((k & KEY_TOUCH) && tp.py >= CP_BOT_Y && tp.py < CP_BOT_Y + 16 &&
+    int cancela = (k & KEY_B) || a_cancela ||
+                  ((k & KEY_TOUCH) && tp.py >= CP_BOT_Y && tp.py < CP_BOT_Y + 16 &&
                                   tp.px >= 20 && tp.px < 120);
     if (cancela) {
         sfx(SND_UI_CANCEL);
@@ -25700,7 +27019,15 @@ static void jn_recv(void)
         if (jn_kind[r] == JK_NETA) return;
         break;
     }
-    int i = rand() % N_JINE_MSG;
+    // Event_Uzagarami_Dokuhaku: so as que ainda nao sairam nesta partida
+    // (eventsHistory). Acabaram todas: Event_tekiTalk, que nao diz nada.
+    int livres = 0;
+    for (int k = 0; k < N_JINE_MSG; k++) if (!(jn_usada[k >> 3] >> (k & 7) & 1)) livres++;
+    if (!livres) return;
+    int i = 0, alvo = rand() % livres;
+    for (int k = 0; k < N_JINE_MSG; k++)
+        if (!(jn_usada[k >> 3] >> (k & 7) & 1) && alvo-- == 0) { i = k; break; }
+    jn_usada[i >> 3] |= (uint8_t)(1 << (i & 7));
     jn_add(0, JK_TEXT, i, 0, 0);
     if (n_toast < 4) { toast_chip[n_toast] = 0;
                        toast_txt[n_toast++] = jine_msg[i];
@@ -25816,7 +27143,7 @@ static int jn_height(int r)
     // A foto dela tem 22 px e um balao de uma linha so tem 15: duas falas
     // curtas seguidas deixavam as fotinhas encostadas - na verdade sobrepostas
     // em 3 px. O balao dela nunca fica menor que a foto.
-    if (jn_who[r] == 0 && h < AV_SZ) h = AV_SZ;
+    if (jn_who[r] == 0 && h < 22) h = 22;   /* a foto tem 25: sobe 3 px no vao de cima, a conversa nao alonga */
     return h;
 }
 
@@ -25966,7 +27293,7 @@ static int kb_passou(void)
 {
     int n = kb_n;
     while (n > 0 && kb_buf[n - 1] == ' ') n--;
-    return n >= KB_MIN && strstr(kb_buf, "Ame") != NULL;
+    return n >= KB_MIN && strstr(kb_buf, EN_5) != NULL;
 }
 
 static void box(int x, int y, int w, int h, uint8_t c)
@@ -25992,7 +27319,7 @@ static const char *caution_todo(void)
 }
 
 /* o titulo do aviso (System_caution_title): no .c, para o mktexto o achar */
-static const char CAUTION_TIT[] = "! WARNING !";
+#define CAUTION_TIT EN_147   /* mora no en_lugar.c */
 static void draw_caution(void)
 {
     dmaCopy(login_setup, main_gfx, 256 * 192);
@@ -26381,6 +27708,9 @@ static void draw_cuddle_side(void)
 
 static unsigned lv_vbl0 = 0;
 static int lv_t = 0, lv_fim = 0;
+/* o relogio do *** pula quadros (vblank): os dois momentos de um quadro so
+   viram marcas - com o "==" o Otona nunca desligava no *** chapado */
+static int lv_vazio_ok = 0, lv_calmo_ok = 0;
 /* PlayKimeLove: dois Yusayusa seguidos, e o shader OD entra aos 3,4 s - que e
    quando ela ja saiu e o quarto esta vazio, o nosso LV_A2. */
 static int lv_kime = 0;
@@ -26641,7 +27971,7 @@ static void love_dim(int amt)
         for (int ch = 0; ch < 3; ch++) m[ch] = (int)(256 * (1 + (OT_K[ch] + OT_E[ch] - 1) * wf));
         for (int i = 0; i < 256; i++) pal_love[i] = ot_cor(pal_top[i], m);
         pal_love[C_HEART] = ARGB16(1, 26, 6, 14);
-        dmaCopy(kk(pal_love), BG_PALETTE, 256 * 2);
+        if (!pend) dmaCopy(kk(pal_love), BG_PALETTE, 256 * 2);   /* com quadro novo a caminho, a paleta vai junto com ele no vblank (pend_pal): trocada antes, pintava o quadro velho e piscava */
         pend_pal = pal_love;
         ot_aneis(wf);
         return;
@@ -26659,7 +27989,7 @@ static void love_dim(int amt)
     }
     pal_love[C_HEART] = ARGB16(1, 26, 6, 14);   /* os coracoes nao apagam */
     dmaCopy(kk(pal_dim), BG_PALETTE_SUB, 256 * 2);
-    dmaCopy(kk(pal_love), BG_PALETTE, 256 * 2);
+    if (!pend) dmaCopy(kk(pal_love), BG_PALETTE, 256 * 2);   /* com quadro novo a caminho, a paleta vai junto com ele no vblank (pend_pal): trocada antes, pintava o quadro velho e piscava */
     pend_pal = pal_love;         /* os quadros do clipe seguem a mesma paleta */
 }
 
@@ -26881,6 +28211,7 @@ static void enter_love(void)
     lv_t = 0;
     lv_vbl0 = vbl_count;
     lv_fim = 0;
+    lv_vazio_ok = lv_calmo_ok = 0;
     lv_kime = chapada && !lu_so_sexo;
     lv_cena_n = lv_kime ? 2 * LV_CENA : LV_CENA;
     live_open();
@@ -27068,7 +28399,6 @@ static void run_action(int i)
         int dif[N_STATS] = { a->follower, a->stress, a->favor, a->yami };
         tm_queue(dif);
     }
-    jn_recv();          // ela sempre comenta o que acabou de fazer
 }
 
 /* --- a janela fechando (WindowTweens.minimize) -------------------------------
@@ -27193,8 +28523,13 @@ static void bt_poe(int bk, int x, int y)
         int lado = (h & KEY_UP) ? 1 : (h & KEY_DOWN) ? 2 : (bt_dv_t ? bt_dv_lado : 0);
         i = BTS_DPADV0 + lado;
     }
-    if (bk == BK_TOQUE)                /* pressionando enquanto a tela e tocada */
-        i = BTS_CAN + (((keysHeld() & KEY_TOUCH) || bt_ap[bk]) ? 1 : 0);
+    // A caneta "toca" sozinha de tempos em tempos, e logo que a tela e tocada
+    // (bt_tq_fase): desce na diagonal ate a ponta, aperta e volta.
+    int bt_tq = 0;
+    if (bk == BK_TOQUE) {
+        bt_tq = bt_tq_fase();
+        i = BTS_CAN + (bt_tq == 2 ? 1 : 0);
+    }
     if (bt_peq) {                      /* as pequenas, das barras de titulo */
         if (bk == BK_A) i = BTS_AS + (bt_ap[bk] ? 1 : 0);
         if (bk == BK_DPAD) i = BTS_DPADS0 + (i - BTS_DPAD0);
@@ -27210,6 +28545,7 @@ static void bt_poe(int bk, int x, int y)
     bt_caixa(i, &ax, &ay, &ah);
     // o centro da arte, na tela; com bt_poe_cabe ele e o pedido
     int px = bt_cabe_h ? bt_cabe_cx : x + ax, py = bt_cabe_h ? bt_cabe_cy : y + ay;
+    px -= bt_tq; py += bt_tq;
     int esc = 256;                                   /* 256 = tamanho natural */
     if (bt_cabe_h && ah > bt_cabe_h) esc = ah * 256 / bt_cabe_h;
     // A tela de baixo girada/escalada pelo hardware (o fim do INTERNET
@@ -27580,10 +28916,20 @@ static void bt_quadro(void)
             // colado a esquerda do desenho, como nos atalhos (o icone tem 16 px)
             bt_poe(BK_A, (dk_sel == DK_SX ? SX_X : DR_X) - 15, (dk_sel == DK_SX ? SX_YV : DR_Y) + 1);
         }
-        if (state == ST_DESKTOP && !sr_on && !lu_on && sm_estado == 0 && !rev_on) {
+        // com o menu Start aberto tambem: a cruz e o toque andam nele
+        if (state == ST_DESKTOP && !sr_on && !lu_on && (sm_estado == 0 || sm_estado == 2) &&
+            sm_jan == 0 && !rev_on) {
             int meio = (97 + sm_dli() + 195) / 2;               /* o vao da barra */
             bt_poe(BK_DPADV, meio - 17, TASKBAR_Y + 1);
             bt_poe(BK_TOQUE, meio + 1, TASKBAR_Y + 1);
+        }
+        if (state == ST_DESKTOP && sm_estado == 2 && sm_jan == 0 && sm_toque < 0) {
+            // o A pequeno logo fora do menu, a direita do item marcado (dentro
+            // ele cobria o fim do "Control Panel")
+            int iy = SM_Y + sm_desl() + 6 + sm_marca * SM_ITEM;
+            bt_peq = 1;
+            bt_poe_cabe(BK_A, SM_W + 6, iy + (SM_ITEM - 2) / 2, 10);
+            bt_peq = 0;
         }
         if (state == ST_DESKTOP && preview >= 0 && bt_pv) {    /* a previa da mesa */
             // o A no canto do icone marcado, como na Internet
@@ -27771,7 +29117,9 @@ static void bt_quadro(void)
     if (!fim_dlg) fdlg_vis = 0;
     else if (fdlg_vis) bt_poe_cabe(BK_A, FDLG_BX + FDLG_BW + 10, FDLG_BY + 8, 16);
     if (state == ST_OMAKE && !om_zip) {         /* as pastinhas: setas, toque e A no alto */
-        int x = om_modo ? 192 : 210;           /* (no My Pictures o X fica no canto) */
+        // (no My Pictures o X fica no canto, com o B do fechar colado nele: as tres
+        // vao 10 px para a esquerda, senao o A cobria o B)
+        int x = om_modo ? 182 : 210;
         bt_peq = 1;                            /* as pequenas: cabem na barra de 12 px */
         bt_poe(BK_DPAD, x, 1);
         bt_poe(BK_TOQUE, x + 13, 0);
@@ -27787,6 +29135,11 @@ static void bt_quadro(void)
                SpriteColorFormat_256Color, pb_g, -1, false, false, false, false, false);
     }
     if (state != ST_LIVE && state != ST_DESKTOP) pb_t = 0;
+    // A figura do Welcome To My Religion: a live ja acabou (o Y da velocidade
+    // sobrava no canto) e o A pula a espera de 26 s ate a cartela (DelaySkippable).
+    if (state == ST_LIVE && kg_on && kg_fase == 2 && !fim_dlg)
+        bt_poe(BK_A, 256 - 18, 192 - 18);
+    else
     if (state == ST_LIVE && !ad_live_on && !fim_dlg) {
         if (scr_live != LIVE_IDEON && lv_vel_vis) bt_poe(BK_Y, 1, LB_BAR_Y);   /* a velocidade */
         if (lv_dica_x) {                                         /* pick / delete */
@@ -27802,7 +29155,25 @@ static void bt_quadro(void)
             bt_peq = 0;
         }
     }
-    if (state == ST_USER && us_tela < 2 && !d0_perg && grade_sel < 0) {
+    if (state == ST_SMJAN && sm_jan && !cp_dica) {
+        // o Control Panel e as janelas Restart/Shut Down: B no Cancel, A no OK
+        // (na ponta direita de cada um, cabendo nos 16 px do botao). A cruz
+        // pequena da barra de titulo virava duas bolinhas: fica de fora.
+        bt_poe_cabe(BK_B, 20 + 100 - 10, CP_BOT_Y + 8, 12);
+        bt_poe_cabe(BK_A, 136 + 100 - 10, CP_BOT_Y + 8, 12);
+    }
+    if (state == ST_USER && us_tela == 1 && us_perg) {
+        // a pergunta do Start Over: B no Cancel, A no OK, na ponta direita de
+        // cada botao (14 px de altura: os icones cabem nela)
+        bt_poe_cabe(BK_B, UP_BC + UP_BW - 8, UP_BY + 7, 12);
+        bt_poe_cabe(BK_A, UP_BO + UP_BW - 8, UP_BY + 7, 12);
+    }
+    if (state == ST_USER && us_tela == 0 && d0_perg) {
+        // a do Data0 (adieuDialog: caixa 16,60 de 224x64, botoes 80x14 em y+44)
+        bt_poe_cabe(BK_B, 16 + 16 + 80 - 9, 60 + 44 + 7, 12);
+        bt_poe_cabe(BK_A, 16 + 128 + 80 - 9, 60 + 44 + 7, 12);
+    }
+    if (state == ST_USER && us_tela < 2 && !d0_perg && !(us_tela == 1 && us_perg) && grade_sel < 0) {
         if (us_tela == 0) {
             // a fila Data1..3: L e R nas pontas, A e X no icone marcado
             bt_poe(BK_L, us_cx(0) - 15 - 24, US_Y + 8);
@@ -27820,7 +29191,7 @@ static void bt_quadro(void)
             if (!us_aberta) {
                 bt_poe(BK_A, 188, LOAD_Y);
                 if (us_dias[us_data] & 1) {          /* colado no Comecar do Zero */
-                    int ow = text_cabe(NULL, 0, 0, "Start Over", 200, 0, 0);
+                    int ow = text_cabe(NULL, 0, 0, EN_95, 200, 0, 0);
                     bt_poe(BK_Y, 128 - ow / 2 + ow + 1, OVER_Y - 4);
                 }
             }
@@ -27964,23 +29335,29 @@ static void jan_anima(const uint8_t *img, const uint8_t *lut, const uint8_t *tlu
     static uint8_t xs[256];            /* a coluna de origem de cada x do quadro */
     // O veu do atalho apagado (Fazer Live fora da noite) fica no ar a animacao
     // inteira: escondido, o botao acendia por alguns quadros.
-    if (!ot_on) bgShow(veu_bg);
+    // (ligado no vblank: no meio do quadro ele saia deslocado; e fechando, so com
+    // a janela ja fora dele)
     // As paletas novas e o quadro de partida entram JUNTOS, no vblank: trocar
     // a paleta com a imagem velha na tela era um quadro de cores trocadas.
+    // (a musica e os botoes DEPOIS: lendo o cartucho antes, o vblank acabava no meio
+    // das copias e as linhas de cima saiam um quadro com as cores da mesa)
+    DC_FlushRange(img, 256 * 192);
+    DC_FlushRange(pd, 512);
     swiWaitForVBlank();
-    audio_frame();
-    // abrindo, os botoes voltam com a janela pronta; fechando, os da mesa ja
-    // entram (a janela some atras da barra antes da animacao acabar, e as
-    // dicas apareciam alguns quadros depois da mesa)
-    if (abrindo) bt_esconde(); else bt_quadro();
+    if (!ot_on && abrindo) bgShow(veu_bg);
+    dmaCopy(pd, BG_PALETTE_SUB, 256 * 2);
+    if (jan_tem_topo) dmaCopy(jan_mixt, BG_PALETTE, 256 * 2);
     if (!abrindo) {
         dmaCopy(img, sub_gfx, 256 * TASKBAR_Y);
         if (jan_tem_topo) dmaCopy(JAN_TIMG, main_gfx, 256 * 192);
     }
-    dmaCopy(pd, BG_PALETTE_SUB, 256 * 2);
-    if (jan_tem_topo) dmaCopy(jan_mixt, BG_PALETTE, 256 * 2);
     // a barra de tarefas do fundo: fechando, ali ainda estava o pe da janela
     dmaCopy(bg + TASKBAR_Y * 256, sub_gfx + TASKBAR_Y * 256, (192 - TASKBAR_Y) * 256);
+    // abrindo, os botoes voltam com a janela pronta; fechando, os da mesa ja
+    // entram (a janela some atras da barra antes da animacao acabar, e as
+    // dicas apareciam alguns quadros depois da mesa)
+    bt_esconde();
+    audio_frame();
     for (int q = 1; q <= JAN_Q; q++) {
         int p = q * 256 / JAN_Q;
         int e = 256 - (256 - p) * (256 - p) / 256;      /* OutQuad */
@@ -27993,6 +29370,9 @@ static void jan_anima(const uint8_t *img, const uint8_t *lut, const uint8_t *tlu
           for (int x = 0; x < w; x++) { xs[x] = (uint8_t)(pp >> 16); pp += st; } }
         uint32_t ystep = h > 0 ? (192u << 16) / (uint32_t)h : 0;
         swiWaitForVBlank();
+        if (!abrindo && q == 1 && !ot_on) bgShow(veu_bg);
+        if (abrindo && dy < 8) bgHide(veu_bg);           /* a janela ja cobre o atalho */
+        if (!abrindo && q == JAN_Q / 2) bt_quadro();     /* os da mesa, com a janela ja fora deles */
         audio_frame();
         // abrindo, a janela ja vem por cima da barra de tarefas (ela vai
         // cobri-la no fim): parada atras dela, os ultimos quadros pareciam a
@@ -28044,17 +29424,17 @@ static void jan_minimiza(void)
     // ficava no ar e qualquer coisa nova desenhada na mesa saia com as cores
     // da janela que fechou.
     swiWaitForVBlank();
-    audio_frame();
-    dmaCopy(dt_buf, sub_gfx, 256 * 192);
     dmaCopy(pd, BG_PALETTE_SUB, 256 * 2);
     BG_PALETTE_SUB[C_VEU] = pal_bottom[C_VEU];
+    dmaCopy(dt_buf, sub_gfx, 256 * 192);
     dt_pend = 0;
     if (jan_tem_topo) {               /* a webcam de volta, com as cores dela */
-        dmaCopy(JAN_TBG, main_gfx, 256 * 192);
         dmaCopy(ptw, BG_PALETTE, 256 * 2);
+        dmaCopy(JAN_TBG, main_gfx, 256 * 192);
         jan_tem_topo = 0;
     }
     bt_quadro();                      /* os da mesa (o B do painel), ja */
+    audio_frame();
 }
 
 /* WindowTweens.pop: a janela nova sobe e cresce. O fundo e a area de trabalho
@@ -28147,7 +29527,7 @@ static int nv_on = 0, nv_cod = 0, nv_arg = 0, nv_passa = 0;
 /* as cores da janela, em indices que a tela de baixo nao usa (como a do Final) */
 static uint8_t nv_bg = FD_BG, nv_ed = FD_ED, nv_sel = FD_SEL, nv_tx = FD_TX,
                nv_ciano = FD_ED, nv_rosa = FD_SEL;
-#define NV_MSG "Are you sure you want to proceed? You'll miss out on streaming at night."
+#define NV_MSG EN_148
 #define NV_X 16
 #define NV_W 224
 static int nv_linhas(uint8_t *g, int y, uint8_t cor)
@@ -28229,7 +29609,7 @@ static void nv_desenha(uint8_t *g)
     }
     for (int i = 2; i < w - 2; i++) pxb(g, x + i, y + 14, nv_ed);
     fill_b(g, x + 5, y + 5, 6, 6, nv_rosa);
-    text_b(g, x + 14, y + 4, "Confirm", nv_tx);
+    text_b(g, x + 14, y + 4, EN_149, nv_tx);
     for (int k = 0; k < 3; k++) {
         int bx = x + w - 34 + k * 10, by = y + 4;
         for (int i = 0; i < 8; i++) {
@@ -28244,7 +29624,7 @@ static void nv_desenha(uint8_t *g)
         if (k == 2) for (int i = 2; i < 6; i++) { pxb(g, bx + i, by + i, nv_tx); pxb(g, bx + 7 - i, by + i, nv_tx); }
     }
     nv_linhas(g, y + 23, nv_tx);
-    static const char *const BT[2] = { "Cancel", "OK" };
+    static const char *const BT[2] = { EN_96, "OK" };
     int by = nv_by();
     for (int b = 0; b < 2; b++) {
         int bx = nv_bx(b);
@@ -28379,7 +29759,7 @@ static void cq_linha(const char *rot, unsigned v, const char *suf)
     if (suf) cq_txt(x + (k + 1) * FONT_W, suf, 0xFFFF);
     cq_y += 11;
 }
-static const char *const ST_NOME[] = { "BIOS", "SPLASH", "CAUTION", "USER", "WELCOME", "TIMELINE", "DESKTOP", "BANK", "LIVE", "RESULT", "JINE", "TWEET", "MAP", "TRIP", "LOVE", "GAME", "PILL", "DRUG", "SLEEP", "NET", "NETAPP", "NETRUN", "PICK", "EPI", "NGFIM", "MV", "IO", "CUDDLE", "LOGINWIN", "GAMEOVER", "FIMJINE", "FIMBAD", "FIMNEEDY", "URA", "GRAND", "SURTO", "IDEON", "SMJAN", "NETSHUT", "ADIEU", "MEGATEN", "OMAKE", "DIARIO", "LINGUA", "LOADG" };
+static const char *const ST_NOME[] = { "BIOS", "SPLASH", "CAUTION", "USER", "WELCOME", "TIMELINE", "DESKTOP", "BANK", "LIVE", "RESULT", EN_80, "TWEET", "MAP", "TRIP", EN_150, EN_151, "PILL", "DRUG", "SLEEP", "NET", "NETAPP", "NETRUN", "PICK", "EPI", "NGFIM", "MV", "IO", "CUDDLE", "LOGINWIN", "GAMEOVER", "FIMJINE", "FIMBAD", "FIMNEEDY", "URA", "GRAND", "SURTO", "IDEON", "SMJAN", "NETSHUT", "ADIEU", "MEGATEN", "OMAKE", "DIARIO", "LINGUA", "LOADG" };
 static void cq_hex(char *o, uint32_t v)
 {
     for (int i = 0; i < 8; i++) o[i] = "0123456789ABCDEF"[(v >> (28 - 4 * i)) & 15];
@@ -28411,7 +29791,7 @@ static void crash_tela(void)
     cq_str("dia/parte/ling", b);
     utoa_r(vbl_count / 60, b); n = 0; while (b[n]) n++; b[n++] = ' '; b[n++] = 's'; b[n] = 0;
     cq_str("tempo de jogo", b);
-    cq_str("webcam", (anim_i >= 0 && anim_i < N_ANIM) ? ame_anims[anim_i].name : "?");
+    cq_str(EN_152, (anim_i >= 0 && anim_i < N_ANIM) ? ame_anims[anim_i].name : "?");
     utoa_r((unsigned)live_clip, b); n = 0; while (b[n]) n++;
     b[n++] = ' '; b[n++] = 'f'; b[n++] = 'i'; b[n++] = 'm'; b[n++] = ' ';
     if (fim_atual < 0) { b[n++] = '-'; b[n] = 0; } else utoa_r((unsigned)fim_atual, b + n);
@@ -28445,6 +29825,15 @@ int main(void)
        (crash_tela): PC e endereco embaixo, o diagnostico do jogo em cima. Com
        a foto, o ngo.elf diz a funcao (arm-none-eabi-addr2line). */
     setExceptionHandler(crash_tela);
+#if PERF_SONDA
+    cpuStartTiming(2);   /* a sonda do Kyouizon (timers 2 e 3) */
+#endif
+#if defined(CHIP_TESTE) && CHIP_TESTE == 0
+    { void fs_chip_teste(const char *); fs_chip_teste("inicio do main"); }
+#endif
+#ifdef FS_DIAG
+    fs_mount();
+#endif
     chip_init();
     // O rand() nunca tinha semente: a sequencia era a MESMA a cada boot, e por
     // isso a Ame abria sempre com a mesma fala, o mesmo passeio, o mesmo post.
@@ -28483,7 +29872,10 @@ int main(void)
     veu_gfx = (uint8_t *)bgGetGfxPtr(veu_bg);
     clear_b(veu_gfx, 0);
     bt_init();                    /* os botoes desenhados (sprites de baixo) */
-    clear_b(sub_gfx, 0);           /* senao o lixo da VRAM pisca no boot */
+    // senao o lixo da VRAM pisca no boot. O preto, nao o 0: o 0 da paleta da
+    // mesa (bottom_pal) e o roxo da chave de transparencia, e a tela de baixo
+    // ficava roxa nos primeiros quadros.
+    clear_b(sub_gfx, C_PRETO);
     dmaFillHalfWords(0, BG_PALETTE_SUB, 256 * 2);
     bgSetPriority(veu_bg, 0);
     bgSetPriority(3, 1);
@@ -28526,6 +29918,7 @@ int main(void)
     memcpy(pal_live, pal_bottom, sizeof(pal_live));
     for (int i = 0; i < SC_N; i++) pal_live[C_SC0 + i] = sc_rgb[i];
     for (int i = 0; i < 5; i++) pal_live[C_ST0 + i] = BT_PAL[i + 1];
+    pal_live[C_CHATZ] = ARGB16(1, 25, 25, 25);
     if (!jan_fechando()) dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);   /* fechando: quem poe e o jan_minimiza */
 
 
@@ -28558,6 +29951,9 @@ int main(void)
     // O soundbank sao 1085 KB num pedaco so - se os pequenos vierem antes,
     // sobra espaco total mas nao um buraco desse tamanho.
     audio_init();
+#if defined(CHIP_TESTE) && CHIP_TESTE == 1
+    { void fs_chip_teste(const char *); fs_chip_teste("apos audio_init"); }
+#endif
     // A tampa nao dorme sozinha: o laco toca o carinho primeiro e so entao
     // libera o sono (ver Event_WebCamAngry no laco).
     disableSleep();
@@ -28565,17 +29961,26 @@ int main(void)
     // Go Out: o final nunca o abre, e a heap nao tem 10 KB de folga (ver audio.c).
     {   /* revamp das drogas 5: o eco tem memoria propria - no mp_buf ele
            escrevia por cima da imagem que o Surto entorta */
-        static int8_t eco_mem[10240];
+        static int16_t eco_mem[16384];   /* o eco em 16 bits (~1 s a meia taxa de 32 kHz) */
         audio_fx_mem(eco_mem, (int)sizeof eco_mem);
     }
     sav_carrega();                   /* finais vistos, volumes, internet */
+#if defined(CHIP_TESTE) && CHIP_TESTE == 2
+    { void fs_chip_teste(const char *); fs_chip_teste("apos sav_carrega"); }
+#endif
     fs_diag("inicio", 0, 0, lingua, 0);   /* ngo_diag.txt (DIAG_TESTE no fs.c) */
+#if defined(CHIP_TESTE) && CHIP_TESTE == 6
+    { void fs_chip_teste(const char *); fs_chip_teste("apos fs_diag"); }
+#endif
     scanKeys();
     if ((keysHeld() & (KEY_L | KEY_R | KEY_SELECT)) == (KEY_L | KEY_R | KEY_SELECT) && adieu) {
         adieu = 0;                   /* so o port: desfaz o Save 0 */
         sav_salva();
     }
     bank_open();
+#if defined(CHIP_TESTE) && CHIP_TESTE == 7
+    { void fs_chip_teste(const char *); fs_chip_teste("apos bank_open"); }
+#endif
     // As tabelas da live (~60 KB, uma vez so: ficam abertas o jogo inteiro) entram
     // AGORA, com o heap inteiro. Abertas na primeira live, num save que comeca perto
     // de um final elas pegavam o heap ja picotado: no dia 25 do INTERNET OVERDOSE
@@ -28583,14 +29988,38 @@ int main(void)
     // a webcam das lives dos dias 25 e 26 ficava preta (ou no ultimo quadro da
     // transformacao). Numa partida normal o uso e o mesmo: so muda quando abre.
     live_open();
+#if defined(CHIP_TESTE) && CHIP_TESTE == 8
+    { void fs_chip_teste(const char *); fs_chip_teste("apos live_open"); }
+#endif
     // depois do maxmod, para nao disputar o vetor de IRQ com ele
     irqSet(IRQ_VBLANK, on_vblank);
     irqEnable(IRQ_VBLANK);
     clear_b(sub_gfx, 1);
+#if defined(CHIP_TESTE) && CHIP_TESTE == 3
+    { void fs_chip_teste(const char *); fs_chip_teste("antes do laco"); }
+#endif
 
     while (1) {
+        if (t16_fim_ts) {
+            int d = (int)(pf_agora() - t16_fim_ts);
+            if (d > 100) d = 100;     /* um pico raro nao para o efeito */
+            if (d >= 0) t16_depois = d > t16_depois ? d : (t16_depois * 31 + d) / 32;
+            t16_fim_ts = 0;
+        }
+#if PERF_SONDA
+        static unsigned pf_ini; if (pf_ini) pf_ocu += pf_agora() - pf_ini;
+#endif
         swiWaitForVBlank();
+#if PERF_SONDA
+        pf_ini = pf_agora();
+#endif
         audio_frame();
+#if BENCH
+        bn_volta();
+#endif
+#if defined(CHIP_TESTE) && CHIP_TESTE == 4
+        { static int q; if (++q == 120) { void fs_chip_teste(const char *); fs_chip_teste("quadro 120"); } }
+#endif
         // uma janela acabou de fechar para a area de trabalho: a animacao vai
         // quando a area de trabalho estiver pronta no dt_buf
         for (int i = 0; i < 256; i++) { jan_pa[i] = BG_PALETTE_SUB[i]; jan_pt[i] = BG_PALETTE[i]; }
@@ -28679,6 +30108,8 @@ int main(void)
             dmaCopy(kk(pal_trip), BG_PALETTE, 256 * 2);
             tr_pend = 0;
         }
+        if (state != ST_TWEET && (tw_fade_b >= 0 || tw_fade_t >= 0)) { tw_veu(1, -1, 0); tw_veu(0, -1, 0); }
+        if (!t16_on || tw_veu_tira[0] || tw_veu_tira[1]) tw_veu_vbl();
         if (tw_pend) {
             dmaCopy(tw_buf, sub_gfx, 256 * 192);
             // a paleta vai junto: cada tela leva o bloco de cores da SUA foto
@@ -28722,13 +30153,17 @@ int main(void)
                      sub_gfx, (const uint16_t *)BG_PALETTE_SUB, &EF_REG_43);
         if (nv_on) nv_cores();   /* o aviso da noite: as cores dele */
         cj_tick();               /* dia 27: a webcam em janela no vermelho */
+#if PERF_SONDA
+        { unsigned a0 = pf_agora(); t16_tick(); pf_t16 += pf_agora() - a0; }
+#else
         t16_tick();         /* a erva, o Magic Paper, o Noisy (16 bits) */
+#endif
+        if (t16_on) t16_fim_ts = pf_agora();
         sc_tique();
 
         // O veu do atalho apagado so vale na area de trabalho: deixado ligado,
         // ele reaparecia como um retangulo escuro por cima do JINE e de todas
         // as outras telas de baixo.
-        if (state != ST_TWEET && (tw_fade_b >= 0 || tw_fade_t >= 0)) { tw_veu(1, -1, 0); tw_veu(0, -1, 0); }
         if (t16_on) { }                       /* o veu e a camada do efeito (t16_vbl) */
         else if (ot_on) bgHide(veu_bg);       /* o Otona: o bitmap de 16 bits passa por cima do veu */
         else if (io_olb_vis) bgShow(veu_bg);       /* os olhos da live do final */
@@ -28745,6 +30180,15 @@ int main(void)
 #if RAM_TESTE
         ram_sonda();
 #endif
+        {   /* a faixa da legenda opaca durante a live; fora dela, o 12/16 de sempre */
+            static int leg_op = 0;
+            const uint16_t BASE = (4 << 8) | 12, OPACA = 16;
+            if (state == ST_LIVE && REG_BLDALPHA == BASE) { REG_BLDALPHA = OPACA; leg_op = 1; }
+            else if (state != ST_LIVE && leg_op && !(state == ST_SMJAN && sm_jan == 4)) {
+                if (REG_BLDALPHA == OPACA) REG_BLDALPHA = BASE;
+                leg_op = 0;
+            }
+        }
         bt_quadro();
 #if PERF_SONDA
         {
@@ -28753,16 +30197,28 @@ int main(void)
             int d = (int)(vbl_count - v_ant);
             v_ant = vbl_count;
             if (d > pior) pior = d;
-            if (vbl_count - seg0 >= 60) { mostra = pior; pior = 0; seg0 = vbl_count; }
-            char q[24], h[12];
+            static int voltas = 0, vps = 0, dps = 0, tps = 0, ops = 0; voltas++;
+            if (vbl_count - seg0 >= 60) { mostra = pior; pior = 0; seg0 = vbl_count; vps = voltas; voltas = 0;
+                dps = (int)pf_dd; pf_dd = 0; tps = (int)(pf_t16 * 100 / 15780); pf_t16 = 0; ops = (int)(pf_ocu * 100 / 15780); pf_ocu = 0; }
+            char q[32], h[12];
             struct mallinfo mi = mallinfo();
             utoa_r((unsigned)(((getHeapLimit() - getHeapEnd()) + mi.fordblks) / 1024), h);
             int n = 0;
             q[n++] = 'Q'; q[n++] = (char)('0' + (mostra > 9 ? 9 : mostra)); q[n++] = ' '; q[n++] = 'H';
+            { char vb[12]; utoa_r((unsigned)vps, vb); n--; q[n++] = 'V'; for (int i = 0; vb[i] && n < 20; i++) q[n++] = vb[i];
+              { extern volatile uint32_t ef_ky_sonda[3];   /* D = o miolo, em % do Kyouizon */
+                static uint32_t a0, a1; uint32_t t0 = ef_ky_sonda[0] - a0, t1 = ef_ky_sonda[1] - a1;
+                if (vbl_count - seg0 == 0) { a0 = ef_ky_sonda[0]; a1 = ef_ky_sonda[1]; }
+                dps = t0 ? (int)((uint64_t)t1 * 100 / t0) : 0; }
+              q[n++] = 'D'; utoa_r((unsigned)dps, vb); for (int i = 0; vb[i] && n < 21; i++) q[n++] = vb[i];
+              q[n++] = 'T'; utoa_r((unsigned)tps, vb); for (int i = 0; vb[i] && n < 21; i++) q[n++] = vb[i];
+              q[n++] = 'O'; utoa_r((unsigned)ops, vb); for (int i = 0; vb[i] && n < 23; i++) q[n++] = vb[i]; q[n] = 0;
+              fill_b(sub_gfx, 0, 182, 6 + n * FONT_W, 10, C_TEXT); text_b(sub_gfx, 2, 183, q, C_PANELBG); goto perf_vb; }
             for (int i = 0; h[i] && n < 20; i++) q[n++] = h[i];
             q[n] = 0;
             fill_b(sub_gfx, 0, 182, 6 + n * FONT_W, 10, mostra >= 4 ? C_SEL : C_TEXT);
             text_b(sub_gfx, 2, 183, q, C_PANELBG);
+            perf_vb:;
         }
 #endif
 #if IO_SOM_SONDA
@@ -28794,6 +30250,12 @@ int main(void)
         // A revelacao so comeca com o jogador de volta na area de trabalho.
         if (rev_pend && state == ST_DESKTOP) {
             rev_pend = 0; rev_on = 1; rev_t = 0;
+        }
+        ig_resolve();
+        // a gravacao no cartao (ou no chip) trava alguns quadros: no meio da
+        // entrada do post ela engasgava o fade
+        if (ft_pend && tw_fade_b < 0 && tw_fade_t < 0 && (state != ST_TWEET || tw_t >= TW_T_PRONTO)) {
+            ft_pend = 0; sav_salva();
         }
         // Um final anotado so comeca com a tela na area de trabalho: chamado na
         // hora, quem tinha pedido a passagem de tempo mexia no estado depois e
@@ -28837,13 +30299,30 @@ int main(void)
             // espera em curso a cada clique). Com a caneta MANTIDA valendo a
             // cada quadro, um toque comum passava duas ou tres falas de uma
             // vez (rodada 5, item 4).
-            jn_pula = state == ST_JINE && (keysDown() & KEY_TOUCH) && !ha_resp && !soltar;
+            // O A tambem adianta (para quem joga sem caneta), como o clique no original.
+            // (no surto do Needy o A vem da colheita do vblank: um aperto curto
+            // entre duas voltas lentas nao aparecia no keysDown)
+            jn_pula = state == ST_JINE && !ha_resp &&
+                      (((keysDown() & KEY_TOUCH) && !soltar) || (keysDown() & KEY_A) ||
+                       (ky_on && (ky_teclas & KEY_A)));
         }
         rev_tick();
         ov_tick();
         bd_tick();
         nd_tick();
         ky_tick();
+        {   // entrou numa acao (a transformacao, o remedio, o passeio, a
+            // internet, o jogo, o carinho): ExecuteActionConfirmed derruba a
+            // conversa que estiver no ar
+            static int st_ant = -1;
+            if (state != st_ant) {
+                if (state == ST_BANK || state == ST_DRUG || state == ST_TRIP || state == ST_GAME ||
+                    state == ST_NETRUN || state == ST_CUDDLE)
+                    ev_forca_fim();
+                st_ant = state;
+            }
+        }
+        ky_passo();         /* o Kyouizon do surto, um pedaco por volta */
         nt_tick();
         wk_tick();
         ev_tick();
@@ -28903,6 +30382,7 @@ int main(void)
             // a VRAM sao imediatas, entao nada fica pendurado no vblank.
             static state_t cena_ant = ST_BIOS;
             if (state == ST_DESKTOP && cena_ant != ST_DESKTOP) cena_solta_todas();
+            if (state == ST_USER && cena_ant != ST_USER) som_limpa_tudo();   /* o menu sai limpo */
             // O efeito do remedio so e desenhado no Poketter. Saindo dele por
             // outro caminho (o JINE, a barra de tarefas), a tela de cima ficava
             // presa na paleta do efeito: ele acaba ali, e a webcam volta inteira.
@@ -28918,12 +30398,22 @@ int main(void)
 
         scanKeys();
         int k = keysDown();
+#if BENCH
+        k |= bn_tecla();
+#endif
         // no Ending_Needy as teclas vem da colheita do vblank (o toque nao)
         {   int cs = enterCriticalSection();   /* o vblank escreve ali */
             uint32_t kt = ky_teclas; ky_teclas = 0;
             leaveCriticalSection(cs);
             if (ky_on || ky_live) k = (k & KEY_TOUCH) | (int)kt;
             ky_live = state == ST_LIVE;
+        }
+        // O A que sobra de pular as falas do JINE nao vale na tela seguinte (o
+        // Tweeter abria e o mesmo A tocava o videoclipe): meio segundo sem A.
+        {   static int st_ant = -1; static unsigned a_trava = 0;
+            if (st_ant == ST_JINE && state != ST_JINE) a_trava = vbl_count + 30;
+            st_ant = state;
+            if ((int)(a_trava - vbl_count) > 0) k &= ~KEY_A;
         }
         t++;
         tq_falso = 0;
@@ -29182,6 +30672,8 @@ int main(void)
                 // nao passam por essa mascara.
                 fim_atual = -1; fim_pend = -1;
                 ev_on = 0; ev_opc = -1; ev_i = -1; ev_pend = -1;
+                n_toast = 0;             /* os avisos e o grafico sao da partida que acabou */
+                memset(tm_hist, 0, sizeof tm_hist);
                 memset(ev_visto, 0, sizeof ev_visto);
                 ev2_para(); ev2_i = -1; ev2_mapa = 0; ev2_manha = 0;
                 ev2_ult_live = ev2_sem_live = ev2_egosa = 0;
@@ -29190,7 +30682,7 @@ int main(void)
                 dr_psy = dr_amor = 0; sx_fase = 0;
                 memset(ev2_visto, 0, sizeof ev2_visto);
                 if (tilt) tilt_set(0);   /* a proxima run comeca reta */
-                bd_on = ov_on = hl_on = nd_on = ig_n = nt_on = wk_on = 0;
+                bd_on = ov_on = hl_on = nd_on = ig_n = ig_pend = nt_on = wk_on = 0;
                 su_on = av_on = nm_on = ym_on = kg_on = ng_on = jk_on = 0;
                 bz_on = 0; bz_zoom = 0; rb_on = 0; arco = 0; n_psy = 0;
                 ng_opc = -1; bleed = 0; tl_on = tl_serra = 0;
@@ -29220,6 +30712,8 @@ int main(void)
                 jn_topo = 0; mail_fase = 0; jn_duplo = 0; ky_on = 0;
                 rev_on = 0; rev_pend = 0; rev_n = 0;
                 memset(tw_dia, 0, sizeof tw_dia);   /* o historico do Poketter e da partida */
+                memset(tw_seg, 0, sizeof tw_seg);
+                memset(jn_usada, 0, sizeof jn_usada);
             }
             if (t == BIOS_SHOW) { draw_logo(sub_gfx, (256 - LOGO_W) / 2, 46);
                                   sfx(SND_BOOT_PIKO); }
@@ -29366,6 +30860,7 @@ int main(void)
                 // condicao pede e com o tempo pendente, entao basta entrar e
                 // avancar uma vez - sem executar acao nenhuma, que toda acao
                 // mexe nos status e desarma a condicao.
+                pill_teste = 0;
                 switch (slot_sel) {
                 case 0:      /* Ground Control: amor no teto, ao anoitecer */
                     affection = amor_teto; stress = 30; darkness = 40;
@@ -29599,6 +31094,12 @@ int main(void)
                     // da para jogar daqui ate qualquer final.
                     affection = 45; stress = 30; darkness = 30;
                     followers = 25000; daypart = 0;
+                    // o Data8 da lista de teste (nem partida nova nem save
+                    // carregado): todos os remedios liberados
+                    pill_teste = !novo_jogo && !us_carrega;
+#ifdef LIVES_TODAS   /* TESTE (make TODAS=1): todas as lives na mesa, para gravar video */
+                    for (int tp = 0; tp < N_TOPIC; tp++) { chip_lv[tp] = N_LEVEL; chip_used[tp] = 0; }
+#endif
                     break;
                 }
                 if (ad_pend) { ad_pend = 0; bgm_stop(); ad_comeca(); break; }
@@ -29612,6 +31113,11 @@ int main(void)
                     // o Save(1) do comeco: marca o Data como usado e apaga o resto
                     if (us_data >= 1 && us_data <= 3) sv_grava(us_data, 1);
                 }
+                // Antes do dia_comeca: carregado o dia da ficha do Internet Angel, a
+                // musica dela comecava ali, era calada logo abaixo e o dia inteiro
+                // ficava mudo (o bgm_cena dizia que ela seguia no ar).
+                bgm_stop();            // Approval desire acaba na regua de dias
+                bgm_dt = -1; bgm_cena = 0;
                 int carregou = 0;
                 if (us_carrega) {                 /* Boot.Resume -> EventManager.Load */
                     if (sv_le(us_data, us_carrega)) {
@@ -29638,7 +31144,6 @@ int main(void)
                 // a regua desliza do dia 1 ate o dia carregado, como no jogo
                 tl_from = 1;
                 tl_to = day;
-                bgm_stop();            // Approval desire acaba na regua de dias
                 anim_set(0);
                 // a regua de dias: o Notification.wav do jogo (o dono do port
                 // reconheceu; era o SE_piyo)
@@ -29654,6 +31159,12 @@ int main(void)
 #if GO_TESTE   /* TESTE: o GAME OVER do Fallen Angel direto (conferir a tela nas linguas); 0 na entrega */
             if (t == 240) { enter_gameover(FIM_AV); break; }   /* depois dos toques do boot do roteiro */
 #endif
+            if (!sv_aviso) sv_aviso = fs_tem_save() ? 2 : 1;
+            if (sv_aviso == 1 && us_tela != 2) {
+                us_desenha();
+                if (k & (KEY_A | KEY_B | KEY_TOUCH)) { sv_aviso = 2; sfx(SND_UI_CONFIRM); us_desenha(); }
+                break;
+            }
             if (us_tique(k)) break;
             // A tela de saves de teste (L+R+Y): B volta para a escolha do Data.
             if ((k & KEY_B) && !day_open) { sfx(SND_UI_CANCEL); us_tela = 0; break; }
@@ -29797,7 +31308,6 @@ int main(void)
                 // tocava meio segundo ate o bgm_desktop seguinte calar.
                 bgm_desktop();
                 jn_sent = 0; jn_step = 0; jn_scroll = 0;
-                jn_recv();
                 dirty = 1;
             }
             break;
@@ -29872,6 +31382,14 @@ int main(void)
 
         case ST_LIVE: {
             if (ad_live_on) k = 0;        /* Save 0: ela joga sozinha */
+            // Tudo na live anda pelo VBLANK (a fala, a espera, a pose): contando
+            // voltas (~54 por segundo numa live comum, menos numa pesada) ela
+            // inteira corria uns 10% mais devagar que no jogo.
+            static uint32_t lv_vbl = 0;
+            int lv_d = (int)(vbl_count - lv_vbl);
+            lv_vbl = vbl_count;
+            if (lv_d < 1 || lv_d > 30) lv_d = 1;     /* a 1a volta, ou voltando de outra tela */
+            if (lv_d > 6) lv_d = 6;
             if (lv_sobe) {                /* o comentario novo subindo */
                 if ((int)(vbl_count - lv_sobe_v0) >= LV_SOBE_Q) lv_sobe = 0;
                 draw_live_bottom();
@@ -29940,11 +31458,17 @@ int main(void)
                 live_show_frame(wf);
                 live_redraw = 1;          // a sobreposicao vem depois da copia
             }
-            if (++live_af >= live_clip_len(live_clip)) {
+            live_af += lv_d;
+            if (live_af >= live_clip_len(live_clip)) {
                 if (live_loop) { live_af = 0; live_ak = -1; }
                 else live_af = live_clip_len(live_clip);   // segura o ultimo
             }
 
+            if (lv_tut_fim == 1 && lv_tut <= 0) {
+                if (vbl_count - lv_tut_vbl >= 132) { lv_tut_poe(TIP_AFTER, 528); draw_live_bottom(); }
+                if (live_redraw && !pend) { draw_live_overlay(); live_redraw = 0; }
+                break;
+            }
             if (lv_tut > 0) {
                 // a live espera o balao: o roteiro nao anda e o toque nao
                 // chega no chat (o clipe de cima continua, logo acima)
@@ -29965,10 +31489,10 @@ int main(void)
             if (!lv_passa) {
                 /* parado neste quadro: nem digita nem conta a espera */
             } else if (live_pg && live_rev < live_pglen) {
-                // digitando: 5/16 de letra por quadro no normal (0,053 s) e
-                // 13/16 nas velocidades rapidas (0,020 s), como no jogo
-                live_revq += live_speed ? 13 : 5;
-                int nr = live_revq >> 4;
+                // digitando: 0,05 s por letra no normal e 0,02 s nas velocidades
+                // rapidas (1/3 e 5/6 de letra por quadro), como no jogo
+                live_revq += (live_speed ? 5 : 2) * lv_d;
+                int nr = live_revq / 6;
                 if (CJK) nr = u8_chars(live_pg, nr, live_pglen);
                 if (nr > live_pglen) nr = live_pglen;
                 if (nr != live_rev) { live_rev = nr; live_redraw = 1; }
@@ -29977,7 +31501,7 @@ int main(void)
                 // Cada pedaco fica na tela o tempo de uma fala inteira: sao
                 // pedacos de uma fala so, mas cada um precisa ser lido.
                 live_hold = PG_GAP + LIVE_SPD_MS[live_speed] * 60 / 1000;
-            } else if (++live_t >= live_hold) {
+            } else if ((live_t += lv_d) >= live_hold) {
                 live_t = 0;
                 if (live_more) {
                     const char *n = live_pg + live_pglen;
@@ -29997,16 +31521,38 @@ int main(void)
                         // depois responde. Antes so a resposta aparecia, e quem
                         // nao lembrava do comentario ficava sem entender.
                         if (!live_read_fase && SCR(sl).reply) {
-                            live_diz(SCR(sl).text);
+                            live_diz_aspas(SCR(sl).text);
                             live_read_fase = 1;
+                        } else if (live_read_fase >= 2) {
+                            // a resposta em partes: uma fala por vez
+                            int ex = live_extra_de(sl, live_read_fase - 2);
+                            live_diz(live_extra[ex].text);
+                            live_set_clip(live_extra[ex].clip, 0);
+                            live_read_fase++;
+                            if (live_extra_de(sl, live_read_fase - 2) < 0) {
+                                live_read_fase = 0;
+                                live_read_i++;
+                            }
                         } else {
-                            live_diz(SCR(sl).reply ? SCR(sl).reply : SCR(sl).text);
+                            if (SCR(sl).reply) live_diz(SCR(sl).reply);
+                            else live_diz_aspas(SCR(sl).text);
                             live_set_clip(SCR(sl).reply_clip, 0);
-                            live_read_fase = 0;
-                            live_read_i++;
+                            live_read_fase = 2;
+                            if (!SCR(sl).reply || live_extra_de(sl, 0) < 0) {
+                                live_read_fase = 0;
+                                live_read_i++;
+                            }
                         }
+                    } else if (live_mob_n > 0) {
+                        live_mob_k = live_mob_sorteia();
+                        live_hold = live_dur(&SCR(live_mob_k));
+                        live_advance();
                     } else if (live_step < N_SCRIPT) {
-                        live_hold = live_dur(&SCR(live_step));
+                        // o publico entra na hora (BASESPEED = 1); o som guarda o
+                        // tempo da linha de antes
+                        int kd = SCR(live_step).kind;
+                        if (kd == SC_MOB) live_hold = 1;
+                        else if (kd != SC_SOM) live_hold = live_dur(&SCR(live_step));
                         live_advance();
                     } else {
                         live_fim = 1;
@@ -30145,7 +31691,7 @@ int main(void)
             // faixa vazia no meio do rosto dela (rodada 4, item 21).
             {
                 static int ant = 0;
-                int quer = da_corte();
+                int quer = leg_em_cima();   /* o braco do Dark Angel, a roupa caindo, a bola */
                 if (quer != ant) { ant = quer; live_redraw = 1; }
             }
             if (io_on && (io_fase == IOF_H25 || io_fase == IOF_H26 ||
@@ -30263,16 +31809,23 @@ int main(void)
                 break;
             }
             if ((lv_pula || live_fim) && scr_live == 0 && rot_on && !ad_live_on && lv_tut_fim == 0) {
-                // Haishin_Day0: acabada a live, o tutorial_afterHaishin (SLOW*2)
+                // Haishin_Day0: o EndScenario (a tela do SEE YOU, MIDDLE) vem
+                // antes; so com ela no ar entra o tutorial_afterHaishin (SLOW*2)
                 lv_tut_fim = 1;
                 live_fim = 1;
-                lv_tut_poe(TIP_AFTER, 528);
-                draw_live_bottom();
+                live_step = N_SCRIPT; live_reading = 0; live_more = 0;
+                live_diz("");
+                lv_tut_vbl = vbl_count;
+                sfx(SND_STREAM_END);
+                live_set_clip(CLIP_END, 0);
+                live_redraw = 1;
                 break;
             }
             if (lv_pula || live_fim) {
-                sfx(SND_STREAM_END);
-                live_set_clip(CLIP_END, 0);   /* stream_cho_end: o SEE YOU */
+                if (lv_tut_fim != 2) {        /* (no Dia 1 ele ja esta no ar) */
+                    sfx(SND_STREAM_END);
+                    live_set_clip(CLIP_END, 0);   /* stream_cho_end: o SEE YOU */
+                }
                 // O FollowerDelta do CmdMaster e so um fator: o ganho de
                 // verdade sai da conta do StatusManager, com a escala de
                 // seguidor e os multiplicadores de bonus. Cada comentario que
@@ -30308,7 +31861,6 @@ int main(void)
                     if (topico < N_TOPIC && live_level[live_sel] > chip_used[topico]) {
                         chip_used[topico] = live_level[live_sel];
                     }
-                    chip_angel();
 
                     int dif[N_STATS] = { gain_f, gain_s, gain_v, gain_y };
                     clamp_stats();
@@ -30483,7 +32035,8 @@ int main(void)
             }
             if (k & KEY_UP)   { jn_desce = 0; jn_scroll += 12; draw_jine(); }
             if (k & KEY_DOWN) { jn_desce = 0; jn_scroll -= 12; draw_jine(); }
-            if (k & KEY_TOUCH) rot_pula();   /* DelaySkippable */
+            // DelaySkippable: o toque ou o A (sem resposta a escolher: ai o A escolhe)
+            if ((k & KEY_TOUCH) || ((k & KEY_A) && !jn_resv)) rot_pula();
             if (ov_dlg && (k & KEY_TOUCH)) {
                 touchPosition tp;
                 touchRead(&tp);
@@ -30723,7 +32276,7 @@ int main(void)
                     break;
                 }
                 if (kb_on) break;          /* segurar nao pula nada aqui */
-                if (ky_perg < 0 && (keysHeld() & KEY_TOUCH)) ky_t = 9999;
+                if (ky_perg < 0 && (keysHeld() & (KEY_TOUCH | KEY_A))) ky_t = 9999;   /* o A tambem adianta */
                 if (ky_perg >= 0 && (k & KEY_TOUCH)) {
                     touchPosition tp;
                     touchRead(&tp);
@@ -30956,7 +32509,7 @@ int main(void)
                 // no "loading..." e nenhum dos cinco posts chegava a aparecer.
                 tw_spin++; tw_t++; tw_frame(0);
                 if (io_pc) tw_pend = tw_top_pend = 0;        /* ela tomando o remedio */
-                if (k & (KEY_TOUCH | KEY_B)) io_toque = 1;   /* sai quando terminar de ler */
+                if (k & (KEY_TOUCH | KEY_A | KEY_B)) io_toque = 1;   /* sai quando terminar de ler */
                 break;
             }
             if (ig_on) {
@@ -30986,7 +32539,13 @@ int main(void)
                 break;
             }
             tw_spin++;
-            tw_t++;
+            {   // pelo relogio: com o efeito do remedio por cima cada volta custa
+                // varios quadros, e a entrada do post levava uns 7 s
+                static uint32_t tv = 0;
+                int dv = (int)(vbl_count - tv);
+                tv = vbl_count;
+                tw_t += dv < 1 ? 1 : dv > 8 ? 1 : dv;
+            }
             tw_frame(0);
             // Nas duplas so da conta privada a tela de cima e a webcam dela.
             if (tw_pairs[tw_page].k == TW_SO_URA && gl_t <= 0) anim_tick();
@@ -31057,7 +32616,9 @@ int main(void)
             if (k & KEY_A) {            // A: a foto de baixo (o toque nela)
                 const tweet_t *pb = &tweets[tw_pairs[tw_page].a];
                 if (tw_zoom_b) { tw_zoom_b = 0; sfx(SND_UI_CANCEL); tw_frame(1); break; }
-                if (!tw_vazio && tw_pairs[tw_page].a < N_TWEET && pb->img >= 0 && tw_ih_b > 0) {
+                // so quando o A ja esta na foto (as mesmas condicoes do icone)
+                if (!tw_vazio && tw_pairs[tw_page].a < N_TWEET && pb->img >= 0 && tw_ih_b > 0 &&
+                    tw_fade_b < 0 && !jan_abre_pend && !fim_dlg) {
                     bt_segura(BK_A);
                     if (tw_page == TWP_MV) { sfx(SND_UI_CONFIRM); mv_comeca(); break; }
                     tw_zoom_b = 1; sfx(SND_UI_SELECT); tw_frame(1);
@@ -31110,6 +32671,7 @@ int main(void)
                     tw_frame(1);
                     break;
                 }
+                tw_veu_fixa();
                 state = ST_DESKTOP; t = 0; dirty = 1;
                 if (gl_t > 0) {
                     // saiu no meio do ResetShaderCalmly: o efeito acaba aqui,
@@ -31220,14 +32782,15 @@ int main(void)
                 pal_trip[TR_CAB_LILAS] = ARGB16(1, 29, 25, 29);
                 pal_trip[TR_CAB_ANIL]  = ARGB16(1, 9, 6, 25);
                 pal_trip[C_TEXT]       = ARGB16(1, 7, 5, 15);
+                pal_trip[C_BUBED]      = ARGB16(1, 9, 4, 25);
                 for (int b = 1; b <= 8; b++) pal_trip[TR_BT0 + b] = BT_PAL[b];
                 // A live do Galactic fica por cima da janela do trem, nesta
                 // paleta: sem as tres cores da legenda (as do live_frame_pal)
                 // o rosa e a borda saiam no mesmo escuro e a frase virava borrao.
                 if (gx_on) {
                     pal_trip[C_SUBW] = ARGB16(1, 31, 31, 31);
-                    pal_trip[C_SUBK] = ARGB16(1, 2, 1, 6);
-                    pal_trip[C_SUBP] = ARGB16(1, 31, 11, 23);
+                    pal_trip[C_SUBK] = leg_cor[1];
+                    pal_trip[C_SUBP] = leg_cor[0];
                     for (int e = 0; e < EMOJI_NCOL; e++) pal_trip[EM_BAND[e]] = emoji_rgb[e];
                 }
                 dmaCopy(kk(pal_trip), BG_PALETTE, 256 * 2);
@@ -31277,8 +32840,10 @@ int main(void)
                     live_af = live_clip_len(live_clip);
                 break;
             }
-            if (lv_t == LV_SAIDA)            // guarda o quarto vazio
+            if (lv_t >= LV_SAIDA && !lv_vazio_ok) {   // guarda o quarto vazio
+                lv_vazio_ok = 1;
                 dmaCopy(main_gfx, tr_buf, 256 * 192);
+            }
             if (lv_t < LV_A2) break;         // 1,5 s parados, so o escuro
 
             if (lv_t < LV_A3) {              // os coracoes e o balanco
@@ -31303,7 +32868,7 @@ int main(void)
                 mt_pend = 1;
                 // ResetShaderCalmly: no video a tela volta DE UMA VEZ (o tween
                 // parte do peso do _overdose, 0). Antes clareava em 1,5 s.
-                if (g == 0) { ot_desliga(); love_dim(0); }
+                if (!lv_calmo_ok) { lv_calmo_ok = 1; ot_desliga(); love_dim(0); }
                 if (lv_kime) lv_od(LV_KPICO * (LV_CALMA - g) / LV_CALMA, lv_t);
                 if (g >= LV_CALMA) end_love();
             }
@@ -32181,11 +33746,16 @@ int main(void)
             }
             if (anda) ph_desenha();
             if (ph_fim) break;                       /* cheio: so a festa */
-            if (k & KEY_TOUCH) {
-                touchPosition tp;
-                touchRead(&tp);
-                if (tp.px >= HEAD_X0 && tp.px < HEAD_X1 &&
-                    tp.py >= HEAD_Y0 && tp.py < HEAD_Y1) {
+            {
+                // o carinho: tocar a cabeca, ou o A (sem icone: so para quem nao
+                // usa a tela de toque nao ficar preso aqui)
+                int cafune = (k & KEY_A) != 0;
+                if (k & KEY_TOUCH) {
+                    touchPosition tp;
+                    touchRead(&tp);
+                    cafune |= tp.px >= HEAD_X0 && tp.px < HEAD_X1 && tp.py >= HEAD_Y0 && tp.py < HEAD_Y1;
+                }
+                if (cafune) {
                     sfx(pet_n & 1 ? SND_NADENADE2 : SND_NADENADE);
                     if (pet_n == 0) anim_set(1);           /* o idle feliz */
                     if (pet_n == 0) nade_balao(TIP_MORE);  /* Tooltip_more */
@@ -32222,7 +33792,7 @@ int main(void)
                 // vem a fileira da barra (Iniciar, Painel, JINE, Tuiter e a
                 // notificacao), onde esquerda/direita andam.
                 int ant_dk = dk_sel, barra_ok = !rot_on;
-                if (dk_sel >= DK_START && (!barra_ok || (dk_sel == DK_NOT && !n_toast))) dk_sel = DK_TW;
+                if (dk_sel >= DK_START && (!barra_ok || (dk_sel == DK_NOT && !n_toast))) dk_sel = tw_tem() ? DK_TW : DK_TW - 1;
                 {   // o secret.txt e o Diary: a direita dos atalhos
                     static int dk_volta = -1;          /* o atalho de onde se veio */
                     static int dk_toast_de = 0;        /* a notificacao veio dos atalhos */
@@ -32261,6 +33831,9 @@ int main(void)
                     int ult = DK_TW + (n_toast ? 1 : 0);
                     if ((k & KEY_LEFT) && dk_sel > DK_START) dk_sel--;
                     if ((k & KEY_RIGHT) && dk_sel < ult) dk_sel++;
+                    /* sem o passarinho na barra, a cruz passa por cima do lugar dele */
+                    if (dk_sel == DK_TW && !tw_tem())
+                        dk_sel = (k & KEY_RIGHT) && n_toast ? DK_TW + 1 : DK_TW - 1;
                     if (k & KEY_UP) {                    /* de volta ao ultimo atalho */
                         for (int i = N_APPS - 1; i >= 0; i--)
                             if (rot_atalhos & (1 << i)) { dk_sel = i; break; }
@@ -32706,11 +34279,8 @@ int main(void)
                 }
                 if (k & KEY_B) { sfx(SND_UI_CANCEL); pv_fecha = 1; dirty = 1; }
             }
-            if ((k & KEY_B) && preview < 0) {   // afagar: App_Webcam.Nade -> happy()
-                sfx(SND_NADENADE);
-                anim_set(1);              /* o idle feliz */
-                pet = 300;
-            }
+            // (o B ja foi o carinho, antes do X: so o som e a pose de olho
+            // fechado, sem os coracoes. O carinho e o X - cf_nade.)
             if (pet > 0 && --pet == 0) anim_set(0);
             // O av_on tambem: o Fallen Angel roda a saida dela AQUI, na area
             // de trabalho, e o idle da webcam desenhava por cima dos quadros do

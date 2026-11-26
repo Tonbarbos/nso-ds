@@ -54,4 +54,8 @@ const uint8_t *psy_vid_quadro(void);
 int psy_vid_pal_novo(void);
 int psy_vid_fim(void);
 int psy_vid_fps(void);
+int psy_vid_w(void);
+int psy_vid_h(void);
+const char *psy_vid_arq(void);
+void psy_vid_prefere(const char *arq);   /* troca de arquivo na proxima emenda */
 void psy_vid_fecha(void);

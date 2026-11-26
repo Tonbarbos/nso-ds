@@ -6,6 +6,7 @@
 #include <math.h>
 #include <string.h>
 #include <nds/ndstypes.h>      /* ITCM_CODE, ARM_CODE */
+#include <nds/timers.h>        /* cpuGetTiming: a sonda (PERF_SONDA) */
 #include <nds/timers.h>        /* cpuGetTiming: o perfil do GoCrazy */
 uint32_t ef_perfil[4];
 #include "efeitos.h"
@@ -418,7 +419,16 @@ void ef_aneis16(int id, uint16_t *dst, const int32_t *h, int nx, int gs, const u
                 const uint16_t *pal, int w, int ya, int yb)
 {
     uint16_t (*T)[256] = an16_t[id];
+    // A tabela cor x matiz so muda com a paleta ou o peso: refeita a cada tela
+    // ela pesava em toda primeira faixa (o Kakusei na mesa do My Religion).
+    static uint32_t an16_chave[2] = { 0xFFFFFFFFu, 0xFFFFFFFFu };
+    uint32_t chave = 0;
     if (ya == 0) {
+        chave = (uint32_t)(w * 256 / 1000) * 2654435761u;
+        for (int i = 0; i < 256; i++) chave = (chave ^ pal[i]) * 16777619u;
+    }
+    if (ya == 0 && chave != an16_chave[id]) {
+        an16_chave[id] = chave;
         int w8 = w * 256 / 1000;
         int ring[EF_AN_N][3];
         for (int k = 0; k < EF_AN_N; k++) {
@@ -481,7 +491,11 @@ static void kk_linha(int32_t *o, int gy, float t, const ef_regiao_t *r)
 void ef_kakusei_grade(int id, int32_t h[EF_AN_GY][KK_GX], const ef_regiao_t *r, float t)
 {
     kk_campo_t *c = &kkc[id];
-    const float D = 1.0f;
+    // Os quadros-chave do ruido a cada 4 s (eram 1 s), com a mesma interpolacao
+    // entre eles. O ruido e simplex em ponto flutuante (sem FPU no DS): com 1 s
+    // a grade ficava para tras, caia no recalculo inteiro (858 pontos de uma vez)
+    // e o jogo andava a ~10 quadros/s na mesa do Welcome To My Religion.
+    const float D = 4.0f;
     if (!c->ok || t < c->ta - 0.001f || t > c->ta + 3 * D) {
         for (int gy = 0; gy < EF_AN_GY; gy++) {
             kk_linha(c->g[0][gy], gy, t, r);
@@ -2023,9 +2037,52 @@ static uint16_t ky_mul(uint16_t c, int fr, int fg, int fb)   /* em cor linear, f
     return (uint16_t)(0x8000 | (HR_S8[b > 255 ? 255 : b] << 10) | (HR_S8[g > 255 ? 255 : g] << 5) | HR_S8[r > 255 ? 255 : r]);
 }
 
-void ef_kyouizon_tela(uint8_t *dst, const uint8_t *src, const uint16_t *pal, uint16_t *pout,
-                      int w, uint32_t quadro, const ef_regiao_t *r)
+/* O miolo de uma linha do Kyouizon (entre as faixas das laterais), em ARM no
+   ITCM: era a maior parte dos ~6 quadros por tela, e o surto do Needy
+   redesenha as duas telas - o jogo engasgava e a musica estalava. A mesma conta
+   do laco de antes, so sem as faixas. */
+ITCM_CODE ARM_CODE __attribute__((noinline)) static void ky_linha(uint8_t *dl, const uint8_t *sl,
+        int x0, int x1, const int32_t *dx2, int32_t dy2, const uint8_t *lev16, const uint8_t *bay,
+        int Lm1, const int16_t *ax, const uint8_t *lado, const int *nb, int phw, int u)
 {
+    const int S = u + KY_NT;
+    for (int x = x0; x < x1; x++) {
+        int32_t D = (dx2[x] + dy2) >> 7;
+        if (D > 1024) D = 1024;
+        int l = (lev16[D] + bay[x & 3]) >> 4;
+        if (l > Lm1) l = Lm1;
+        int di = ax[x] - nb[lado[x]] + 512;
+        if (di > 512 + 100 && di < 1024) {
+            int m = ph_lut[di][3] * phw >> 8;
+            if (m > bay[x & 3] * 16 + 8) {
+                int k = ((di - 512) - 102) * KY_NF / 154;
+                if (k < 0) k = 0;
+                if (k >= KY_NF) k = KY_NF - 1;
+                dl[x] = (uint8_t)(1 + l * S + u + k);
+                continue;
+            }
+        }
+        dl[x] = ky_map[l][sl[x]];
+    }
+}
+
+volatile uint32_t ef_ky_sonda[3];   /* TESTE (PERF_SONDA): total, miolo, laterais */
+/* Em pedacos: y0 == 0 prepara a tela (as cores, a paleta, a vinheta) e cada
+   chamada faz as linhas y0..y1-1. Inteira ela levava ~7 quadros por tela e o
+   jogo parava; as linhas de uma tela tem de vir em ordem e antes da outra tela
+   (o preparo e um so, guardado aqui). */
+void ef_kyouizon_tela(uint8_t *dst, const uint8_t *src, const uint16_t *pal, uint16_t *pout,
+                      int w, uint32_t quadro, const ef_regiao_t *r, int y0, int y1)
+{
+    uint32_t sd0 = cpuGetTiming();
+    static int u, L, borda, ke, phw, rid;
+    static float rnd;
+    static const int32_t *dx2;
+    static const int16_t *ax;
+    static const uint8_t *lado;
+    static int16_t ab_c[1][9];                         /* |x| da celula da faixa, /512 */
+    static uint8_t lev16[1025];                       /* f x (L-1) x 16, por D/512 */
+    if (y0 == 0) {
     if (w < 0) w = 0;
     if (w > 1000) w = 1000;
     float wf = w / 1000.0f;
@@ -2042,7 +2099,7 @@ void ef_kyouizon_tela(uint8_t *dst, const uint8_t *src, const uint16_t *pal, uin
         }
     }
     enum { KY_U = 42 };                              /* 255 / (42 + 8) = 5 faixas */
-    uint8_t lista[256]; int u = 0;
+    uint8_t lista[256]; u = 0;
     static uint8_t perto[256];                       /* cor da tela -> a que fica */
     {
         uint32_t c2[256];
@@ -2072,7 +2129,7 @@ void ef_kyouizon_tela(uint8_t *dst, const uint8_t *src, const uint16_t *pal, uin
         }
         perto[0] = 0;
     }
-    int L = 255 / (u + KY_NT);
+    L = 255 / (u + KY_NT);
     if (L > 5) L = 5;
     if (L < 1) L = 1;
     /* a paleta: ColorBoost e entao a vinheta de cada faixa (0 = so a cor da
@@ -2118,44 +2175,65 @@ void ef_kyouizon_tela(uint8_t *dst, const uint8_t *src, const uint16_t *pal, uin
         for (int i = 1; i < 256; i++) if (conta[i] && perto[i] != i) ky_map[l][i] = ky_map[l][perto[i]];
     }
     for (int i = 1 + L * (u + KY_NT); i < 256; i++) pout[i] = pal[i];
-    const int borda = ef_ky_borda;
-    int ke = w * 16 / KY_BORDA_W;
+    borda = ef_ky_borda;
+    ke = w * 16 / KY_BORDA_W;
     if (ke > 16) ke = 16;
     {   /* para o ef_ky_faixas, valendo quando esta imagem for para a tela */
         int id = r->v0 > 0.25f;
         ky_novo[id].u = (uint8_t)u; ky_novo[id].ke = (uint8_t)ke;
     }
     /* a vinheta: d = |uv - c| x 1,29 w, d.x x aspecto; f = (1 - d.d)^5 */
-    static int32_t dx2[256];
-    static float aspecto = 1920.0f / 1080.0f;
-    for (int x = 0; x < 256; x++) {
-        float uu = r->u0 + r->uw * (x + 0.5f) / 256;
-        float d = (uu - 0.5f) * aspecto;
-        dx2[x] = (int32_t)(d * d * 65536);
+    // As tabelas por coluna so dependem da regiao (a de cima ou a de baixo):
+    // feitas uma vez. Este processador nao tem conta com virgula no hardware, e
+    // refeitas a cada desenho elas custavam caro.
+    rid = r->v0 > 0.25f;
+    static int32_t dx2_c[2][256];
+    static int16_t ax_c[2][256]; static uint8_t lado_c[2][256];
+    static uint8_t col_ok[2], ab_ok;
+    if (!col_ok[rid]) {
+        const float aspecto = 1920.0f / 1080.0f;
+        for (int x = 0; x < 256; x++) {
+            float uu = r->u0 + r->uw * (x + 0.5f) / 256;
+            float d = (uu - 0.5f) * aspecto;
+            dx2_c[rid][x] = (int32_t)(d * d * 65536);
+            float xc = floorf(uu * 68.57f) / 68.57f - 0.5f;
+            ax_c[rid][x] = (int16_t)(fabsf(xc) * 512); lado_c[rid][x] = xc > 0;
+        }
+        col_ok[rid] = 1;
     }
+    if (!ab_ok) {
+        for (int c = 0; c < 9; c++) ab_c[0][c] = (int16_t)((0.375f + 0.125f * (c + 0.5f) / 9) * 512);
+        ab_ok = 1;
+    }
+    dx2 = dx2_c[rid];
     // A forma MEDIDA no video: uma gaussiana exp(-k D), k = 5,3, com o centro a
     // 0,84 da altura (o perfil diz 0,28 de baixo; a tela do jogo e outra).
     // Pelo peso: o Volume mistura intensidade (w) e suavidade (0,2 -> 1).
-    static uint8_t lev16[1025];                       /* f x (L-1) x 16, por D/512 */
-    for (int i = 0; i <= 1024; i++) {
-        float q = i / 512.0f;
-        float f = expf(-k * q);
-        f = fmin < 0.999f ? (f - fmin) / (1 - fmin) : 1;
-        if (f < 0) f = 0;
-        lev16[i] = (uint8_t)(f * (L - 1) * 16 + 0.5f);
+    {   // exp(-k i/512) = r^i: um expf e multiplicacoes inteiras (eram 1025 expf)
+        const int topo = (L - 1) * 16;
+        if (fmin >= 0.999f) memset(lev16, (uint8_t)topo, sizeof lev16);
+        else {
+            const int64_t UM = 1LL << 30;
+            int64_t rq = (int64_t)(expf(-k / 512.0f) * (float)UM);
+            int64_t fq = UM, fm = (int64_t)(fmin * (float)UM);
+            int64_t inv = ((int64_t)topo << 32) / (UM - fm);
+            for (int i = 0; i <= 1024; i++) {
+                int64_t n = fq - fm;
+                int v = n <= 0 ? 0 : (int)((n * inv + (1LL << 31)) >> 32);
+                lev16[i] = (uint8_t)(v > topo ? topo : v);
+                fq = (fq * rq) >> 30;
+            }
+        }
     }
     /* a Photopsia: celulas de 28 px (68,6 x 38,6 na tela inteira), chamas novas
        a cada quadro */
-    static int16_t ax[256]; static uint8_t lado[256];
-    for (int x = 0; x < 256; x++) {
-        float uu = r->u0 + r->uw * (x + 0.5f) / 256;
-        float xc = floorf(uu * 68.57f) / 68.57f - 0.5f;
-        ax[x] = (int16_t)(fabsf(xc) * 512); lado[x] = xc > 0;
-    }
+    ax = ax_c[rid]; lado = lado_c[rid];
     uint32_t qh = quadro * 2654435761U; qh ^= qh >> 15;
-    float rnd = (qh & 0xFFFF) / 65536.0f;
-    int phw = w * 256 / 1000;
-    for (int y = 0; y < 192; y++) {
+    rnd = (qh & 0xFFFF) / 65536.0f;
+    phw = w * 256 / 1000;
+    }                                                  /* o preparo (y0 == 0) */
+    if (y1 > 192) y1 = 192;
+    for (int y = y0; y < y1; y++) {
         float vv = r->v0 + r->vh * (y + 0.5f) / 192;          /* de cima */
         float dy = vv - 0.84f;
         int32_t dy2 = (int32_t)(dy * dy * 65536);
@@ -2166,7 +2244,16 @@ void ef_kyouizon_tela(uint8_t *dst, const uint8_t *src, const uint16_t *pal, uin
         const uint8_t *sl = src + y * 256;
         uint8_t *dl = dst + y * 256;
         const uint8_t *bay = KY_BAYER[y & 3];
+        // o miolo de uma vez (ky_linha); as laterais com as faixas, aqui
+        {
+            int m0 = borda < 0 ? 0 : borda > 128 ? 128 : borda;
+            uint32_t s1 = cpuGetTiming();
+            ky_linha(dl, sl, m0, 256 - m0, dx2, dy2, lev16, bay, L - 1, ax, lado, nb, phw, u);
+            ef_ky_sonda[1] += cpuGetTiming() - s1;
+        }
         for (int x = 0; x < 256; x++) {
+            if (x == borda && borda < 256 - borda) x = 256 - borda;   /* o miolo ja foi */
+            if (x >= 256) break;
             int32_t D = (dx2[x] + dy2) >> 7;                   /* /512 */
             if (D > 1024) D = 1024;
             int l = (lev16[D] + bay[x & 3]) >> 4;
@@ -2177,7 +2264,7 @@ void ef_kyouizon_tela(uint8_t *dst, const uint8_t *src, const uint16_t *pal, uin
             if (faixa_x >= 0 && bay[x & 3] < ke) {
                 // em celulas, como a Photopsia: 8,6 colunas no painel inteiro
                 int cel = faixa_x * 9 / borda;
-                int ab = (int)((0.375f + 0.125f * (cel + 0.5f) / 9) * 512);
+                int ab = ab_c[0][cel];
                 int dib = ab - nb[x >= 128] + 512;
                 uint8_t cor = (uint8_t)(1 + l * (u + KY_NT) + u + KY_NF);
                 if (dib > 512 + 100 && dib < 1024) {
@@ -2203,6 +2290,7 @@ void ef_kyouizon_tela(uint8_t *dst, const uint8_t *src, const uint16_t *pal, uin
             dl[x] = ky_map[l][sl[x]];
         }
     }
+    ef_ky_sonda[0] += cpuGetTiming() - sd0;
 }
 
 /* As faixas a cada quadro, como no original (56 mudancas/s medidas no video). O

@@ -261,11 +261,16 @@ int cho25_img(int i, uint8_t *dst, uint16_t *pal)
 // Cinco clipes de 128x96 a 8 quadros por segundo, em delta+RLE (o formato esta
 // no tools/mkpsyche.py). Sao lidos EM FLUXO: descomprimido, um clipe sozinho
 // passaria de 2 MB, e o que fica em RAM e so o quadro corrente.
-#define PV_W 128
-#define PV_H 96
+/* O tamanho do quadro vem do cabecalho: o Magic Paper e o videoclipe leve sao
+   128x96, o videoclipe nitido (mv_hi.dat) e 192x144. */
+#define PV_MAXPIX (192 * 144)
 #define PV_BUF 4096
 static FILE *pv_f = NULL;
-static uint8_t pv_cur[PV_W * PV_H] __attribute__((aligned(4)));
+static uint8_t pv_cur[PV_MAXPIX] __attribute__((aligned(4)));
+static int pv_w = 128, pv_h = 96;
+/* O arquivo aberto e o que deve entrar na proxima emenda (videoclipe: a versao
+   nitida ou a leve, trocadas so entre trechos - cada trecho comeca do preto). */
+static const char *pv_arq = 0, *pv_quer = 0;
 static uint8_t pv_io[PV_BUF];
 static int pv_io_n = 0, pv_io_i = 0;
 static int pv_n = 0, pv_i = 0;
@@ -326,6 +331,40 @@ void psy_vid_fecha(void)
     pv_n = pv_i = 0; pv_io_n = pv_io_i = 0;
     pv_seq = pv_ntr = pv_tr = 0; pv_acabou = 0;
     pv_pal_dst = 0; pv_pal_novo = 0;
+    pv_arq = pv_quer = 0;
+}
+
+/* Le e confere o cabecalho PSYV: devolve o numero de trechos (0 = invalido). */
+static int pv_cabecalho(FILE *f, int *w, int *h, int *fps)
+{
+    uint8_t c[12];
+    if (fseek(f, 0, SEEK_SET) != 0 || fread(c, 1, 12, f) != 12 || c[0] != 'P' || c[1] != 'S' ||
+        c[2] != 'Y' || c[3] != 'V') return 0;
+    int ww = c[6] | (c[7] << 8), hh = c[8] | (c[9] << 8);
+    if (ww <= 0 || hh <= 0 || ww * hh > PV_MAXPIX) return 0;
+    *w = ww; *h = hh; *fps = c[10] | (c[11] << 8);
+    return c[4] | (c[5] << 8);
+}
+
+int psy_vid_w(void) { return pv_w; }
+int psy_vid_h(void) { return pv_h; }
+const char *psy_vid_arq(void) { return pv_arq; }
+/* O videoclipe pede a outra versao: entra na proxima emenda de trecho. */
+void psy_vid_prefere(const char *arq) { pv_quer = arq; }
+
+/* Na emenda: troca para o arquivo pedido, no mesmo trecho. Se nao abrir ou nao
+   tiver os mesmos trechos, fica no atual. */
+static void pv_troca_arq(void)
+{
+    if (!pv_quer || pv_quer == pv_arq) return;
+    const char *q = pv_quer;
+    pv_quer = 0;
+    FILE *f = fopen(q, "rb");
+    if (!f) return;
+    int w, h, fps, ntr = pv_cabecalho(f, &w, &h, &fps);
+    if (ntr != pv_ntr || fps != pv_fps) { fclose(f); return; }
+    fclose(pv_f);
+    pv_f = f; pv_arq = q; pv_w = w; pv_h = h;
 }
 
 /* Posiciona num trecho: le a entrada da tabela, a paleta dele, e zera o quadro
@@ -362,12 +401,9 @@ int psy_vid_abre_arq(const char *arq, int clip, int seq, uint16_t *pal)
     psy_vid_fecha();
     FILE *f = fs_mount() ? fopen(arq, "rb") : NULL;
     if (!f) return 0;
-    uint8_t h[12];
-    if (fread(h, 1, 12, f) != 12 || h[0] != 'P' || h[1] != 'S' ||
-        h[2] != 'Y' || h[3] != 'V') { fclose(f); return 0; }
-    int ntr = h[4] | (h[5] << 8);
+    int w, h, fps, ntr = pv_cabecalho(f, &w, &h, &fps);
     if (ntr <= 0) { fclose(f); return 0; }
-    pv_fps = h[10] | (h[11] << 8);
+    pv_w = w; pv_h = h; pv_fps = fps; pv_arq = arq;
     if (clip < 0 || clip >= ntr) clip %= ntr;
     pv_f = f;
     pv_ntr = ntr; pv_tr = clip; pv_seq = seq; pv_acabou = 0;
@@ -394,10 +430,11 @@ const uint8_t *psy_vid_quadro(void)
         // quer (o video e mais curto que a alucinacao em alguns clipes).
         if (!pv_seq || pv_tr + 1 >= pv_ntr) { pv_acabou = 1; return pv_cur; }
         pv_tr++;
+        pv_troca_arq();                      /* a versao nitida ou a leve */
         if (!pv_trecho(pv_tr, pv_pal_dst)) { pv_acabou = 1; return pv_cur; }
         pv_pal_novo = 1;
     }
-    int pos = 0, total = PV_W * PV_H;
+    int pos = 0, total = pv_w * pv_h;
     while (pos < total) {
         int c = pv_byte();
         if (c < 0) { pv_i = pv_n; break; }
