@@ -10,7 +10,9 @@
 #include "fs.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "bank.h"
+#include "quarto.h"
 
 static FILE *fh;
 static uint32_t n_frames;
@@ -106,12 +108,40 @@ static uint8_t frame_buf[256 * 192] __attribute__((aligned(4)));
    tamanho que cabe no frame_buf): a BIOS escreve quantos bytes o cabecalho
    disser, e um quadro lido com lixo escrevia por cima do resto da RAM. Se a
    leitura falhou fica o quadro anterior na tela. */
+/* RLE da BIOS (tipo 0x30) descomprimido aqui, com limite dos dois lados. A
+   decompress() da BIOS so para depois de passar do tamanho: com um quadro que
+   chegou estragado do cartao ela escrevia ate 130 bytes depois do frame_buf,
+   em cima do ponteiro "scratch" logo atras dele - e o free() seguinte quebrava
+   (DS Lite com DS Pico, 2026-11-28, "Data abort" na transformacao). */
+static int rle_le(const uint8_t *s, uint32_t ns, uint8_t *d, uint32_t nd)
+{
+    const uint8_t *fim = s + ns;
+    uint32_t o = 0;
+    s += 4;
+    while (o < nd) {
+        if (s >= fim) return 0;
+        uint32_t f = *s++, k;
+        if (f & 0x80) {
+            k = (f & 0x7F) + 3;
+            if (s >= fim || k > nd - o) return 0;
+            memset(d + o, *s++, k);
+        } else {
+            k = (f & 0x7F) + 1;
+            if (k > (uint32_t)(fim - s) || k > nd - o) return 0;
+            memcpy(d + o, s, k);
+            s += k;
+        }
+        o += k;
+    }
+    return 1;
+}
+
 static void quadro(FILE *f, uint32_t off, uint32_t n, uint8_t *b)
 {
     if (!fs_le(f, (long)off, b, n)) return;
     uint32_t h = b[0] | (b[1] << 8) | (b[2] << 16) | ((uint32_t)b[3] << 24);
     if ((h & 0xF0) != 0x30 || (h >> 8) == 0 || (h >> 8) > sizeof frame_buf) { fs_falhas++; return; }
-    decompress(b, frame_buf, RLE);
+    if (!rle_le(b, n, frame_buf, h >> 8)) fs_falhas++;
 }
 
 void bank_prepare(int frame)
@@ -245,13 +275,19 @@ void live_prepare(int frame)
     uint8_t *lb = scratch_para(l_big);
     if (!lb) return;
     quadro(lfh, l_idx[frame * 2], l_idx[frame * 2 + 1], lb);
+    // o quarto que muda: as pecas da vez onde ela nao esta na frente
+    int qt = qt_live_mascara(frame);
+    if (qt) qt_quadro(frame_buf, qt);
 }
+
+void live_pal_esquece(void) { l_pal_cur = -1; }
 
 const uint16_t *live_frame_pal(int frame)
 {
     if (!lfh || frame < 0 || (uint32_t)frame >= l_frames) return 0;
     if (frame != l_pal_cur) {
         if (!fs_le(lfh, (long)(l_pal_off + (uint32_t)frame * 512), l_pal1, 512)) { l_pal_cur = -1; return 0; }
+        if (qt_live_tipo(frame)) qt_pal(l_pal1);     /* as cores das pecas do quarto */
         l_pal_cur = frame;
     }
     return l_pal1;

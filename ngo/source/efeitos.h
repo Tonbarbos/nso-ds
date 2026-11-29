@@ -71,6 +71,12 @@ void ef_weed_fundo(int id, uint16_t *dst, int passo, const uint8_t *src, const u
                    float t, const ef_regiao_t *r, int ya, int yb);
 /* o Magic Paper (Psyche) por cima do video: 256x192 em 16 bits, linhas ya..yb;
    com passo 128, meia resolucao (128x96, ya..yb de 0 a 96) */
+/* A preparacao do Magic Paper em etapas (0..EF_PSY_ETAPAS-1), antes da
+   primeira faixa (ya == 0) da tela id. */
+#define EF_PSY_ETAPAS 6
+/* A tabela cor x matiz dos aneis (ef_aneis16) em 4 partes de 64 cores (e 0..3). */
+void ef_aneis16_etapa(int id, const uint16_t *pal, int w, int e);
+void ef_psyche_etapa(int id, const uint16_t *pal, int w, float t, const ef_regiao_t *r, int e);
 void ef_psyche_fundo(int id, uint16_t *dst, int passo, const uint8_t *src, const uint16_t *pal, int w,
                      float t, const ef_regiao_t *r, int ya, int yb);
 int ef_peso_psyche(int c);                       /* 0..1000, c quadros depois do SetShader */

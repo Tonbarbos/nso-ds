@@ -35,6 +35,7 @@ typedef struct {
     unsigned char lingua;       /* v4: o idioma - 0 ingles, 1 japones */
     unsigned short leg_tx, leg_ed;   /* v5: a cor da legenda (texto, borda; RGB15) */
     unsigned char leg_fl;            /* v5: bit0 com borda, bit1 negrito, bit7 valido */
+    unsigned char pilulas;           /* os remedios ja abertos (bit por remedio; byte 6, livre antes) */
 } sav_t;
 int sav_le(sav_t *s);
 int sav_grava(const sav_t *s);

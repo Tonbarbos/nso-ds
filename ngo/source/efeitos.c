@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <math.h>
 #include <string.h>
+#include <stdlib.h>
 #include <nds/ndstypes.h>      /* ITCM_CODE, ARM_CODE */
 #include <nds/timers.h>        /* cpuGetTiming: a sonda (PERF_SONDA) */
 #include <nds/timers.h>        /* cpuGetTiming: o perfil do GoCrazy */
@@ -59,6 +60,62 @@ uint16_t hr_cor(uint16_t c)
    gradiente e calculado numa grade 9x13 e interpolado por pixel. */
 static float sx_mod289(float x) { return x - floorf(x * (1.0f / 289.0f)) * 289.0f; }
 static float sx_perm(float x) { return sx_mod289(((x * 34.0f) + 1.0f) * x); }
+#define SX_F(v) ((int32_t)((v) * 65536.0f))
+static int sx_p(int x) { x %= 289; if (x < 0) x += 289; return (34 * x + 1) * x % 289; }
+
+/* O snoise_grad com os 4 cantos em inteiro 16.16 (so o inicio, onde o tempo
+   pode ser grande, fica em ponto flutuante). Float no DS e por software: a
+   grade 9x13 da ondulacao do Embian, refeita 5 vezes/s em cada tela, levava o
+   jogo a ~12 quadros/s. Diferenca para o snoise_grad: ~1e-3 (x 42). */
+static void snoise_grad_rapido(float x, float y, float z, float *ogx, float *ogy)
+{
+    const float C1 = 1.0f / 6.0f, C2 = 1.0f / 3.0f;
+    float s_ = (x + y + z) * C2;
+    float fi = floorf(x + s_), fj = floorf(y + s_), fk = floorf(z + s_);
+    float t_ = (fi + fj + fk) * C1;
+    int32_t x0 = SX_F(x - fi + t_), y0 = SX_F(y - fj + t_), z0 = SX_F(z - fk + t_);
+    int i = (int)sx_mod289(fi), j = (int)sx_mod289(fj), k = (int)sx_mod289(fk);
+    int i1, j1, k1, i2, j2, k2;
+    if (x0 >= y0) {
+        if (y0 >= z0) { i1 = 1; j1 = 0; k1 = 0; i2 = 1; j2 = 1; k2 = 0; }
+        else if (x0 >= z0) { i1 = 1; j1 = 0; k1 = 0; i2 = 1; j2 = 0; k2 = 1; }
+        else { i1 = 0; j1 = 0; k1 = 1; i2 = 1; j2 = 0; k2 = 1; }
+    } else {
+        if (y0 < z0) { i1 = 0; j1 = 0; k1 = 1; i2 = 0; j2 = 1; k2 = 1; }
+        else if (x0 < z0) { i1 = 0; j1 = 1; k1 = 0; i2 = 0; j2 = 1; k2 = 1; }
+        else { i1 = 0; j1 = 1; k1 = 0; i2 = 1; j2 = 1; k2 = 0; }
+    }
+    const int32_t c1 = 10923, c2 = 21845, c3 = 32768;
+    int32_t xs[4] = { x0, x0 - (i1 << 16) + c1, x0 - (i2 << 16) + c2, x0 - 65536 + c3 };
+    int32_t ys[4] = { y0, y0 - (j1 << 16) + c1, y0 - (j2 << 16) + c2, y0 - 65536 + c3 };
+    int32_t zs[4] = { z0, z0 - (k1 << 16) + c1, z0 - (k2 << 16) + c2, z0 - 65536 + c3 };
+    int oi[4] = { 0, i1, i2, 1 }, oj[4] = { 0, j1, j2, 1 }, ok[4] = { 0, k1, k2, 1 };
+    int64_t rx = 0, ry = 0;
+    for (int c = 0; c < 4; c++) {
+        int32_t m = 39322 - (int32_t)(((int64_t)xs[c] * xs[c] + (int64_t)ys[c] * ys[c]
+                                       + (int64_t)zs[c] * zs[c]) >> 16);
+        if (m <= 0) continue;
+        int p = sx_p(sx_p(sx_p(k + ok[c]) + j + oj[c]) + i + oi[c]);
+        int jj = p % 49, xx = jj / 7, yy = jj % 7;
+        int32_t gx = xx * 18725 - 60855, gy = yy * 18725 - 60855;
+        int32_t gz = 65536 - (gx < 0 ? -gx : gx) - (gy < 0 ? -gy : gy);
+        /* o "gz <= 0" exato, em 14 avos: nos 7 casos em que gz da zero, o
+           float do DS decide pelo arredondamento - vira so com jj 34, 40, 46 */
+        int g14 = 14 - abs(4 * xx - 13) - abs(4 * yy - 13);
+        if (g14 < 0 || (g14 == 0 && jj >= 34)) { gx -= ((gx >> 16) * 2 + 1) << 16; gy -= ((gy >> 16) * 2 + 1) << 16; }
+        int32_t g2 = (int32_t)(((int64_t)gx * gx + (int64_t)gy * gy + (int64_t)gz * gz) >> 16);
+        int32_t nrm = 117496 - (int32_t)(((int64_t)55950 * g2) >> 16);
+        gx = (int32_t)(((int64_t)gx * nrm) >> 16); gy = (int32_t)(((int64_t)gy * nrm) >> 16);
+        gz = (int32_t)(((int64_t)gz * nrm) >> 16);
+        int32_t m2 = (int32_t)(((int64_t)m * m) >> 16), m3 = (int32_t)(((int64_t)m2 * m) >> 16);
+        int32_t m4 = (int32_t)(((int64_t)m2 * m2) >> 16);
+        int32_t dg = (int32_t)(((int64_t)gx * xs[c] + (int64_t)gy * ys[c] + (int64_t)gz * zs[c]) >> 16);
+        int32_t q = (int32_t)(((int64_t)-6 * m3 * dg) >> 16);
+        rx += (((int64_t)q * xs[c]) >> 16) + (((int64_t)m4 * gx) >> 16);
+        ry += (((int64_t)q * ys[c]) >> 16) + (((int64_t)m4 * gy) >> 16);
+    }
+    *ogx = (float)(rx * 42) / 65536.0f; *ogy = (float)(ry * 42) / 65536.0f;
+}
 void snoise_grad(float x, float y, float z, float *gx, float *gy)
 {
     const float C1 = 1.0f / 6.0f, C2 = 1.0f / 3.0f;
@@ -185,7 +242,7 @@ static void yg_no(int gx, int gy, float t, const void *ctx, int32_t out[2])
     float ux = r->u0 + r->uw * gx / (float)(YG_GX - 1);
     float uy = 1.0f - (r->v0 + r->vh * gy / (float)(YG_GY - 1));
     float dx, dy;
-    snoise_grad(ux, uy, t * 0.5f, &dx, &dy);       /* _TimeParameters.x = t, em s */
+    snoise_grad_rapido(ux, uy, t * 0.5f, &dx, &dy);   /* _TimeParameters.x = t, em s */
     out[0] = (int32_t)(dx * 4096.0f);
     out[1] = (int32_t)(dy * 4096.0f);
 }
@@ -238,6 +295,50 @@ typedef struct {
     int32_t n[2][CMY][CMX];                    /* (os blocos do OD) */
 } dz_mem_t;
 static dz_mem_t *dzm;
+/* Uma linha da ondulacao (o laco de cada pixel), na ITCM em ARM: rodando da
+   RAM principal, a tela do Embian levava ~30 ms e o jogo ficava a ~18 voltas/s. */
+ITCM_CODE ARM_CODE __attribute__((noinline)) static void dz_linha(uint8_t *d, const uint8_t *src, int Y,
+                                                                   int32_t gdx[YG_GY][YG_GX], int32_t gdy[YG_GY][YG_GX])
+{
+    /* a linha montada na pilha (DTCM) e copiada em palavras: byte a byte na
+       RAM principal cada escrita era uma ida ao barramento */
+    uint32_t lin32[64];
+    uint8_t *lin = (uint8_t *)lin32;
+    int gyf = Y * (YG_GY - 1) * 256 / 191, g0 = gyf >> 8, fy = gyf & 255;
+    if (g0 >= YG_GY - 1) { g0 = YG_GY - 2; fy = 256; }
+    for (int gx = 0; gx < YG_GX - 1; gx++) {
+        int x0 = gx * 32, x1 = x0 + 32;
+        int ax = gdx[g0][gx] + ((gdx[g0 + 1][gx] - gdx[g0][gx]) * fy >> 8);
+        int bx = gdx[g0][gx + 1] + ((gdx[g0 + 1][gx + 1] - gdx[g0][gx + 1]) * fy >> 8);
+        int ay = gdy[g0][gx] + ((gdy[g0 + 1][gx] - gdy[g0][gx]) * fy >> 8);
+        int by = gdy[g0][gx + 1] + ((gdy[g0 + 1][gx + 1] - gdy[g0][gx + 1]) * fy >> 8);
+        /* a mesma conta de antes, somando: (a + ((b-a) f >> 8)) >> 8, com
+           f = 8k, e (32 a + (b-a) k) >> 13 - exato, sem multiplicar por pixel */
+        int32_t cx = ax * 32, cy = ay * 32, px = bx - ax, py = by - ay;
+        int ix0 = cx >> 13, ix1 = (cx + px * 31) >> 13, iy0 = cy >> 13, iy1 = (cy + py * 31) >> 13;
+        int mnx = x0 + (ix0 < ix1 ? ix0 : ix1), mxx = x1 - 1 + (ix0 > ix1 ? ix0 : ix1);
+        int mny = Y + (iy0 < iy1 ? iy0 : iy1), mxy = Y + (iy0 > iy1 ? iy0 : iy1);
+        if (mnx >= 0 && mxx <= 255 && mny >= 0 && mxy <= 191) {
+            /* o trecho inteiro cai dentro da tela: sem os limites */
+            const uint8_t *s0 = src + Y * 256;
+            for (int x = x0; x < x1; x++) {
+                lin[x] = s0[((cy >> 13) << 8) + x + (cx >> 13)];
+                cx += px; cy += py;
+            }
+        } else {
+            for (int x = x0; x < x1; x++) {
+                int sx = x + (cx >> 13), sy = Y + (cy >> 13);
+                cx += px; cy += py;
+                if (sx < 0) sx = 0; if (sx > 255) sx = 255;
+                if (sy < 0) sy = 0; if (sy > 191) sy = 191;
+                lin[x] = src[sy * 256 + sx];
+            }
+        }
+    }
+    uint32_t *d32 = (uint32_t *)d;
+    for (int i = 0; i < 64; i++) d32[i] = lin32[i];
+}
+
 void ef_dizzy_tela(int id, uint8_t *dst, const uint8_t *src, float inten, float t, const ef_regiao_t *r)
 {
     ef_usa(id, EF_T_DIZZY);
@@ -250,26 +351,10 @@ void ef_dizzy_tela(int id, uint8_t *dst, const uint8_t *src, float inten, float 
             dzm->dx[gy][gx] = (int32_t)(((int64_t)dzm->cru[0][gy][gx] * kx) >> 12);
             dzm->dy[gy][gx] = (int32_t)(-((int64_t)dzm->cru[1][gy][gx] * ky) >> 12);
         }
-    for (int Y = 0; Y < 192; Y++) {
-        uint8_t *d = dst + Y * 256;
-        int gyf = Y * (YG_GY - 1) * 256 / 191, g0 = gyf >> 8, fy = gyf & 255;
-        if (g0 >= YG_GY - 1) { g0 = YG_GY - 2; fy = 256; }
-        for (int gx = 0; gx < YG_GX - 1; gx++) {
-            int x0 = gx * 32, x1 = x0 + 32;
-            int ax = dzm->dx[g0][gx] + ((dzm->dx[g0 + 1][gx] - dzm->dx[g0][gx]) * fy >> 8);
-            int bx = dzm->dx[g0][gx + 1] + ((dzm->dx[g0 + 1][gx + 1] - dzm->dx[g0][gx + 1]) * fy >> 8);
-            int ay = dzm->dy[g0][gx] + ((dzm->dy[g0 + 1][gx] - dzm->dy[g0][gx]) * fy >> 8);
-            int by = dzm->dy[g0][gx + 1] + ((dzm->dy[g0 + 1][gx + 1] - dzm->dy[g0][gx + 1]) * fy >> 8);
-            for (int x = x0; x < x1; x++) {
-                int f = (x - x0) * 8;
-                int sx = x + ((ax + ((bx - ax) * f >> 8)) >> 8);
-                int sy = Y + ((ay + ((by - ay) * f >> 8)) >> 8);
-                if (sx < 0) sx = 0; if (sx > 255) sx = 255;
-                if (sy < 0) sy = 0; if (sy > 191) sy = 191;
-                d[x] = src[sy * 256 + sx];
-            }
-        }
-    }
+    /* a grade copiada para a pilha (a do slot mora na VRAM, lenta de ler) */
+    int32_t gdx[YG_GY][YG_GX], gdy[YG_GY][YG_GX];
+    memcpy(gdx, dzm->dx, sizeof gdx); memcpy(gdy, dzm->dy, sizeof gdy);
+    for (int Y = 0; Y < 192; Y++) dz_linha(dst + Y * 256, src, Y, gdx, gdy);
 }
 
 void yugami_quadro(uint8_t *top, const uint8_t *src_top,
@@ -315,6 +400,56 @@ float snoise_val(float x, float y, float z)
         r += m * m * nrm * (gx * xs[c] + gy * ys[c] + gz * zs[c]);
     }
     return r;                   /* o shader NAO multiplica por 42 */
+}
+
+/* O mesmo snoise_val, com a parte cara (os 4 cantos) em inteiro 16.16: so o
+   inicio (onde o tempo pode ser grande) fica em ponto flutuante. No DS o float
+   e por software e o snoise_val custava ~0,26 ms; os blocos do Depaz/Dylsem
+   pedem 20 pontos a cada 0,1 s por tela. Diferenca para o snoise_val: ~1e-4. */
+static float snoise_rapido(float x, float y, float z)
+{
+    const float C1 = 1.0f / 6.0f, C2 = 1.0f / 3.0f;
+    float s_ = (x + y + z) * C2;
+    float fi = floorf(x + s_), fj = floorf(y + s_), fk = floorf(z + s_);
+    float t_ = (fi + fj + fk) * C1;
+    int32_t x0 = SX_F(x - fi + t_), y0 = SX_F(y - fj + t_), z0 = SX_F(z - fk + t_);
+    int i = (int)sx_mod289(fi), j = (int)sx_mod289(fj), k = (int)sx_mod289(fk);
+    int i1, j1, k1, i2, j2, k2;
+    if (x0 >= y0) {
+        if (y0 >= z0) { i1 = 1; j1 = 0; k1 = 0; i2 = 1; j2 = 1; k2 = 0; }
+        else if (x0 >= z0) { i1 = 1; j1 = 0; k1 = 0; i2 = 1; j2 = 0; k2 = 1; }
+        else { i1 = 0; j1 = 0; k1 = 1; i2 = 1; j2 = 0; k2 = 1; }
+    } else {
+        if (y0 < z0) { i1 = 0; j1 = 0; k1 = 1; i2 = 0; j2 = 1; k2 = 1; }
+        else if (x0 < z0) { i1 = 0; j1 = 1; k1 = 0; i2 = 0; j2 = 1; k2 = 1; }
+        else { i1 = 0; j1 = 1; k1 = 0; i2 = 1; j2 = 1; k2 = 0; }
+    }
+    const int32_t c1 = 10923, c2 = 21845, c3 = 32768;            /* 1/6, 2/6, 3/6 */
+    int32_t xs[4] = { x0, x0 - (i1 << 16) + c1, x0 - (i2 << 16) + c2, x0 - 65536 + c3 };
+    int32_t ys[4] = { y0, y0 - (j1 << 16) + c1, y0 - (j2 << 16) + c2, y0 - 65536 + c3 };
+    int32_t zs[4] = { z0, z0 - (k1 << 16) + c1, z0 - (k2 << 16) + c2, z0 - 65536 + c3 };
+    int oi[4] = { 0, i1, i2, 1 }, oj[4] = { 0, j1, j2, 1 }, ok[4] = { 0, k1, k2, 1 };
+    int64_t r = 0;                                                 /* 16.16 */
+    for (int c = 0; c < 4; c++) {
+        int32_t m = 39322 - (int32_t)(((int64_t)xs[c] * xs[c] + (int64_t)ys[c] * ys[c]
+                                       + (int64_t)zs[c] * zs[c]) >> 16);   /* 0,6 - d2 */
+        if (m <= 0) continue;
+        int p = sx_p(sx_p(sx_p(k + ok[c]) + j + oj[c]) + i + oi[c]);
+        int jj = p % 49, xx = jj / 7, yy = jj % 7;
+        /* x (2/7) - 13/14 */
+        int32_t gx = xx * 18725 - 60855, gy = yy * 18725 - 60855;
+        int32_t gz = 65536 - (gx < 0 ? -gx : gx) - (gy < 0 ? -gy : gy);
+        /* o "gz <= 0" exato, em 14 avos: nos 7 casos em que gz da zero, o
+           float do DS decide pelo arredondamento - vira so com jj 34, 40, 46 */
+        int g14 = 14 - abs(4 * xx - 13) - abs(4 * yy - 13);
+        if (g14 < 0 || (g14 == 0 && jj >= 34)) { gx -= ((gx >> 16) * 2 + 1) << 16; gy -= ((gy >> 16) * 2 + 1) << 16; }
+        int32_t g2 = (int32_t)(((int64_t)gx * gx + (int64_t)gy * gy + (int64_t)gz * gz) >> 16);
+        int32_t nrm = 117496 - (int32_t)(((int64_t)55950 * g2) >> 16);
+        int32_t m2 = (int32_t)(((int64_t)m * m) >> 16), m4 = (int32_t)(((int64_t)m2 * m2) >> 16);
+        int32_t dot = (int32_t)(((int64_t)gx * xs[c] + (int64_t)gy * ys[c] + (int64_t)gz * zs[c]) >> 16);
+        r += ((((int64_t)m4 * nrm) >> 16) * dot) >> 16;
+    }
+    return (float)r / 65536.0f;
 }
 
 /* ColorBoost em cor linear: matiz + dh (0..1535 = uma volta), valor - dv. */
@@ -387,18 +522,32 @@ void ef_aneis_grade(int id, int32_t h[EF_AN_GY][EF_AN_GX], const ef_regiao_t *r,
 /* O Inverse do Psyche numa cor (a mesma conta do ps_tabela): o valor
    invertido com a matiz original, ao quadrado, misturado pelo peso. E ele que
    faz o preto virar cinza medio no Rainbow Girl (a 0,22: ~130). */
+/* (O alvo invertido de cada cor nao depende do peso: guardado numa tabelinha
+   por cor. O Rainbow sorteia o peso a cada quadro e repinta as paletas todo
+   quadro - as 4 divisoes por cor, por software, pesavam na volta.) */
+static uint16_t pi_chave[512];
+static uint8_t pi_alvo[512][3];
 uint16_t ef_psy_inv(uint16_t p, int w8)
 {
+    p &= 0x7FFF;
     int c[3] = { HR_L5[p & 31], HR_L5[(p >> 5) & 31], HR_L5[(p >> 10) & 31] };
-    int M = c[0] > c[1] ? (c[0] > c[2] ? c[0] : c[2]) : (c[1] > c[2] ? c[1] : c[2]);
-    int m = c[0] < c[1] ? (c[0] < c[2] ? c[0] : c[2]) : (c[1] < c[2] ? c[1] : c[2]);
-    int v = 255 - m;
-    int s = v > 0 ? (M - m) * 256 / v : 0;
+    unsigned hi = ((unsigned)p * 40503u >> 7) & 511;
+    if (pi_chave[hi] != (uint16_t)(p | 0x8000)) {
+        int M = c[0] > c[1] ? (c[0] > c[2] ? c[0] : c[2]) : (c[1] > c[2] ? c[1] : c[2]);
+        int m = c[0] < c[1] ? (c[0] < c[2] ? c[0] : c[2]) : (c[1] < c[2] ? c[1] : c[2]);
+        int v = 255 - m;
+        int s = v > 0 ? (M - m) * 256 / v : 0;
+        for (int k = 0; k < 3; k++) {
+            int h = M > m ? (c[k] - m) * 256 / (M - m) : 0;
+            int r = v * (256 + (s * (h - 256) >> 8)) >> 8;
+            r = r * r / 255;
+            pi_alvo[hi][k] = (uint8_t)(r < 0 ? 0 : r > 255 ? 255 : r);
+        }
+        pi_chave[hi] = (uint16_t)(p | 0x8000);
+    }
     int o[3];
     for (int k = 0; k < 3; k++) {
-        int h = M > m ? (c[k] - m) * 256 / (M - m) : 0;
-        int r = v * (256 + (s * (h - 256) >> 8)) >> 8;
-        r = r * r / 255;
+        int r = pi_alvo[hi][k];
         int x = c[k] + ((r - c[k]) * w8 >> 8);
         o[k] = HR_S8[x < 0 ? 0 : x > 255 ? 255 : x];
     }
@@ -415,27 +564,30 @@ uint16_t ef_psy_inv(uint16_t p, int w8)
 static uint16_t an16_t[2][EF_AN_N][256];
 /* h: a grade da matiz (EF_AN_GY linhas de nx nos, um a cada 1 << gs px em x
    e 16 px em y) */
-void ef_aneis16(int id, uint16_t *dst, const int32_t *h, int nx, int gs, const uint8_t *src,
-                const uint16_t *pal, int w, int ya, int yb)
+// A tabela cor x matiz so muda com a paleta ou o peso: refeita a cada tela
+// ela pesava em toda primeira faixa (o Kakusei na mesa do My Religion). O
+// Rainbow sorteia o peso a cada quadro, entao ela e refeita sempre: o t16_tick
+// a pede em quatro partes de 64 cores (ef_aneis16_etapa), cada uma no lugar
+// de uma faixa, e a primeira faixa nao estoura mais o quadro.
+static uint32_t an16_chave[2] = { 0xFFFFFFFFu, 0xFFFFFFFFu }, an16_nova[2];
+static int an16_pronto[2];
+static uint32_t an16_chave_de(const uint16_t *pal, int w)
+{
+    uint32_t chave = (uint32_t)(w * 256 / 1000) * 2654435761u;
+    for (int i = 0; i < 256; i++) chave = (chave ^ pal[i]) * 16777619u;
+    return chave;
+}
+static void an16_tabela(int id, const uint16_t *pal, int w, int i0, int i1)
 {
     uint16_t (*T)[256] = an16_t[id];
-    // A tabela cor x matiz so muda com a paleta ou o peso: refeita a cada tela
-    // ela pesava em toda primeira faixa (o Kakusei na mesa do My Religion).
-    static uint32_t an16_chave[2] = { 0xFFFFFFFFu, 0xFFFFFFFFu };
-    uint32_t chave = 0;
-    if (ya == 0) {
-        chave = (uint32_t)(w * 256 / 1000) * 2654435761u;
-        for (int i = 0; i < 256; i++) chave = (chave ^ pal[i]) * 16777619u;
-    }
-    if (ya == 0 && chave != an16_chave[id]) {
-        an16_chave[id] = chave;
+    {
         int w8 = w * 256 / 1000;
         int ring[EF_AN_N][3];
         for (int k = 0; k < EF_AN_N; k++) {
             uint16_t c = ef_matiz(k, 0, 0);
             ring[k][0] = HR_L5[c & 31]; ring[k][1] = HR_L5[(c >> 5) & 31]; ring[k][2] = HR_L5[(c >> 10) & 31];
         }
-        for (int i = 0; i < 256; i++) {
+        for (int i = i0; i < i1; i++) {
             uint16_t p = pal[i];
             int cc3[3] = { HR_L5[p & 31], HR_L5[(p >> 5) & 31], HR_L5[(p >> 10) & 31] };
             for (int k = 0; k < EF_AN_N; k++) {
@@ -448,6 +600,30 @@ void ef_aneis16(int id, uint16_t *dst, const int32_t *h, int nx, int gs, const u
                 }
                 T[k][i] = (uint16_t)(0x8000 | (o[2] << 10) | (o[1] << 5) | o[0]);
             }
+        }
+    }
+}
+void ef_aneis16_etapa(int id, const uint16_t *pal, int w, int e)
+{
+    if (e == 0) {
+        an16_pronto[id] = 0;
+        an16_nova[id] = an16_chave_de(pal, w);
+        if (an16_nova[id] == an16_chave[id]) { an16_pronto[id] = 1; return; }
+        an16_chave[id] = 0xFFFFFFFFu;            /* (pela metade: nao vale) */
+    }
+    if (an16_pronto[id]) return;
+    an16_tabela(id, pal, w, e * 64, e * 64 + 64);
+    if (e == 3) { an16_chave[id] = an16_nova[id]; an16_pronto[id] = 1; }
+}
+void ef_aneis16(int id, uint16_t *dst, const int32_t *h, int nx, int gs, const uint8_t *src,
+                const uint16_t *pal, int w, int ya, int yb)
+{
+    uint16_t (*T)[256] = an16_t[id];
+    if (ya == 0) {
+        if (an16_pronto[id]) an16_pronto[id] = 0;      /* as etapas ja fizeram */
+        else {
+            uint32_t chave = an16_chave_de(pal, w);
+            if (chave != an16_chave[id]) { an16_tabela(id, pal, w, 0, 256); an16_chave[id] = chave; }
         }
     }
     int32_t lin[KK_GX > EF_AN_GX ? KK_GX : EF_AN_GX];
@@ -875,27 +1051,37 @@ static uint32_t od_hash(uint32_t a, uint32_t b, uint32_t c)
 void ef_linhas_od(int32_t *dx, int alt, uint32_t quadro, const ef_regiao_t *r,
                   float hbn, int bloco, float hn)
 {
+    /* Tudo em inteiro por linha: em ponto flutuante (por software no DS) esta
+       conta sozinha levava ~18% do tempo do jogo com o Depaz/Dylsem no ar. As
+       constantes saem uma vez em float; o resultado e o mesmo de antes (+-1). */
     float kx = 256.0f * 256.0f / r->uw;            /* uv -> px x 256 */
+    /* a linha do original em 16.16: A + P*y (o centro da linha DS e +P/2) */
+    int32_t A = (int32_t)(r->v0 * EF_RES_H * 65536.0f);
+    int32_t P = (int32_t)(r->vh * EF_RES_H * 65536.0f / alt);
+    /* (h - 32768) x K >> 16 = o deslocamento em px x 256 */
+    int32_t K1 = hbn > 0 ? (int32_t)(hbn * 0.1f * kx / 32768.0f * 65536.0f) : 0;
+    int32_t K2 = hn > 0 ? (int32_t)(hn * 0.05f * kx / 32768.0f * 65536.0f) : 0;
+    int32_t bl16 = bloco << 16;
     for (int y = 0; y < alt; y++) {
-        float v = r->v0 + r->vh * (y + 0.5f) / alt;
-        float o = 0;
-        if (hbn > 0) {
-            uint32_t by = (uint32_t)(v * EF_RES_H / bloco);
-            o += ((od_hash(by, quadro, 7) & 0xFFFF) / 32768.0f - 1.0f) * hbn * 0.1f;
+        int32_t o = 0;
+        int32_t a = A + P * y;
+        if (K1) {
+            uint32_t by = (uint32_t)((a + P / 2) / bl16);
+            int32_t h = (int32_t)(od_hash(by, quadro, 7) & 0xFFFF) - 32768;
+            o += (int32_t)(((int64_t)h * K1) >> 16);
         }
-        if (hn > 0) {
+        if (K2) {
             /* cada linha do ORIGINAL anda por conta propria; uma linha do DS
                cobre varias delas, e o que se ve e a media (um borrao leve), nao
                a linha inteira pulando - isso era a estatica do Dylsem */
-            int la = (int)((r->v0 + r->vh * y / alt) * EF_RES_H);
-            int lb = (int)((r->v0 + r->vh * (y + 1) / alt) * EF_RES_H);
+            int la = a >> 16, lb = (a + P) >> 16;
             if (lb <= la) lb = la + 1;
-            float m = 0;
+            int32_t m = 0;
             for (int ly = la; ly < lb; ly++)
-                m += (od_hash((uint32_t)ly, quadro, 11) & 0xFFFF) / 32768.0f - 1.0f;
-            o += m / (lb - la) * hn * 0.05f;
+                m += (int32_t)(od_hash((uint32_t)ly, quadro, 11) & 0xFFFF) - 32768;
+            o += (int32_t)(((int64_t)(m / (lb - la)) * K2) >> 16);
         }
-        dx[y] = (int32_t)(o * kx);
+        dx[y] = o;
     }
 }
 
@@ -910,7 +1096,7 @@ static void od_no(int gx, int gy, float t, const void *ctx, int32_t out[2])
     /* grade de 5x4: o ruido muda inteiro a cada ~4 quadros (z = 16 t), e cada
        ponto custa 0,26 ms no DS - a 9x7 comia 1/3 do processador por tela */
     float u = r->u0 + r->uw * gx / 4.0f, v = 1.0f - (r->v0 + r->vh * gy / 3.0f);
-    out[0] = (int32_t)(snoise_val(2 * u, 2 * v, 16.0f * t) * 65536.0f);
+    out[0] = (int32_t)(snoise_rapido(2 * u, 2 * v, 16.0f * t) * 65536.0f);
     out[1] = 0;
 }
 int ef_blocos_od(int id, uint8_t *dst, int alt, float t, uint32_t quadro, const ef_regiao_t *r,
@@ -952,10 +1138,14 @@ int ef_blocos_od(int id, uint8_t *dst, int alt, float t, uint32_t quadro, const 
         int y0 = ys[j], y1 = ys[j + 1];
         if (y1 <= y0) continue;
         const int32_t *nl = od_n[0][gys[j]];
+        /* n x 8,4 dos 5 pontos da fileira, uma vez (em 64 bits, por bloco, a
+           divisao ia para uma rotina de software: ~1/3 do tempo do Depaz) */
+        int32_t n84g[5];
+        for (int g = 0; g < 5; g++) n84g[g] = (int32_t)(((int64_t)nl[g] * 84) / 10);
         for (int i = 0; i < bx1 - bx0; i++) {
             int x0 = xs[i], x1 = xs[i + 1];
             if (x1 <= x0) continue;
-            int32_t n84 = (int32_t)(((int64_t)nl[gxs[i]] * 84) / 10);
+            int32_t n84 = n84g[gxs[i]];
             int32_t rnd = (int32_t)(od_hash(bx0 + i, by0 + j, quadro) & 0xFFFF);
             if (n84 + rnd > lim) continue;
             uint8_t c = mapa ? mapa[od_hash(bx0 + i, by0 + j, quadro + 77777) & 15]
@@ -1036,7 +1226,7 @@ void ef_weed_passo(float dt, float t, uint32_t semente)
     static int vez = 0;
     for (int k = 0; k < 8; k++) {
         wp_t *p = &wp[(vez + k) % WP_N];
-        snoise_grad(p->x, p->y, 0.5f * t, &p->gx, &p->gy);   /* x42 dentro; o kernel nao tem */
+        snoise_grad_rapido(p->x, p->y, 0.5f * t, &p->gx, &p->gy);   /* x42 dentro; o kernel nao tem */
     }
     vez = (vez + 8) % WP_N;
     for (int i = 0; i < WP_N; i++) {
@@ -1496,7 +1686,7 @@ ITCM_CODE ARM_CODE __attribute__((noinline)) static void ps_linha_m(uint16_t *d,
 /* a tabela do quadro: cada cor da paleta, invertida (o valor invertido com
    a MATIZ ORIGINAL, ao quadrado - o Inverse do jogo) e misturada em overlay
    com cada matiz do anel, tudo pelo peso */
-static void ps_tabela(const uint16_t *pal, int w)
+static void ps_tabela_parte(const uint16_t *pal, int w, int i0, int i1)
 {
     int ring[EF_AN_N][3];
     for (int k = 0; k < EF_AN_N; k++) {
@@ -1504,7 +1694,7 @@ static void ps_tabela(const uint16_t *pal, int w)
         ring[k][0] = HR_L5[c & 31]; ring[k][1] = HR_L5[(c >> 5) & 31]; ring[k][2] = HR_L5[(c >> 10) & 31];
     }
     int w8 = w * 256 / 1000;
-    for (int i = 0; i < 256; i++) {
+    for (int i = i0; i < i1; i++) {
         int c[3] = { HR_L5[pal[i] & 31], HR_L5[(pal[i] >> 5) & 31], HR_L5[(pal[i] >> 10) & 31] };
         int M = c[0] > c[1] ? (c[0] > c[2] ? c[0] : c[2]) : (c[1] > c[2] ? c[1] : c[2]);
         int m = c[0] < c[1] ? (c[0] < c[2] ? c[0] : c[2]) : (c[1] < c[2] ? c[1] : c[2]);
@@ -1536,18 +1726,26 @@ static void ps_no(int gx, int gy, float t, const void *ctx, int32_t out[2])
     float ux = r->u0 + r->uw * gx / 4.0f;
     float uy = 1.0f - (r->v0 + r->vh * gy / 6.0f);
     float dx, dy;
-    snoise_grad(ux, uy, t * 0.5f, &dx, &dy);
+    snoise_grad_rapido(ux, uy, t * 0.5f, &dx, &dy);
     out[0] = (int32_t)(dx * 4096.0f);
     out[1] = (int32_t)(dy * 4096.0f);
 }
 
-void ef_psyche_fundo(int id, uint16_t *dst, int passo, const uint8_t *src, const uint16_t *pal, int w,
-                     float t, const ef_regiao_t *r, int ya, int yb)
+/* A preparacao do quadro (o que o ef_psyche_fundo fazia na primeira faixa),
+   em etapas: inteira de uma vez ela custava ~1,5 quadro (contas de ponto
+   flutuante por software) e cada imagem nova estourava o quadro - o jogo caia
+   a ~30 voltas/s com o Magic Paper. O t16_tick do main.c chama uma etapa por
+   vez onde houver folga (ef_psyche_etapa); quem chama o ef_psyche_fundo sem
+   as etapas (a ROM de teste dos efeitos) recebe todas de uma vez. A tabela de
+   cores (ps_tabela) vai em duas metades. */
+static int ps_nova = 0, ps_pronto = -1;   /* ps_pronto: a tela (id) ja preparada */
+static void ps_prep(int id, int e, const uint16_t *pal, int w, float t, const ef_regiao_t *r)
 {
-    ef_usa(id, EF_T_PSY);
     ps_par_t *P = &psp;
     float wf = w / 1000.0f;
-    if (ya == 0) {
+    (void)wf;
+    switch (e) {
+    case 0: {
         for (int i = 0; i < 256; i++) {
             ps_lin[i][0] = HR_L5[pal[i] & 31]; ps_lin[i][1] = HR_L5[(pal[i] >> 5) & 31];
             ps_lin[i][2] = HR_L5[(pal[i] >> 10) & 31];
@@ -1560,7 +1758,8 @@ void ef_psyche_fundo(int id, uint16_t *dst, int passo, const uint8_t *src, const
         /* Photopsia: as celulas (60 x 33,75 na tela inteira) e as chamas do quadro */
         if (!ph_lut_ok) ph_tabela();
         P->phw = w * 256 / 1000;
-        int nova = !psm->reg_ok || memcmp(r, &psm->reg, sizeof *r);
+        ps_nova = !psm->reg_ok || memcmp(r, &psm->reg, sizeof *r);
+        int nova = ps_nova;
         if (nova) { psm->reg = *r; psm->reg_ok = 1; psm->c.ok = 0; }
         for (int x = 0; nova && x < 256; x++) {
             float u = r->u0 + r->uw * (x + 0.5f) / 256;
@@ -1587,9 +1786,15 @@ void ef_psyche_fundo(int id, uint16_t *dst, int passo, const uint8_t *src, const
             uint16_t c = ef_matiz(k, 0, 0);
             ps_ring[k][0] = HR_L5[c & 31]; ps_ring[k][1] = HR_L5[(c >> 5) & 31]; ps_ring[k][2] = HR_L5[(c >> 10) & 31];
         }
+        break;
+    }
+    case 1: {
         ef_perfil[1] = cpuGetTiming();
         ef_aneis_grade(id, P->h, r, t);
         ef_perfil[2] = cpuGetTiming();
+        break;
+    }
+    case 2: {
         /* a grade: Warp 0,32 (lente do centro) + Dizziness 0,093 */
         /* o Dizziness aqui e de 0,093 (1 a 3 px do DS): uma grade de 5x7
            recalculada a cada 0,5 s basta, e custa 1/8 da do Yugami. A 9x13
@@ -1613,6 +1818,10 @@ void ef_psyche_fundo(int id, uint16_t *dst, int passo, const uint8_t *src, const
                 P->gdx[gy][gx] = (int32_t)(((cru[0][gy][gx] / 4096.0f) * k + du) / r->uw * 256 * 256);
                 P->gdy[gy][gx] = (int32_t)((-(cru[1][gy][gx] / 4096.0f) * k + dv) / r->vh * 192 * 256);
             }
+        break;
+    }
+    case 3: {
+        int nova = ps_nova;
         /* o CrtBlur: a fracao de cada listra (R, G, B, de 14/3 px do original)
            em cada coluna do DS, x 0,8 (a linha apagada) */
         for (int x = 0; nova && x < 256; x++) {
@@ -1640,15 +1849,40 @@ void ef_psyche_fundo(int id, uint16_t *dst, int passo, const uint8_t *src, const
             for (int i = 0; i <= 256; i++) psq.vlut[i] = P->vlut[i];
             for (int x = 0; x < 256; x++) psq.vdx[x] = (int16_t)P->vdx[x];
         }
+        break;
     }
-    if (ya == 0) {
-        ps_tabela(pal, w);
+    case 4:
+        ps_tabela_parte(pal, w, 0, 128);
+        break;
+    case 5: {
+        ps_tabela_parte(pal, w, 128, 256);
         for (int x = 0; x < 256; x++) {
             for (int c = 0; c < 3; c++) psq.crtv[x][c] = (uint16_t)(256 + ((P->crt[x][c] - 256) * P->crtw >> 8));
             P->ph_pode[x] = P->phw && P->ph_ax[x] > 113;
             psq.pode[x] = (uint8_t)P->ph_pode[x];     /* |x| > 0,222: antes disso a mistura e 0 */     /* |x| > 0,222: antes disso a mistura e 0 */
         }
         for (int i = 0; i < 256; i++) psq.s8[i] = HR_S8[i];
+        break;
+    }
+    }
+}
+void ef_psyche_etapa(int id, const uint16_t *pal, int w, float t, const ef_regiao_t *r, int e)
+{
+    ef_usa(id, EF_T_PSY);
+    ps_prep(id, e, pal, w, t, r);
+    ps_pronto = e == EF_PSY_ETAPAS - 1 ? id : -1;
+}
+
+void ef_psyche_fundo(int id, uint16_t *dst, int passo, const uint8_t *src, const uint16_t *pal, int w,
+                     float t, const ef_regiao_t *r, int ya, int yb)
+{
+    ef_usa(id, EF_T_PSY);
+    ps_par_t *P = &psp;
+    float wf = w / 1000.0f;
+    if (ya == 0) {
+        if (ps_pronto != id)
+            for (int e = 0; e < EF_PSY_ETAPAS; e++) ps_prep(id, e, pal, w, t, r);
+        ps_pronto = -1;
     }
     ef_perfil[0] = cpuGetTiming();      /* (o perfil: a preparacao do quadro) */
     if (passo == 128) {                 /* meia resolucao: ya..yb em linhas de saida (0..96) */

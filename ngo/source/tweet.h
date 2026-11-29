@@ -1,24 +1,24 @@
 #pragma once
 #include <stdint.h>
-#define N_TWEET   580
-#define N_TWPAIR  371
+#define N_TWEET   583
+#define N_TWPAIR  375
 /* Ending_Healthy: os tres posts de despedida */
-#define TWP_KENJO1 182
-#define TWP_KENJO2 183
-#define TWP_KENJO3 184
+#define TWP_KENJO1 180
+#define TWP_KENJO2 181
+#define TWP_KENJO3 182
 /* Ending_Bad: a dupla de despedida */
-#define TWP_NTR_K 185
-#define TWP_AV_K 186
+#define TWP_NTR_K 183
+#define TWP_AV_K 184
 /* Utopian Parody: quatro da conta aberta e tres da privada. */
-#define TWP_NORM_K1 187
-#define TWP_NORM_K2 188
-#define TWP_NORM_K3 189
-#define TWP_NORM_K4 190
-#define TWP_NORM_A1 191
-#define TWP_NORM_A2 192
-#define TWP_NORM_A3 193
+#define TWP_NORM_K1 185
+#define TWP_NORM_K2 186
+#define TWP_NORM_K3 187
+#define TWP_NORM_K4 188
+#define TWP_NORM_A1 189
+#define TWP_NORM_A2 190
+#define TWP_NORM_A3 191
 /* Painful Future: os seis da conta aberta, antes da live. */
-#define TWP_YAMI0 194
+#define TWP_YAMI0 192
 #define N_TWP_YAMI 6   /* sao seguidos a partir do TWP_YAMI0 */
 /* ChipGet_Imbouron_6: o post da iluminacao */
 #define TWP_GEDATSU 136
@@ -58,6 +58,10 @@ extern const uint16_t tl_rep[N_TLREP][2];
 #define TWP_NAIL 247   /* Event_Manicure: skyblue, purple, rainbow, black */
 #define TWP_DAY0 251   /* Day0_Poketter_001 */
 #define TWP_DIALOG 252   /* Event_Dialog_Tweet_Good, _Normal, _Bad */
+#define TWP_HUKKATU 370   /* Event_hukkatu_001: de volta da pausa */
+/* o segundo post do fim de live (Zatudan2, Hnahaisin1, Otakutalk3): a dupla + 1, 0 = nenhum */
+#define TW_LIVE2_N 60
+extern const uint16_t tw_live2[TW_LIVE2_N];
 /* Go Out: o grupo de cada lugar, na ordem do places[] */
 #define TWP_LUGAR_INI { 255, 257, 259, 261, 264, 268, 271, 272, 277, 282, 284, 285, 290, 293, 296, 297, 299 }
 #define TWP_LUGAR_N { 2, 2, 2, 3, 4, 3, 1, 5, 5, 2, 1, 5, 3, 3, 1, 2, 0 }
@@ -119,8 +123,8 @@ extern const uint16_t tl_rep[N_TLREP][2];
 #define TWP_WRIST_N  5
 #define TWP_CRAZY    103
 #define TWP_CRAZY_N  5
-#define TWP_BAD_K 180
-#define TWP_BAD_A 181
+#define TWP_BAD_K 178
+#define TWP_BAD_A 179
 #define N_TWIMG   102
 #define N_TWCOM   17
 #define TW_COM_AV 16
@@ -159,7 +163,7 @@ const uint16_t *tw_img_pal(int i);
 extern const tweet_t tweets[N_TWEET];
 #define TW_LIVRE_MAX 200
 extern char tw_livre[TW_LIVRE_MAX + 1];   /* o post que o jogador digitou */
-#define TWP_LIVRE 370   /* Event_Instead */
+#define TWP_LIVRE 374   /* Event_Instead */
 extern const twpair_t tw_pairs[N_TWPAIR];
 extern const uint8_t tw_hora[N_TWPAIR];   /* bit 0: so de dia; bit 1: so de noite */
 extern const twcom_t tw_coms[N_TWCOM];

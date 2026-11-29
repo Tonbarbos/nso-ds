@@ -19,5 +19,7 @@
 #define TIP_EPIPHANY  16
 #define TIP_NADE      17
 #define TIP_MORE      18
-#define N_TIP 19
+#define TIP_KYUUSI    19
+#define TIP_ANGEL     20
+#define N_TIP 21
 extern const char *const tip_body[N_TIP];

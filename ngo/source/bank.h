@@ -22,3 +22,5 @@ int  live_clip_len(int clip);
 void live_clip_key(int clip, int i, int *tick, int *frame);
 void live_prepare(int frame);
 const uint16_t *live_frame_pal(int frame);
+/* O quarto mudou: a paleta guardada do quadro tem de ser lida de novo. */
+void live_pal_esquece(void);

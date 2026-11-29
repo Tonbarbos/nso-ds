@@ -247,12 +247,15 @@ static void fx_block(int16_t *p, unsigned n)
             ps_w++;
         }
         if (ewet && eco_buf) {
+            // sem o "%" (divisao por software a cada amostra, com o divisor
+            // variavel): a volta no fim do buffer e uma comparacao
             unsigned em = (unsigned)eco_max;
-            unsigned ri = (eco_w + em - (unsigned)en) % em;
+            unsigned ri = eco_w + em - (unsigned)en;
+            if (ri >= em) ri -= em;
             int e = eco_buf[ri];
             if (eco_meia & 1) {
                 eco_buf[eco_w] = (int16_t)satura16(x + ((e * efb) >> 8));
-                eco_w = (eco_w + 1) % em;
+                if (++eco_w >= em) eco_w = 0;
             }
             eco_meia++;
             x = satura16((x * edry + e * ewet) >> 8);
@@ -373,7 +376,7 @@ static const int8_t ADP_IDX[8] = { -1, -1, -1, -1, 2, 4, 6, 8 };
 #define BGM_GANHO 141   /* os 55% da BGM (em /256): gravada cheia, baixada aqui */
 
 /* Decodifica n amostras de um bloco para out, de `passo` em `passo` (2 no estereo). */
-static void adp_bloco(const uint8_t *b, int n, int16_t *out, int passo)
+ITCM_CODE ARM_CODE static void adp_bloco(const uint8_t *b, int n, int16_t *out, int passo)   /* ITCM: a 3x (o remedio) sao ~100 mil amostras/s */
 {
     int pred = (int16_t)(b[0] | (b[1] << 8)), ind = b[2];
     if (ind > 88) ind = 88;

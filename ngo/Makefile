@@ -176,6 +176,12 @@ endif
 ifneq ($(OTT),)   # TESTE: OT_TESTE pela linha do make (11 Dark Angel, 12 live comum)
 CFLAGS		+= -DOT_TESTE=$(OTT)
 endif
+ifeq ($(QTD),1)   # TESTE: o quarto que muda desligado (quarto.c, QT_DESLIGA)
+CFLAGS		+= -DQT_DESLIGA=1
+endif
+ifneq ($(QTT),)   # TESTE: o quarto que muda forcado (main.c, QT_TESTE)
+CFLAGS		+= -DQT_TESTE=$(QTT)
+endif
 ifeq ($(BENCH),1)   # TESTE: a ROM de benchmark (main.c, BENCH): sai como ngo_bench.nds
 CFLAGS		+= -DBENCH=1
 endif

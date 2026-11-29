@@ -15,12 +15,59 @@
 
 int fs_ok;
 
+/* Leitura do cartao pelo ARM7 (DS Pico e outros flashcarts "ARM7 capable"):
+ * a libnds limpa o cache do ARM9 ANTES de pedir os setores e nao invalida
+ * depois. Se o destino divide uma linha de cache (32 bytes) com outra coisa e
+ * algo le essa outra coisa durante a espera, a linha volta para o cache com o
+ * conteudo velho - e o jogo le dado velho no comeco/fim do que pediu. No DS
+ * Lite isso aparecia como quadros estragados na live e na transformacao
+ * (2026-11-28); o melonDS nao tem cache e nunca mostra.
+ * Aqui o ARM7 so escreve em memoria que e toda do pedido: o primeiro e o
+ * ultimo setor passam por uma ponte alinhada, o meio vai direto. */
+extern DISC_INTERFACE __io_dldi_arm7_interface;
+static FN_MEDIUM_READSECTORS fs_le_orig;
+static uint8_t fs_ponte[512] __attribute__((aligned(32)));
+
+static bool fs_le_um(sec_t s, uint8_t *d)
+{
+    if (!fs_le_orig(s, 1, fs_ponte)) return false;
+    DC_InvalidateRange(fs_ponte, sizeof fs_ponte);
+    memcpy(d, fs_ponte, 512);
+    return true;
+}
+
+static bool fs_le_setores(sec_t s, sec_t n, void *buffer)
+{
+    uint8_t *b = (uint8_t *)buffer;
+    if (n == 0) return true;
+    if (((uintptr_t)b & 31) == 0) {                /* linhas so dele */
+        if (!fs_le_orig(s, n, b)) return false;
+        DC_InvalidateRange(b, n * 512);
+        return true;
+    }
+    if (n > 2) {
+        if (!fs_le_orig(s + 1, n - 2, b + 512)) return false;
+        return fs_le_um(s, b) && fs_le_um(s + n - 1, b + (n - 1) * 512);
+    }
+    for (sec_t i = 0; i < n; i++)
+        if (!fs_le_um(s + i, b + i * 512)) return false;
+    return true;
+}
+
+static void fs_protege(void)
+{
+    if (fs_le_orig) return;
+    fs_le_orig = __io_dldi_arm7_interface.readSectors;
+    if (fs_le_orig) __io_dldi_arm7_interface.readSectors = fs_le_setores;
+}
+
 static int chip_tem(void);
 static void ee_le(u32 a, u8 *d, u32 n);
 static void ee_grava(u32 a, const u8 *d, u32 n);
 static const char *sav_nome(void);
 int fs_mount(void)
 {
+    fs_protege();
 #ifdef NITRO_PELO_SD   /* TESTE (make SD=1): le os dados pelo cartao SD, como o DS Pico */
 #ifdef DLDI_NO_ARM7   /* TESTE (make SD7=1): o cartao lido pelo ARM7, como o DS Pico faz */
     dldiSetMode(DLDI_MODE_ARM7);
@@ -93,6 +140,7 @@ long fs_tam(FILE *f)
 static int fat_ok = -1;
 static const char *sav_nome(void)
 {
+    fs_protege();
     if (fat_ok < 0) fat_ok = fatInitDefault() ? 1 : 0;
     if (!fat_ok) return 0;
     return isDSiMode() ? "sd:/ngo_ds.sav" : "fat:/ngo_ds.sav";
@@ -102,7 +150,7 @@ static const char *sav_nome(void)
    ngo_diag.txt no cartao a cada dia gravado - menor memoria livre vista,
    leituras repetidas/falhas. Depois de um crash, a ultima linha diz ate onde
    foi. TESTE: desligar na entrega (DIAG_TESTE 0). */
-#define DIAG_TESTE 1
+#define DIAG_TESTE 0
 #include <malloc.h>
 unsigned fs_heap_min = ~0u;
 extern unsigned ar_falhas;
@@ -133,6 +181,16 @@ void fs_diag(const char *onde, int data, int dia, int lingua, unsigned vbl)
 #else
     (void)onde; (void)data; (void)dia; (void)lingua; (void)vbl;
 #endif
+}
+
+/* ngo_perf.txt: os segundos pesados (PERF_TXT no main.c), em bloco. */
+void fs_perf(const char *txt)
+{
+    if (!sav_nome()) return;
+    FILE *f = fopen(isDSiMode() ? "sd:/ngo_perf.txt" : "fat:/ngo_perf.txt", "a");
+    if (!f) return;
+    fputs(txt, f);
+    fclose(f);
 }
 
 /* A ROM de benchmark (BENCH no main.c): uma linha por cena em ngo_bench.txt. */
@@ -334,6 +392,7 @@ int sav_le(sav_t *s)
     s->endings = b[8] | (b[9] << 8) | (b[10] << 16) | ((unsigned)b[11] << 24);
     s->bgm = b[12]; s->se = b[13]; s->net = b[14]; s->adieu = b[15];
     s->himitu = b[5];
+    s->pilulas = b[6];     /* (zero nos arquivos de antes: nenhum visto) */
     return 1;
 }
 
@@ -356,6 +415,7 @@ int sav_grava(const sav_t *s)
     for (int i = 0; i < 16; i++) b[20 + i] = s->fotos[i];
     b[12] = s->bgm; b[13] = s->se; b[14] = s->net; b[15] = s->adieu;
     b[5] = s->himitu;
+    b[6] = s->pilulas;
     if (!n) {                                  /* sem cartao: o chip */
         static u8 cb[SAV_TAM + 4] __attribute__((aligned(4)));
         for (int i = 0; i < SAV_TAM; i++) cb[i] = b[i];

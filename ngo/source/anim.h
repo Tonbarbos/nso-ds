@@ -7,7 +7,7 @@ typedef struct { uint8_t x, y, w, h; const uint8_t *pix; } patch_t;
 typedef struct { uint16_t frame; uint8_t patch; } akey_t;
 typedef struct {
     const char *name;
-    const uint16_t *pal;
+    const uint16_t *pal;    /* 203..234: o quarto.c poe as pecas do quarto */
     const patch_t *patches; uint8_t n_patches;
     const akey_t *keys;     uint16_t n_keys;
     uint16_t len;           /* duracao do laco em quadros de 60 Hz */
