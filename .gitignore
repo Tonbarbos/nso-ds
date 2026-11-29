@@ -48,6 +48,9 @@ ngo/source/*.c
 !ngo/source/fs.c
 !ngo/source/efeitos.c
 !ngo/source/en_lugar.c
+!ngo/source/boot.c
+!ngo/source/lenta.c
+!ngo/source/quarto.c
 
 # --- 4. dados empacotados para o cartao --------------------------------------
 ngo/nitrofs/
