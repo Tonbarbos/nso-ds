@@ -159,6 +159,7 @@ static unsigned heap_kb(void)
     struct mallinfo mi = mallinfo();
     return (unsigned)(((getHeapLimit() - getHeapEnd()) + mi.fordblks) / 1024);
 }
+unsigned fs_heap_kb(void) { return heap_kb(); }   /* o teste da letra (BENCH 2) */
 void fs_diag_amostra(void)
 {
 #if DIAG_TESTE
@@ -188,6 +189,16 @@ void fs_perf(const char *txt)
 {
     if (!sav_nome()) return;
     FILE *f = fopen(isDSiMode() ? "sd:/ngo_perf.txt" : "fat:/ngo_perf.txt", "a");
+    if (!f) return;
+    fputs(txt, f);
+    fclose(f);
+}
+
+/* TESTE: ngo_sonda.txt, o que a sonda da tela de cima viu (SONDA_CIMA no main.c). */
+void fs_sonda(const char *txt)
+{
+    if (!sav_nome()) return;
+    FILE *f = fopen(isDSiMode() ? "sd:/ngo_sonda.txt" : "fat:/ngo_sonda.txt", "a");
     if (!f) return;
     fputs(txt, f);
     fclose(f);

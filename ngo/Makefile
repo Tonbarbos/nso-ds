@@ -179,8 +179,14 @@ endif
 ifeq ($(QTD),1)   # TESTE: o quarto que muda desligado (quarto.c, QT_DESLIGA)
 CFLAGS		+= -DQT_DESLIGA=1
 endif
+ifneq ($(STT),)   # TESTE: a sonda da tela de cima (main.c, SONDA_CIMA) - ROM ngo_sonda.nds
+CFLAGS		+= -DSONDA_CIMA=1
+endif
 ifneq ($(QTT),)   # TESTE: o quarto que muda forcado (main.c, QT_TESTE)
 CFLAGS		+= -DQT_TESTE=$(QTT)
+endif
+ifeq ($(BENCH),2)   # TESTE: o teste da letra (main.c, bl_roda): sai como ngo_letra.nds
+CFLAGS		+= -DBENCH=2
 endif
 ifeq ($(BENCH),1)   # TESTE: a ROM de benchmark (main.c, BENCH): sai como ngo_bench.nds
 CFLAGS		+= -DBENCH=1

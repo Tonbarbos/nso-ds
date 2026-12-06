@@ -41,8 +41,8 @@ The music video has subtitles too, and you pick them in the setup.
 You need NEEDY STREAMER OVERLOAD on Steam (Windows). This repository has **nothing** from the
 game: the setup reads your copy and builds the ROM on your computer.
 
-1. Download `NGO_DS_setup.exe` from [Releases](../../releases).
-2. Run it. It finds the game folder by itself (or you point to it), and takes about 5 to 10 minutes.
+1. Download `NGO_DS_setup.zip` from [Releases](../../releases) and extract it.
+2. Open `NGO_DS_setup.exe` inside the folder. It finds the game folder by itself (or you point to it), and takes about 5 to 10 minutes.
 3. Copy `NGO_DS.nds` to wherever you play.
 
 <p align="center"><img src="docs/setup.png" width="560" alt="The setup window"></p>
@@ -59,14 +59,18 @@ and akmenu-next. Not tested yet on a real DSi or 3DS: if you try it, let me know
 ## Building from source
 
 The port is written in C with [BlocksDS](https://codeberg.org/blocksds/sdk). This repository has
-the hand-written code in `ngo/`. The generators that turn your copy of the game into the ROM data
+the port's own code in `ngo/`. The generators that turn your copy of the game into the ROM data
 are not here: they ship inside the setup, which runs them and then compiles the ROM.
 Heads up: the code, comments and file names are in Portuguese.
 
-The setup is a Python program packed with PyInstaller, so some antivirus may get nervous about
-it. Here is the current version on VirusTotal:
+The setup is a Python program, and `NGO_DS_setup.exe` is the official Python launcher
+(`pythonw.exe`, signed by the Python Software Foundation) under another name. That is why it has
+the Python icon. Everything else it runs (the compiler, ffmpeg, the setup scripts) is in the same
+folder, in plain sight. Here is the current version on VirusTotal:
 
-<p align="center"><img src="docs/virustotal.png" width="720" alt="VirusTotal: 0 of 57"></p>
+<p align="center"><a href="https://www.virustotal.com/gui/file/739b5df16f0f35a113c94bd3b4bdd332619ea03c444ce336a40f57f266cd40c3"><img src="docs/virustotal.png" width="720" alt="VirusTotal: 0 of 57"></a></p>
+
+SHA-256 of `NGO_DS_setup.zip`: `739b5df16f0f35a113c94bd3b4bdd332619ea03c444ce336a40f57f266cd40c3`
 
 ## Credits
 
