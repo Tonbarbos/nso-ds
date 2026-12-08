@@ -25,40 +25,66 @@ int fs_ok;
  * Aqui o ARM7 so escreve em memoria que e toda do pedido: o primeiro e o
  * ultimo setor passam por uma ponte alinhada, o meio vai direto. */
 extern DISC_INTERFACE __io_dldi_arm7_interface;
-static FN_MEDIUM_READSECTORS fs_le_orig;
+/* O mesmo vale para o driver que roda no ARM9 mas entrega a leitura a OUTRO
+ * processador: o nds-bootstrap (TWiLight Menu++ no 3DS/DSi pelo cartao SD) faz
+ * DC_FlushRange antes, o ARM7 dele escreve no destino e ninguem invalida depois
+ * (hb/dldi/source/iointerface.c, lido em 2026-12-08). Relato: a webcam "dando
+ * zoom" no 3DS desde o dia 1 = quadros com pedacos velhos. Aqui o cache nao pode
+ * ser so invalidado (um driver que copia pela CPU deixa o dado no cache, sujo):
+ * depois da leitura o ARM9 faz DC_FlushRange, que grava o sujo e descarta o resto. */
+static FN_MEDIUM_READSECTORS fs_le_orig, fs_le_orig9;
 static uint8_t fs_ponte[512] __attribute__((aligned(32)));
 
-static bool fs_le_um(sec_t s, uint8_t *d)
+static bool fs_le_um(FN_MEDIUM_READSECTORS le, int arm9, sec_t s, uint8_t *d)
 {
-    if (!fs_le_orig(s, 1, fs_ponte)) return false;
-    DC_InvalidateRange(fs_ponte, sizeof fs_ponte);
+    if (!le(s, 1, fs_ponte)) return false;
+    if (arm9) DC_FlushRange(fs_ponte, sizeof fs_ponte);
+    else DC_InvalidateRange(fs_ponte, sizeof fs_ponte);
     memcpy(d, fs_ponte, 512);
+    return true;
+}
+
+static bool fs_le_comum(FN_MEDIUM_READSECTORS le, int arm9, sec_t s, sec_t n, void *buffer)
+{
+    uint8_t *b = (uint8_t *)buffer;
+    if (n == 0) return true;
+    if (((uintptr_t)b & 31) == 0) {                /* linhas so dele */
+        if (!le(s, n, b)) return false;
+        if (arm9) DC_FlushRange(b, n * 512);
+        else DC_InvalidateRange(b, n * 512);
+        return true;
+    }
+    if (n > 2) {
+        if (!le(s + 1, n - 2, b + 512)) return false;
+        if (arm9) DC_FlushRange(b + 512, (n - 2) * 512);
+        return fs_le_um(le, arm9, s, b) && fs_le_um(le, arm9, s + n - 1, b + (n - 1) * 512);
+    }
+    for (sec_t i = 0; i < n; i++)
+        if (!fs_le_um(le, arm9, s + i, b + i * 512)) return false;
     return true;
 }
 
 static bool fs_le_setores(sec_t s, sec_t n, void *buffer)
 {
-    uint8_t *b = (uint8_t *)buffer;
-    if (n == 0) return true;
-    if (((uintptr_t)b & 31) == 0) {                /* linhas so dele */
-        if (!fs_le_orig(s, n, b)) return false;
-        DC_InvalidateRange(b, n * 512);
-        return true;
-    }
-    if (n > 2) {
-        if (!fs_le_orig(s + 1, n - 2, b + 512)) return false;
-        return fs_le_um(s, b) && fs_le_um(s + n - 1, b + (n - 1) * 512);
-    }
-    for (sec_t i = 0; i < n; i++)
-        if (!fs_le_um(s + i, b + i * 512)) return false;
-    return true;
+    return fs_le_comum(fs_le_orig, 0, s, n, buffer);
+}
+
+static bool fs_le_setores9(sec_t s, sec_t n, void *buffer)
+{
+    return fs_le_comum(fs_le_orig9, 1, s, n, buffer);
 }
 
 static void fs_protege(void)
 {
-    if (fs_le_orig) return;
-    fs_le_orig = __io_dldi_arm7_interface.readSectors;
-    if (fs_le_orig) __io_dldi_arm7_interface.readSectors = fs_le_setores;
+    if (!fs_le_orig) {
+        fs_le_orig = __io_dldi_arm7_interface.readSectors;
+        if (fs_le_orig) __io_dldi_arm7_interface.readSectors = fs_le_setores;
+    }
+    if (!fs_le_orig9 && io_dldi_data) {
+        DISC_INTERFACE *io9 = (DISC_INTERFACE *)&io_dldi_data->ioInterface;
+        fs_le_orig9 = io9->readSectors;
+        if (fs_le_orig9) io9->readSectors = fs_le_setores9;
+    }
 }
 
 static int chip_tem(void);

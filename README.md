@@ -68,9 +68,15 @@ The setup is a Python program, and `NGO_DS_setup.exe` is the official Python lau
 the Python icon. Everything else it runs (the compiler, ffmpeg, the setup scripts) is in the same
 folder, in plain sight. Here is the current version on VirusTotal:
 
-<p align="center"><a href="https://www.virustotal.com/gui/file/1033dc4d703fe7b8fa60f94992565c51f0726f741a3d7c8ab142e323c9870bdc"><img src="docs/virustotal.png" width="720" alt="VirusTotal: 0 of 48"></a></p>
+<p align="center"><a href="https://www.virustotal.com/gui/file/50cda5a0e94d96ea7f5a42155302a6fa089c5481f90f77228dc181f7fed7116f"><img src="docs/virustotal.png" width="720" alt="VirusTotal: NGO_DS_setup.zip, 0 of 51"></a></p>
 
-SHA-256 of `NGO_DS_setup.zip`: `1033dc4d703fe7b8fa60f94992565c51f0726f741a3d7c8ab142e323c9870bdc`
+SHA-256 of `NGO_DS_setup.zip`: `50cda5a0e94d96ea7f5a42155302a6fa089c5481f90f77228dc181f7fed7116f`
+
+The small update package used by "Check for updates":
+
+<p align="center"><a href="https://www.virustotal.com/gui/file/8866d24ce51a69166ae7134215f87eba3acd691534870f3ff6ab30b5b03f45b8"><img src="docs/virustotal_update.png" width="720" alt="VirusTotal: NGO_DS_update.zip, 0 of 66"></a></p>
+
+SHA-256 of `NGO_DS_update.zip`: `8866d24ce51a69166ae7134215f87eba3acd691534870f3ff6ab30b5b03f45b8`
 
 ## Credits
 
