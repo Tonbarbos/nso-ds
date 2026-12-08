@@ -38,12 +38,27 @@ The music video has subtitles too, and you pick them in the setup.
 
 ## How to play
 
-You need NEEDY STREAMER OVERLOAD on Steam (Windows). This repository has **nothing** from the
+You need NEEDY STREAMER OVERLOAD on Steam. This repository has **nothing** from the
 game: the setup reads your copy and builds the ROM on your computer.
+
+**Windows**
 
 1. Download `NGO_DS_setup.zip` from [Releases](../../releases) and extract it.
 2. Open `NGO_DS_setup.exe` inside the folder. It finds the game folder by itself (or you point to it), and takes about 5 to 10 minutes.
 3. Copy `NGO_DS.nds` to wherever you play.
+
+**Linux** (the game installed through Steam/Proton; no Wine needed)
+
+1. Download `NGO_DS_setup_linux.tar.gz` from [Releases](../../releases) and extract it anywhere
+   you can write to (it needs about 2 GB free while it works).
+2. Run `NGO_DS_setup.sh`: double-click it and choose "Run", or from a terminal: `./NGO_DS_setup.sh`.
+   It finds the game in the usual Steam folders, Flatpak included.
+3. Copy `NGO_DS.nds` to wherever you play.
+
+No window on Linux? The errors go to `setup_erro.txt`, in the setup folder. It also runs without
+a window: `./NGO_DS_setup.sh --texto --jogo "<game folder>" --saida "<where to save the ROM>"`.
+
+"Check for updates" works in both, with the same small update package.
 
 <p align="center"><img src="docs/setup.png" width="560" alt="The setup window"></p>
 
@@ -68,15 +83,21 @@ The setup is a Python program, and `NGO_DS_setup.exe` is the official Python lau
 the Python icon. Everything else it runs (the compiler, ffmpeg, the setup scripts) is in the same
 folder, in plain sight. Here is the current version on VirusTotal:
 
-<p align="center"><a href="https://www.virustotal.com/gui/file/50cda5a0e94d96ea7f5a42155302a6fa089c5481f90f77228dc181f7fed7116f"><img src="docs/virustotal.png" width="720" alt="VirusTotal: NGO_DS_setup.zip, 0 of 51"></a></p>
+<p align="center"><a href="https://www.virustotal.com/gui/file/c435cdd9370ed588091c6e5b74f46b33ddadae9529e64a9f2ed7a3c8c6458048"><img src="docs/virustotal.png" width="720" alt="VirusTotal: NGO_DS_setup.zip, 0 of 54"></a></p>
 
-SHA-256 of `NGO_DS_setup.zip`: `50cda5a0e94d96ea7f5a42155302a6fa089c5481f90f77228dc181f7fed7116f`
+SHA-256 of `NGO_DS_setup.zip`: `c435cdd9370ed588091c6e5b74f46b33ddadae9529e64a9f2ed7a3c8c6458048`
 
 The small update package used by "Check for updates":
 
-<p align="center"><a href="https://www.virustotal.com/gui/file/8866d24ce51a69166ae7134215f87eba3acd691534870f3ff6ab30b5b03f45b8"><img src="docs/virustotal_update.png" width="720" alt="VirusTotal: NGO_DS_update.zip, 0 of 66"></a></p>
+<p align="center"><a href="https://www.virustotal.com/gui/file/3b2afdb505904ebbd3ad287428461eaafad38dc076b8510d6e2eddc1c7f1c635"><img src="docs/virustotal_update.png" width="720" alt="VirusTotal: NGO_DS_update.zip, 0 of 66"></a></p>
 
-SHA-256 of `NGO_DS_update.zip`: `8866d24ce51a69166ae7134215f87eba3acd691534870f3ff6ab30b5b03f45b8`
+SHA-256 of `NGO_DS_update.zip`: `3b2afdb505904ebbd3ad287428461eaafad38dc076b8510d6e2eddc1c7f1c635`
+
+The Linux setup:
+
+<p align="center"><a href="https://www.virustotal.com/gui/file/3db097dfa985f5a0b8975d84bdc9b83b050f0e47dda02bbb9228905b14cf500f"><img src="docs/virustotal_linux.png" width="720" alt="VirusTotal: NGO_DS_setup_linux.tar.gz, 0 of 56"></a></p>
+
+SHA-256 of `NGO_DS_setup_linux.tar.gz`: `3db097dfa985f5a0b8975d84bdc9b83b050f0e47dda02bbb9228905b14cf500f`
 
 ## Credits
 

@@ -156,6 +156,12 @@ LDFLAGS		+= $(WL_TSCRIPTS) $(ARCH) $(LIBDIRSFLAGS) -Wl,-Map,$(MAP) $(DEFINES) \
 
 ifeq ($(LENTA),1)   # TESTE: leitura do cartao lenta como no flashcart (source/lenta.c)
 CFLAGS		+= -DLEITURA_LENTA
+ifdef LAT
+CFLAGS		+= -DLENTA_LAT=$(LAT)
+endif
+ifdef KBS
+CFLAGS		+= -DLENTA_KBS=$(KBS)
+endif
 LDFLAGS		+= -Wl,--wrap=fread -Wl,--wrap=fseek
 endif
 

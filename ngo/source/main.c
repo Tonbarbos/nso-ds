@@ -1269,6 +1269,7 @@ static const char *live_say = 0;
 static int bg_front, bg_back;
 static int bank_f = 0, bank_t = 0;
 static const uint16_t *pend_pal;
+static int mt_feito;   /* a webcam do mt_buf foi a tela neste vblank */
 /* Troca de pose: as cores novas iam para a tela na hora, e o quadro novo so
    no anim_apply seguinte - alguns quadros da pose velha com as cores da nova
    (ela comecando a digitar no JINE, saindo do quarto). Agora a paleta fica
@@ -2520,6 +2521,14 @@ static int pode_stream(void);
 static int pill_trava(void);
 static void pxb(uint8_t *base, int x, int y, uint8_t c);
 static void set_top_pal(const uint16_t *art);
+#ifdef LEITURA_LENTA   /* TESTE: caixa-preta (lenta.c) */
+void cx(unsigned tag, unsigned vbl, unsigned a, unsigned b);
+static unsigned cx_pal(void) { unsigned s = 0; for (int i = 0; i < 256; i++) s = s * 31 + BG_PALETTE[i]; return s; }
+static unsigned cx_img(void) { unsigned s = 0; const uint32_t *g = (const uint32_t *)((uint8_t *)BG_GFX + 40 * 256 + 96); for (int i = 0; i < 16; i++) s = s * 31 + g[i]; return s; }
+#define CX(t) cx((t), vbl_count, cx_pal(), cx_img())
+#else
+#define CX(t)
+#endif
 static void sl_cortina(int g);
 static int sl_hit(int tx, int ty);
 static void sl_icone(int i, int x, int y);
@@ -11643,6 +11652,7 @@ static void anim_apply(int key)
         mt_pal = pal_top;
         mt_pend = 1;
         pose_pal_pend = 0;
+        CX(0x41504400 + anim_i);   /* APD: pose adiada no mt_buf */
         return;
     }
     const anim_t *a = &ame_anims[anim_i];
@@ -11713,6 +11723,7 @@ static void anim_apply(int key)
     // o quarto mudou com a webcam na tela: as cores novas das pecas
     if (qt_pal_pend) { qt_pal(pal_top); qt_pal_pend = 0; pose_pal_pend = 1; }
     if (pose_pal_pend && state != ST_TIMELINE) { dmaCopy(kk(pal_top), BG_PALETTE, 256 * 2); pose_pal_pend = 0; }
+    CX(0x41505200 + anim_i);   /* APR: pose direto na VRAM */
     // O sangue e repintado AQUI porque o anim_apply acabou de escrever o quadro
     // inteiro por cima: pintar uma vez so o apagaria no proximo piscar dela.
     if (io_sangue) io_parede(main_gfx);
@@ -11951,6 +11962,7 @@ static void set_top_pal(const uint16_t *art)
     if (pose_adia) { pose_pal_pend = 1; return; }
     pose_pal_pend = 0;
     dmaCopy(kk(pal_top), BG_PALETTE, 256 * 2);
+    CX(0x5354500 + anim_i);   /* STP: paleta na hora */
 }
 
 /* INTERNET OVERDOSE: troca a pose da webcam com a imagem e a paleta no mesmo
@@ -30181,6 +30193,7 @@ static void jan_abre_de(const uint8_t *bsrc, const uint16_t *bpal,
     dmaCopy(jn_buf2, sub_gfx, 256 * 192);
     dmaCopy(jan_pd, BG_PALETTE_SUB, 256 * 2);
     // a de cima: a janela pos alguma coisa la (outras cores)?
+    CX(tsrc ? 0x4a415401 : 0x4a415400);   /* JAT: janela abrindo */
     jan_tem_topo = 0;
     if (!jn_duplo) {
         if (tsrc) {
@@ -30977,6 +30990,10 @@ int main(void)
         static unsigned pf_ini; if (pf_ini) pf_ocu += pf_agora() - pf_ini;
 #endif
         swiWaitForVBlank();
+#ifdef LEITURA_LENTA
+        { static unsigned up, ui; unsigned p = cx_pal(), i = cx_img();
+          if (p != up || i != ui) { cx(0x46000000 | state, vbl_count, p, i); up = p; ui = i; } }
+#endif
 #if PERF_SONDA || PERF_TXT
         pf_ini = pf_agora();
 #endif
@@ -31008,7 +31025,7 @@ int main(void)
                 else if (jn_pend && !jn_duplo && !jn_topo) { bs = jn_buf; bp = kk(pal_jn); jn_pend = 0; jn_na_tela = 1; }
                 else if (mp_pend) { bs = mp_buf; bp = mp_pal ? kk(mp_pal) : bpal; mp_pend = 0; mp_pal = 0; }
                 else if (tw_pend) { bs = tw_buf; bp = kk(pal_tw); tw_pend = 0; }
-                if (mt_pend) { ts = mt_buf; tp2 = mt_pal ? kk(mt_pal) : jan_ptw; mt_pend = 0; mt_pal = 0; }
+                if (mt_pend) { ts = mt_buf; tp2 = mt_pal ? kk(mt_pal) : jan_ptw; mt_pend = 0; mt_pal = 0; mt_feito = 1; }
                 else if (tw_top_pend) { ts = tw_top; tp2 = kk(pal_tw_top); tw_top_pend = 0; }
                 jan_abre_de(bs, bp, ts, tp2);
             }
@@ -31063,6 +31080,8 @@ int main(void)
             dmaCopy(mt_buf, main_gfx, 256 * 192);
             if (mt_pal) { dmaCopy(kk(mt_pal), BG_PALETTE, 256 * 2); mt_pal = 0; }
             mt_pend = 0;
+            mt_feito = 1;
+            CX(0x4d540000);   /* MT: mt_buf no vblank */
         }
         if (bk_pal_pend) {                // a transformacao com efeito
             dmaCopy(kk(pal_bk), BG_PALETTE, 256 * 2);
@@ -31112,6 +31131,14 @@ int main(void)
             // revezavam - a tela piscava forte.
             pend = 0;
         }
+        // Um quadro do clipe que ficou na fila (pend) e a webcam nova (mt_buf)
+        // no mesmo vblank: o clipe ja acabou e o quadro dele e velho. Num
+        // flashcart lento o ultimo quadro do Jogar Videogame chegava depois do
+        // Tweeter abrir e cobria a Ame no celular sem a paleta dele - a pose
+        // velha com as cores da nova, o cabelo vermelho (2026-12-08). Na live
+        // e na transformacao o quadro do clipe e o que vale.
+        if (pend && mt_feito && state != ST_LIVE && state != ST_BANK) pend = 0;
+        mt_feito = 0;
         if (pend) {                       // cabe no vblank: ~0,8 ms de DMA
             // Na live do Ideon quem vai e o mt_buf: a arte encolhida no meio
             // e o espaco em volta.
@@ -31170,6 +31197,23 @@ int main(void)
             }
         }
         bt_quadro();
+#ifdef LEITURA_LENTA
+        {   /* TESTE (make LENTA=1): leituras do cartao por segundo, KB/s e % do
+               segundo parado esperando o cartao (lenta.c) */
+            extern volatile unsigned lenta_n, lenta_b, lenta_us;
+            static unsigned seg0, ln, lk, lp, pior;
+            if (vbl_count - seg0 >= 60) { seg0 = vbl_count; ln = lenta_n; lk = lenta_b / 1024;
+                lp = lenta_us / 10000; if (lp > pior) pior = lp; lenta_n = lenta_b = lenta_us = 0; }
+            char q[32], vb[12]; int n = 0;
+            q[n++] = 'L'; utoa_r(ln, vb); for (int i = 0; vb[i]; i++) q[n++] = vb[i];
+            q[n++] = ' '; q[n++] = 'K'; utoa_r(lk, vb); for (int i = 0; vb[i]; i++) q[n++] = vb[i];
+            q[n++] = ' '; q[n++] = 'P'; utoa_r(lp, vb); for (int i = 0; vb[i]; i++) q[n++] = vb[i];
+            q[n++] = '/'; utoa_r(pior, vb); for (int i = 0; vb[i]; i++) q[n++] = vb[i]; q[n] = 0;
+            int x0 = 256 - 6 - n * FONT_W; if (x0 < 0) x0 = 0;
+            fill_b(sub_gfx, x0, 182, 6 + n * FONT_W, 10, lp >= 30 ? C_SEL : C_TEXT);
+            text_b(sub_gfx, x0 + 2, 183, q, C_PANELBG);
+        }
+#endif
 #if PERF_SONDA
         {
             static unsigned v_ant = 0, seg0 = 0;
@@ -35481,6 +35525,7 @@ int main(void)
                     dmaCopy(jan_pt, BG_PALETTE, 256 * 2);
                 }
                 jan_abre_pend = 1;
+                CX(0x41425200);   /* ABR: pedido de janela */
             }
         }
     }

@@ -399,28 +399,43 @@ ITCM_CODE ARM_CODE static void adp_bloco(const uint8_t *b, int n, int16_t *out, 
 // Enche o anel, um bloco (ou um par L/R) por vez, voltando ao inicio do arquivo
 // quando ele acaba (a faixa e um loop). Roda no laco principal, nunca dentro
 // da interrupcao.
-static uint8_t adp_io[2 * (4 + 2048 / 2)] __attribute__((aligned(4)));
+// Os blocos vem do cartao em lotes de ~4 KB (8 blocos mono, 4 estereo): um
+// bloco por leitura eram 31 leituras por segundo, e num flashcart lento cada
+// leitura custa a espera do cartao (2026-12-08). adp_lp/adp_ln: o que falta
+// usar do lote.
+#define ADP_LOTE (4 * 2 * (4 + 1024 / 2))
+static uint8_t adp_io[ADP_LOTE > 2 * (4 + 2048 / 2) ? ADP_LOTE : 2 * (4 + 2048 / 2)] __attribute__((aligned(4)));
+static unsigned adp_lp, adp_ln;
 static int16_t adp_pcm[2 * 2048] __attribute__((aligned(4)));
 static void bgm_feed(void)
 {
     if (!bgm_fh) return;
     int tb = 4 + adp_b / 2;                  /* bytes de um bloco */
     unsigned porvez = (unsigned)(adp_b * bgm_ch);
+    size_t quer = (size_t)tb * (size_t)bgm_ch;  /* um bloco (os dois canais) */
     while (RING_N - (ring_w - ring_r) >= porvez) {
-        if (adp_resta <= 0) {                // fim da faixa: volta ao inicio
-            if (fseek(bgm_fh, ADP_CAB, SEEK_SET) != 0) return;
-            adp_resta = adp_n;
+        if (adp_lp >= adp_ln) {              // o lote acabou: o proximo
+            if (adp_resta <= 0) {            // fim da faixa: volta ao inicio
+                if (fseek(bgm_fh, ADP_CAB, SEEK_SET) != 0) return;
+                adp_resta = adp_n;
+            }
+            long blocos = (adp_resta + adp_b - 1) / adp_b;   /* ate o fim da faixa */
+            long cabe = (long)(sizeof adp_io / quer);
+            if (blocos > cabe) blocos = cabe;
+            size_t pede = quer * (size_t)blocos;
+            size_t got = fread(adp_io, 1, pede, bgm_fh);
+            if (got != pede) {               // erro do cartao (DS Pico): tenta no
+                clearerr(bgm_fh); fs_repetidas++;  // proximo quadro, do mesmo lote
+                fseek(bgm_fh, -(long)got, SEEK_CUR);
+                return;
+            }
+            adp_lp = 0; adp_ln = (unsigned)pede;
         }
-        size_t quer = (size_t)tb * (size_t)bgm_ch;
-        size_t got = fread(adp_io, 1, quer, bgm_fh);
-        if (got != quer) {                   // erro do cartao (DS Pico): tenta no
-            clearerr(bgm_fh); fs_repetidas++;  // proximo quadro, do mesmo bloco
-            fseek(bgm_fh, -(long)got, SEEK_CUR);
-            return;
-        }
+        const uint8_t *bl = adp_io + adp_lp;
+        adp_lp += (unsigned)quer;
         int n = adp_resta < adp_b ? (int)adp_resta : adp_b;
         for (int c = 0; c < bgm_ch; c++)
-            adp_bloco(adp_io + c * tb, n, adp_pcm + c, bgm_ch);
+            adp_bloco(bl + c * tb, n, adp_pcm + c, bgm_ch);
         adp_resta -= n;
         unsigned tot = (unsigned)(n * bgm_ch);
         for (unsigned k = 0; k < tot;) {     // para o anel, dando a volta nele
@@ -528,6 +543,7 @@ void bgm_start(const char *file)
         fclose(bgm_fh); bgm_fh = NULL; return;
     }
     adp_resta = adp_n;
+    adp_lp = adp_ln = 0;        /* o lote da faixa anterior nao vale */
 
     ring_r = ring_w = 0;
     bgm_feed();                 // abre com o anel cheio, sem engasgo inicial
