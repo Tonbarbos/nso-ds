@@ -203,6 +203,9 @@ endif
 ifeq ($(TWEETS),1)   # TESTE: todos os posts do jogo no Tweeter (main.c, TWEETS_TODOS)
 CFLAGS		+= -DTWEETS_TODOS=1
 endif
+ifeq ($(NVL),1)   # TESTE: L/R trocam o nivel da live no Data8 de teste (main.c, NIVEL_DATA8)
+CFLAGS		+= -DNIVEL_DATA8=1
+endif
 ifeq ($(TODAS),1)   # TESTE: o Free play com todas as lives liberadas (main.c, LIVES_TODAS)
 CFLAGS		+= -DLIVES_TODAS=1
 endif

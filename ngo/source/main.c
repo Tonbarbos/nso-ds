@@ -133,7 +133,9 @@ static void jn_foto_fala(int r);  /* a fala da linha r tem foto? (JineCell2D) */
    aluguel, L/R do nivel da ficha, o toque no campo do teclado do JINE).
    0 no lancamento. */
 #define TECLAS_DEBUG 0
+#ifndef NIVEL_DATA8
 #define NIVEL_DATA8 0    /* TESTE: no Data8 de teste, L/R na escolha da live trocam o nivel da ficha; 0 na entrega */
+#endif
 #define SONDA_TELA 0     /* TESTE: "SND OK / HEAP" na tela de saves (a memoria livre); 0 na entrega */
 static int ad_on, ad_fim, ad_pend;  /* o Save 0 (bloco ad_, depois do ns_) */
 static void ad_comeca(void);

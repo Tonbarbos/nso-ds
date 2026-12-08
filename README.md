@@ -68,9 +68,9 @@ The setup is a Python program, and `NGO_DS_setup.exe` is the official Python lau
 the Python icon. Everything else it runs (the compiler, ffmpeg, the setup scripts) is in the same
 folder, in plain sight. Here is the current version on VirusTotal:
 
-<p align="center"><a href="https://www.virustotal.com/gui/file/739b5df16f0f35a113c94bd3b4bdd332619ea03c444ce336a40f57f266cd40c3"><img src="docs/virustotal.png" width="720" alt="VirusTotal: 0 of 57"></a></p>
+<p align="center"><a href="https://www.virustotal.com/gui/file/1033dc4d703fe7b8fa60f94992565c51f0726f741a3d7c8ab142e323c9870bdc"><img src="docs/virustotal.png" width="720" alt="VirusTotal: 0 of 48"></a></p>
 
-SHA-256 of `NGO_DS_setup.zip`: `739b5df16f0f35a113c94bd3b4bdd332619ea03c444ce336a40f57f266cd40c3`
+SHA-256 of `NGO_DS_setup.zip`: `1033dc4d703fe7b8fa60f94992565c51f0726f741a3d7c8ab142e323c9870bdc`
 
 ## Credits
 
