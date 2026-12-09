@@ -34,12 +34,62 @@ extern DISC_INTERFACE __io_dldi_arm7_interface;
  * depois da leitura o ARM9 faz DC_FlushRange, que grava o sujo e descarta o resto. */
 static FN_MEDIUM_READSECTORS fs_le_orig, fs_le_orig9;
 static uint8_t fs_ponte[512] __attribute__((aligned(32)));
+/* 3DS/DSi pelo TWiLight (nds-bootstrap, driver "DSID"): relatos de webcam com
+ * defeito e jogo sem som mesmo depois da correcao do cache (2026-12-09). Nao
+ * temos o aparelho: aqui cada leitura desse driver e lida de novo e conferida;
+ * se as duas diferem, le ate duas seguidas baterem. O cartao SD do 3DS e
+ * rapido, o custo e pequeno. Os outros drivers so repetem a leitura que falha. */
+static int fs_confere;
+unsigned fs_diverge;
+static uint8_t fs_ver[4 * 512] __attribute__((aligned(32)));
+/* A pilha mora na DTCM (0x02FF4000), que o nds-bootstrap toma por RAM comum:
+ * o ARM7 dele gravaria na RAM escondida atras dela. Vai pela ponte. */
+extern char __dtcm_start[], __dtcm_top[];
+static int fs_na_dtcm(const void *b, sec_t n)
+{
+    uintptr_t a = (uintptr_t)b, z = a + n * 512;
+    return z > (uintptr_t)__dtcm_start && a < (uintptr_t)__dtcm_top;
+}
+
+static bool fs_le_bruto(FN_MEDIUM_READSECTORS le, int arm9, sec_t s, sec_t n, uint8_t *d)
+{
+    for (int t = 0; t < 4; t++) {
+        if (le(s, n, d)) {
+            if (arm9) DC_FlushRange(d, n * 512);
+            else DC_InvalidateRange(d, n * 512);
+#ifdef CONFERE_TESTE   /* TESTE: 1 leitura em 5 vem com 64 bytes estragados */
+            static unsigned ct;
+            if (++ct % 5 == 0) { for (int i = 0; i < 64; i++) d[i] ^= 0x5A; DC_FlushRange(d, 64); }
+#endif
+            return true;
+        }
+        fs_repetidas++;
+    }
+    return false;
+}
+
+/* d: memoria so do pedido (alinhada, linhas inteiras) */
+static bool fs_le_certo(FN_MEDIUM_READSECTORS le, int arm9, sec_t s, sec_t n, uint8_t *d)
+{
+    if (!fs_le_bruto(le, arm9, s, n, d)) return false;
+    if (!arm9 || !fs_confere) return true;
+    for (sec_t i = 0; i < n; i += 4) {
+        sec_t k = n - i < 4 ? n - i : 4;
+        uint8_t *p = d + i * 512;
+        for (int r = 0; r < 4; r++) {
+            if (!fs_le_bruto(le, arm9, s + i, k, fs_ver)) return false;
+            if (memcmp(p, fs_ver, k * 512) == 0) break;
+            fs_diverge++;
+            memcpy(p, fs_ver, k * 512);
+            DC_FlushRange(p, k * 512);
+        }
+    }
+    return true;
+}
 
 static bool fs_le_um(FN_MEDIUM_READSECTORS le, int arm9, sec_t s, uint8_t *d)
 {
-    if (!le(s, 1, fs_ponte)) return false;
-    if (arm9) DC_FlushRange(fs_ponte, sizeof fs_ponte);
-    else DC_InvalidateRange(fs_ponte, sizeof fs_ponte);
+    if (!fs_le_certo(le, arm9, s, 1, fs_ponte)) return false;
     memcpy(d, fs_ponte, 512);
     return true;
 }
@@ -48,15 +98,15 @@ static bool fs_le_comum(FN_MEDIUM_READSECTORS le, int arm9, sec_t s, sec_t n, vo
 {
     uint8_t *b = (uint8_t *)buffer;
     if (n == 0) return true;
-    if (((uintptr_t)b & 31) == 0) {                /* linhas so dele */
-        if (!le(s, n, b)) return false;
-        if (arm9) DC_FlushRange(b, n * 512);
-        else DC_InvalidateRange(b, n * 512);
+    if (arm9 && fs_na_dtcm(b, n)) {
+        for (sec_t i = 0; i < n; i++)
+            if (!fs_le_um(le, arm9, s + i, b + i * 512)) return false;
         return true;
     }
+    if (((uintptr_t)b & 31) == 0)                  /* linhas so dele */
+        return fs_le_certo(le, arm9, s, n, b);
     if (n > 2) {
-        if (!le(s + 1, n - 2, b + 512)) return false;
-        if (arm9) DC_FlushRange(b + 512, (n - 2) * 512);
+        if (!fs_le_certo(le, arm9, s + 1, n - 2, b + 512)) return false;
         return fs_le_um(le, arm9, s, b) && fs_le_um(le, arm9, s + n - 1, b + (n - 1) * 512);
     }
     for (sec_t i = 0; i < n; i++)
@@ -84,6 +134,10 @@ static void fs_protege(void)
         DISC_INTERFACE *io9 = (DISC_INTERFACE *)&io_dldi_data->ioInterface;
         fs_le_orig9 = io9->readSectors;
         if (fs_le_orig9) io9->readSectors = fs_le_setores9;
+        fs_confere = io9->ioType == ('D' | 'S' << 8 | 'I' << 16 | 'D' << 24);
+#if CONFERE_TESTE == 1
+        fs_confere = 1;
+#endif
     }
 }
 
@@ -118,6 +172,9 @@ int fs_mount(void)
             printf("%d %06lx: %02x%02x%02x%02x %c%c%c%c id %08lx\n", t, (unsigned long)fl[t], q[0], q[1], q[2], q[3], q[0], q[1], q[2], q[3], (unsigned long)cardReadID(fl[t]));
         }
         for (;;) swiWaitForVBlank(); }
+#endif
+#ifdef NITRO_SD_DSI   /* TESTE (make SDDSI=1): no modo DSi le a ROM do cartao SD, como o TWiLight (argv) */
+    if (!fs_ok && isDSiMode() && nitroFSInit("sd:/ngo.nds")) fs_ok = 1;
 #endif
     if (!fs_ok && nitroFSInit(NULL)) fs_ok = 1;
     return fs_ok;

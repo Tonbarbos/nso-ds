@@ -478,24 +478,33 @@ void audio_init(void)
     // 8 bits ocupava 1,28 MB dos ~1,53 MB de heap e o japones nao cabia (o
     // remedio sem animacao e o Data abort no DS Lite). O ADPCM e metade disso
     // e o hardware de som toca direto. O maxmod so recebe um banco vazio.
-    FILE *f = fopen("sfx.dat", "rb");
-    if (!f) return;
-    long n = fs_tam(f);
-    snd_bytes = n;                 /* para o diagnostico na tela */
-    void *buf = n > 8 ? malloc((size_t)n) : NULL;
-    if (!buf) { fclose(f); return; }
-    // Um soundbank lido pela metade (DS Pico) tem ponteiros de lixo para o
-    // maxmod: melhor ficar sem som que cair.
-    if (n <= 0 || !fs_le(f, 0, buf, (size_t)n)) { free(buf); fclose(f); return; }
-    // O ARM7 toca direto desta RAM: o fim do que foi lido nao pode ficar so
-    // no cache do ARM9 (ver tools/patch_dma_cache.py).
-    DC_FlushAll();
-    fclose(f);
-
-    const uint8_t *d = (const uint8_t *)buf;
-    uint32_t cnt = d[4] | (d[5] << 8) | (d[6] << 16) | ((uint32_t)d[7] << 24);
-    if (d[0] != 'S' || d[1] != 'F' || d[2] != 'X' || d[3] != 'A' || cnt != SFX_N ||
-        8 + 12 * cnt > (uint32_t)n) { free(buf); return; }   /* sfx.dat de outra versao */
+    // Ate 3 tentativas: uma leitura ruim aqui deixava o jogo inteiro sem som
+    // (relato do 3DS, 2026-12-09).
+    long n = 0;
+    void *buf = NULL;
+    const uint8_t *d = NULL;
+    uint32_t cnt = 0;
+    for (int tenta = 0; tenta < 3 && !d; tenta++) {
+        FILE *f = fopen("sfx.dat", "rb");
+        if (!f) continue;
+        n = fs_tam(f);
+        snd_bytes = n;                 /* para o diagnostico na tela */
+        if (!buf) buf = n > 8 ? malloc((size_t)n) : NULL;
+        if (!buf) { fclose(f); return; }
+        // Um soundbank lido pela metade (DS Pico) tem ponteiros de lixo para o
+        // maxmod: melhor ficar sem som que cair.
+        int lido = n > 0 && fs_le(f, 0, buf, (size_t)n);
+        // O ARM7 toca direto desta RAM: o fim do que foi lido nao pode ficar so
+        // no cache do ARM9 (ver tools/patch_dma_cache.py).
+        DC_FlushAll();
+        fclose(f);
+        if (!lido) continue;
+        const uint8_t *e = (const uint8_t *)buf;
+        cnt = e[4] | (e[5] << 8) | (e[6] << 16) | ((uint32_t)e[7] << 24);
+        if (e[0] == 'S' && e[1] == 'F' && e[2] == 'X' && e[3] == 'A' && cnt == SFX_N &&
+            8 + 12 * cnt <= (uint32_t)n) d = e;
+    }
+    if (!d) { free(buf); return; }   /* sfx.dat de outra versao, ou o cartao falhou */
     for (uint32_t i = 0; i < cnt; i++) {
         const uint32_t *e = (const uint32_t *)(d + 8 + 12 * i);
         if (e[0] + e[1] * 4 > (uint32_t)n) { free(buf); return; }
@@ -524,17 +533,21 @@ void bgm_start(const char *file)
     if (playing) { mmStreamClose(); playing = 0; }   // troca de faixa
     if (bgm_fh) { fclose(bgm_fh); bgm_fh = NULL; }
 
-    bgm_fh = fopen(file, "rb");
-    if (!bgm_fh) return;
-    fseek(bgm_fh, 0, SEEK_END);
-    bgm_len = ftell(bgm_fh);
-    fseek(bgm_fh, 0, SEEK_SET);
-    // o cabecalho ADPB (tools/mkaudio.py)
+    // o cabecalho ADPB (tools/mkaudio.py); ate 3 tentativas: uma leitura ruim
+    // aqui deixava a faixa inteira muda (relato do 3DS, 2026-12-09)
     uint8_t h[ADP_CAB];
-    if (bgm_len <= ADP_CAB || fread(h, 1, ADP_CAB, bgm_fh) != ADP_CAB ||
-        h[0] != 'A' || h[1] != 'D' || h[2] != 'P' || h[3] != 'B') {
-        fclose(bgm_fh); bgm_fh = NULL; return;
+    for (int tenta = 0; tenta < 3 && !bgm_fh; tenta++) {
+        bgm_fh = fopen(file, "rb");
+        if (!bgm_fh) continue;
+        fseek(bgm_fh, 0, SEEK_END);
+        bgm_len = ftell(bgm_fh);
+        fseek(bgm_fh, 0, SEEK_SET);
+        if (bgm_len <= ADP_CAB || fread(h, 1, ADP_CAB, bgm_fh) != ADP_CAB ||
+            h[0] != 'A' || h[1] != 'D' || h[2] != 'P' || h[3] != 'B') {
+            fclose(bgm_fh); bgm_fh = NULL;
+        }
     }
+    if (!bgm_fh) return;
     bgm_rate = (int)(h[4] | (h[5] << 8) | (h[6] << 16) | ((unsigned)h[7] << 24));
     bgm_ch = h[8] == 2 ? 2 : 1;
     adp_b = h[10] | (h[11] << 8);

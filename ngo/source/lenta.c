@@ -18,6 +18,7 @@ int __real_fseek(FILE *f, long o, int w);
 /* a sonda (canto da tela de baixo): leituras, bytes e microssegundos de
  * espera; o main.c le e zera uma vez por segundo */
 volatile unsigned lenta_n, lenta_b, lenta_us;
+volatile unsigned lenta_tot;   /* us de espera desde o boot (nunca zera): a media da transformacao */
 static void espera_us(unsigned us)
 {
     /* conta linhas de varredura (63,5 us cada): nao depende da velocidade
@@ -32,14 +33,14 @@ size_t __wrap_fread(void *p, size_t t, size_t n, FILE *f)
 {
     unsigned b = (unsigned)(t * n);
     unsigned us = LENTA_LAT + (LENTA_KBS ? (unsigned)((unsigned long long)b * 1000000u / (LENTA_KBS * 1024u)) : 0);
-    lenta_n++; lenta_b += b; lenta_us += us;
+    lenta_n++; lenta_b += b; lenta_us += us; lenta_tot += us;
     if (us) espera_us(us);
     return __real_fread(p, t, n, f);
 }
 int __wrap_fseek(FILE *f, long o, int w)
 {
     unsigned us = LENTA_LAT / 3;
-    lenta_us += us;
+    lenta_us += us; lenta_tot += us;
     if (us) espera_us(us);
     return __real_fseek(f, o, w);
 }

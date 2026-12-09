@@ -46,7 +46,7 @@ static void qt_sincroniza(int sorteia);
 static inline int dma_na_ram(const void *p)
 {
     uintptr_t a = (uintptr_t)p;
-    return a >= 0x02000000 && a < 0x02400000;
+    return a >= 0x02000000 && a < 0x03000000;   /* 16 MB no modo DSi (era 4 MB: o DS) */
 }
 static inline void dma_limpa(const void *src, void *dst, uint32_t n)
 {
@@ -31201,14 +31201,34 @@ int main(void)
         {   /* TESTE (make LENTA=1): leituras do cartao por segundo, KB/s e % do
                segundo parado esperando o cartao (lenta.c) */
             extern volatile unsigned lenta_n, lenta_b, lenta_us;
-            static unsigned seg0, ln, lk, lp, pior;
+            extern unsigned fs_heap_kb(void);
+            static unsigned seg0, ln, lk, lp, pior, hk;
             if (vbl_count - seg0 >= 60) { seg0 = vbl_count; ln = lenta_n; lk = lenta_b / 1024;
-                lp = lenta_us / 10000; if (lp > pior) pior = lp; lenta_n = lenta_b = lenta_us = 0; }
-            char q[32], vb[12]; int n = 0;
+                lp = lenta_us / 10000; if (lp > pior) pior = lp; lenta_n = lenta_b = lenta_us = 0;
+                hk = fs_heap_kb(); }   /* KB livres no heap (H) */
+            /* B: % de espera na transformacao INTEIRA (a ultima ou a que toca);
+               J: quadros dela pulados porque o relogio passou */
+            extern volatile unsigned lenta_tot;
+            static unsigned bk_t0, bk_v0, bk_p0, bk_pct, bk_pul, bk_dentro;
+            if (state == ST_BANK) {
+                if (!bk_dentro) { bk_dentro = 1; bk_t0 = lenta_tot; bk_v0 = vbl_count; bk_p0 = pf_pulos; }
+                unsigned dv = vbl_count - bk_v0;
+                if (dv) bk_pct = (unsigned)((unsigned long long)(lenta_tot - bk_t0) * 6 / (dv * 1000u));
+                bk_pul = pf_pulos - bk_p0;
+            } else bk_dentro = 0;
+            /* A: % de espera desde que a tela (state) mudou - a media da cena */
+            static int ce_st = -1; static unsigned ce_t0, ce_v0, ce_pct;
+            if ((int)state != ce_st) { ce_st = (int)state; ce_t0 = lenta_tot; ce_v0 = vbl_count; }
+            { unsigned dv = vbl_count - ce_v0;
+              if (dv) ce_pct = (unsigned)((unsigned long long)(lenta_tot - ce_t0) * 6 / (dv * 1000u)); }
+            char q[40], vb[12]; int n = 0;
             q[n++] = 'L'; utoa_r(ln, vb); for (int i = 0; vb[i]; i++) q[n++] = vb[i];
             q[n++] = ' '; q[n++] = 'K'; utoa_r(lk, vb); for (int i = 0; vb[i]; i++) q[n++] = vb[i];
             q[n++] = ' '; q[n++] = 'P'; utoa_r(lp, vb); for (int i = 0; vb[i]; i++) q[n++] = vb[i];
-            q[n++] = '/'; utoa_r(pior, vb); for (int i = 0; vb[i]; i++) q[n++] = vb[i]; q[n] = 0;
+            q[n++] = ' '; q[n++] = 'B'; utoa_r(bk_pct, vb); for (int i = 0; vb[i]; i++) q[n++] = vb[i];
+            q[n++] = ' '; q[n++] = 'J'; utoa_r(bk_pul, vb); for (int i = 0; vb[i]; i++) q[n++] = vb[i];
+            q[n++] = ' '; q[n++] = 'A'; utoa_r(ce_pct, vb); for (int i = 0; vb[i]; i++) q[n++] = vb[i];
+            q[n++] = ' '; q[n++] = 'H'; utoa_r(hk, vb); for (int i = 0; vb[i]; i++) q[n++] = vb[i]; q[n] = 0;
             int x0 = 256 - 6 - n * FONT_W; if (x0 < 0) x0 = 0;
             fill_b(sub_gfx, x0, 182, 6 + n * FONT_W, 10, lp >= 30 ? C_SEL : C_TEXT);
             text_b(sub_gfx, x0 + 2, 183, q, C_PANELBG);

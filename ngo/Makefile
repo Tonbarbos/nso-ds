@@ -154,6 +154,12 @@ WL_TSCRIPTS	:= -Wl,-T,specs/ds_arm9_combined.ld
 LDFLAGS		+= $(WL_TSCRIPTS) $(ARCH) $(LIBDIRSFLAGS) -Wl,-Map,$(MAP) $(DEFINES) \
 		   -Wl,--start-group $(LIBS) -Wl,--end-group -specs=$(SPECS)
 
+ifeq ($(SDDSI),1)   # TESTE: modo DSi lendo a ROM do sd:/ngo.nds (source/fs.c)
+CFLAGS		+= -DNITRO_SD_DSI
+endif
+ifdef CONF   # TESTE: CONF=1 estraga leituras e confere; CONF=2 so estraga (source/fs.c)
+CFLAGS		+= -DCONFERE_TESTE=$(CONF)
+endif
 ifeq ($(LENTA),1)   # TESTE: leitura do cartao lenta como no flashcart (source/lenta.c)
 CFLAGS		+= -DLEITURA_LENTA
 ifdef LAT
@@ -293,7 +299,10 @@ $(ROM): $(ELF)
 	# corta a ROM no fim dos dados (header 0x80, em blocos de 512): o enchimento ate a
 	# potencia de dois eram ~56 MB de zeros, e o melonDS copia a ROM inteira para o
 	# cartao SD simulado (512 MB) - duas ROMs de 256 MB lotavam o cartao
-	$(V)truncate -s $$(( ( $$(od -An -tu4 -j 128 -N 4 $@ | tr -d ' ') + 511 ) / 512 * 512 )) $@
+	# (2026-12-09) o fim e o maior entre o 0x80 e o 0x210: a parte do DSi (ARM9i/ARM7i) vem
+	# DEPOIS dos dados; cortada, o modo DSi dava tela branca
+	$(V)u=$$(od -An -tu4 -j 128 -N 4 $@ | tr -d ' '); t=$$(od -An -tu4 -j 528 -N 4 $@ | tr -d ' '); \
+	  if [ $$t -gt $$u ]; then u=$$t; fi; truncate -s $$(( ( u + 511 ) / 512 * 512 )) $@
 
 $(ELF): $(OBJS)
 	@echo "  LD      $@"

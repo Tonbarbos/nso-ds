@@ -51,6 +51,15 @@ static uint8_t *scratch_para(uint32_t need)
 // App_BankView: a variante "_B" (a KAngel de preto) mora no bankb.dat.
 static int variante = 0;
 
+/* O formato BNK2 (mkstream.py write_bnk2, 2026-12-09): cada quadro e UM bloco,
+   paleta + RLE, lido de uma vez - antes eram duas leituras por quadro, e no
+   flashcart lento cada uma custa caro so por existir. Quadro igual ao anterior
+   (1 em 4 na transformacao) aponta para o mesmo bloco: ja esta no frame_buf e
+   nao e lido de novo. O 'BANK' antigo continua abrindo. */
+static int bnk2;
+static uint32_t na_ram;    /* bloco que esta no frame_buf agora (0 = nenhum certo) */
+static uint32_t pal_blk;   /* bloco de onde veio a pal1 (BNK2) */
+
 int bank_open(void)
 {
     uint32_t hdr[4];
@@ -59,9 +68,11 @@ int bank_open(void)
     if (!fs_mount()) return 0;
     fh = fopen(variante ? "bankb.dat" : "bank.dat", "rb");
     if (!fh) return 0;
-    if (fread(hdr, 4, 4, fh) != 4 || hdr[0] != 0x4B4E4142 /* 'BANK' */) {
+    if (fread(hdr, 4, 4, fh) != 4 ||
+        (hdr[0] != 0x4B4E4142 /* 'BANK' */ && hdr[0] != 0x324B4E42 /* 'BNK2' */)) {
         fclose(fh); fh = NULL; return 0;
     }
+    bnk2 = hdr[0] == 0x324B4E42;
     n_frames = hdr[1];
     long tam = fs_tam(fh);
     if (n_frames == 0 || n_frames > 4096 || tam <= 0) { fclose(fh); fh = NULL; n_frames = 0; return 0; }
@@ -70,15 +81,19 @@ int bank_open(void)
     if (!blob_idx) { bank_close(); return 0; }
     pal_off = hdr[2];
     pal_cur = -1;
+    na_ram = 0;
+    pal_blk = 0;
     // No DS Pico a leitura pode falhar: um indice com lixo mandava ler e
     // descomprimir de qualquer lugar. Conferido inteiro, ou nao abre.
     if (!fs_le(fh, 16, blob_idx, n_frames * 8) ||
-        (uint64_t)pal_off + (uint64_t)n_frames * 512 > (uint64_t)tam) { bank_close(); return 0; }
+        (!bnk2 && (uint64_t)pal_off + (uint64_t)n_frames * 512 > (uint64_t)tam)) { bank_close(); return 0; }
 
+    /* BNK2: o bloco e a paleta (512) + o RLE, e comeca depois do indice. */
+    uint32_t pz = bnk2 ? 512 : 0, o_min = bnk2 ? 16 + n_frames * 8 : 0;
     bufsz = 0;
     for (uint32_t i = 0; i < n_frames; i++) {
         uint32_t o = blob_idx[i * 2], z = blob_idx[i * 2 + 1];
-        if (z < 4 || z > 256 * 192 + 4096 || (uint64_t)o + z > (uint64_t)tam) { bank_close(); return 0; }
+        if (o < o_min || z < pz + 4 || z > pz + 256 * 192 + 4096 || (uint64_t)o + z > (uint64_t)tam) { bank_close(); return 0; }
         if (z > bufsz) bufsz = z;
     }
     buf = scratch_para(bufsz);
@@ -136,20 +151,37 @@ static int rle_le(const uint8_t *s, uint32_t ns, uint8_t *d, uint32_t nd)
     return 1;
 }
 
+/* O RLE ja lido em b (n bytes) para o frame_buf. 1 = quadro inteiro e certo. */
+static int quadro_rle(const uint8_t *b, uint32_t n)
+{
+    uint32_t h = b[0] | (b[1] << 8) | (b[2] << 16) | ((uint32_t)b[3] << 24);
+    if ((h & 0xF0) != 0x30 || (h >> 8) == 0 || (h >> 8) > sizeof frame_buf) { fs_falhas++; return 0; }
+    if (!rle_le(b, n, frame_buf, h >> 8)) { fs_falhas++; return 0; }
+    return 1;
+}
+
 static void quadro(FILE *f, uint32_t off, uint32_t n, uint8_t *b)
 {
     if (!fs_le(f, (long)off, b, n)) return;
-    uint32_t h = b[0] | (b[1] << 8) | (b[2] << 16) | ((uint32_t)b[3] << 24);
-    if ((h & 0xF0) != 0x30 || (h >> 8) == 0 || (h >> 8) > sizeof frame_buf) { fs_falhas++; return; }
-    if (!rle_le(b, n, frame_buf, h >> 8)) fs_falhas++;
+    quadro_rle(b, n);
 }
 
 void bank_prepare(int frame)
 {
     if (!fh || frame < 0 || (uint32_t)frame >= n_frames) return;
+    uint32_t o = blob_idx[frame * 2], z = blob_idx[frame * 2 + 1];
+    /* o comeco da animacao le sempre: entre uma transformacao e outra o
+       frame_buf foi da live */
+    if (frame == 0) na_ram = 0;
+    if (bnk2 && o == na_ram) return;    /* o mesmo quadro de antes: ja esta ai */
     buf = scratch_para(bufsz);          /* a live pode te-lo trocado */
     if (!buf) return;
-    quadro(fh, blob_idx[frame * 2], blob_idx[frame * 2 + 1], buf);
+    if (!bnk2) { quadro(fh, o, z, buf); return; }
+    na_ram = 0;
+    if (!fs_le(fh, (long)o, buf, z)) return;     /* fica o quadro anterior */
+    memcpy(pal1, buf, 512);
+    pal_blk = o;
+    if (quadro_rle(buf + 512, z - 512)) na_ram = o;
 }
 
 const uint8_t *frame_ram(void) { return frame_buf; }
@@ -157,6 +189,14 @@ const uint8_t *frame_ram(void) { return frame_buf; }
 const uint16_t *bank_pal(int frame)
 {
     if (!fh || frame < 0 || (uint32_t)frame >= n_frames) return 0;
+    if (bnk2) {                         /* a paleta vem no comeco do bloco */
+        uint32_t o = blob_idx[frame * 2];
+        if (o != pal_blk) {
+            if (!fs_le(fh, (long)o, pal1, 512)) { pal_blk = 0; return 0; }
+            pal_blk = o;
+        }
+        return pal1;
+    }
     if (frame != pal_cur) {
         if (!fs_le(fh, (long)(pal_off + (uint32_t)frame * 512), pal1, 512)) { pal_cur = -1; return 0; }
         pal_cur = frame;
@@ -170,6 +210,8 @@ void bank_close(void)
     free(blob_idx); blob_idx = NULL;
     buf = NULL;                          /* o scratch e dividido: fica */
     pal_cur = -1;
+    na_ram = 0;
+    pal_blk = 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -187,6 +229,10 @@ static uint32_t  l_big;            /* o maior quadro da live: o scratch cobre */
 // dos 4 MB, e o live_open() falhava calado, deixando a tela de cima preta.
 static uint16_t l_pal1[256];
 static int l_pal_cur = -1;
+/* LIV2 (tools/mklive2.py, 2026-12-09): a paleta vem no comeco do bloco de cada
+   quadro, lida junto com a imagem - uma leitura do cartao por quadro em vez de
+   duas. O 'LIVE' antigo continua abrindo. */
+static int l_v2;
 
 int live_open(void)
 {
@@ -196,24 +242,26 @@ int live_open(void)
     if (!fs_mount()) return 0;
     lfh = fopen("live.dat", "rb");
     if (!lfh) return 0;
-    if (fread(h, 4, 7, lfh) != 7 || h[0] != 0x4556494C /* 'LIVE' */) {
+    if (fread(h, 4, 7, lfh) != 7 ||
+        (h[0] != 0x4556494C /* 'LIVE' */ && h[0] != 0x3256494C /* 'LIV2' */)) {
         fclose(lfh); lfh = NULL; return 0;
     }
+    l_v2 = h[0] == 0x3256494C;
     l_frames = h[1];
     l_clips  = h[2];
     long tam = fs_tam(lfh);
     // Tudo conferido contra o arquivo: no DS Pico um indice lido com lixo
     // mandava a live ler de qualquer lugar (ver quadro()).
     if (l_frames == 0 || l_frames > 8192 || l_clips == 0 || l_clips > 4096 || tam <= 0 ||
-        (uint64_t)h[3] + (uint64_t)l_frames * 512 > (uint64_t)tam) goto falha;
+        (!l_v2 && (uint64_t)h[3] + (uint64_t)l_frames * 512 > (uint64_t)tam)) goto falha;
     l_idx  = (uint32_t *)malloc(l_frames * 8);
     if (!l_idx) goto falha;
     if (!fs_le(lfh, 28, l_idx, l_frames * 8)) goto falha;
     {
-        uint32_t big = 0;
+        uint32_t big = 0, pz = l_v2 ? 512 : 0, o_min = l_v2 ? h[6] : 0;
         for (uint32_t i = 0; i < l_frames; i++) {
             uint32_t o = l_idx[i * 2], z = l_idx[i * 2 + 1];
-            if (z < 4 || z > 256 * 192 + 4096 || (uint64_t)o + z > (uint64_t)tam) goto falha;
+            if (o < o_min || z < pz + 4 || z > pz + 256 * 192 + 4096 || (uint64_t)o + z > (uint64_t)tam) goto falha;
             if (z > big) big = z;
         }
         l_big = big;
@@ -272,9 +320,18 @@ void live_clip_key(int clip, int i, int *tick, int *frame)
 void live_prepare(int frame)
 {
     if (!lfh || frame < 0 || (uint32_t)frame >= l_frames) return;
+    na_ram = 0;                         /* o frame_buf agora e da live */
     uint8_t *lb = scratch_para(l_big);
     if (!lb) return;
-    quadro(lfh, l_idx[frame * 2], l_idx[frame * 2 + 1], lb);
+    uint32_t o = l_idx[frame * 2], z = l_idx[frame * 2 + 1];
+    if (!l_v2) quadro(lfh, o, z, lb);
+    else if (fs_le(lfh, (long)o, lb, z)) {
+        // as cores vieram junto: o live_frame_pal() seguinte nao vai ao cartao
+        memcpy(l_pal1, lb, 512);
+        if (qt_live_tipo(frame)) qt_pal(l_pal1);     /* as cores das pecas do quarto */
+        l_pal_cur = frame;
+        quadro_rle(lb + 512, z - 512);
+    }
     // o quarto que muda: as pecas da vez onde ela nao esta na frente
     int qt = qt_live_mascara(frame);
     if (qt) qt_quadro(frame_buf, qt);
@@ -286,7 +343,8 @@ const uint16_t *live_frame_pal(int frame)
 {
     if (!lfh || frame < 0 || (uint32_t)frame >= l_frames) return 0;
     if (frame != l_pal_cur) {
-        if (!fs_le(lfh, (long)(l_pal_off + (uint32_t)frame * 512), l_pal1, 512)) { l_pal_cur = -1; return 0; }
+        long po = l_v2 ? (long)l_idx[frame * 2] : (long)(l_pal_off + (uint32_t)frame * 512);
+        if (!fs_le(lfh, po, l_pal1, 512)) { l_pal_cur = -1; return 0; }
         if (qt_live_tipo(frame)) qt_pal(l_pal1);     /* as cores das pecas do quarto */
         l_pal_cur = frame;
     }
