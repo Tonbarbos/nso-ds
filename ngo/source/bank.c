@@ -60,6 +60,71 @@ static int bnk2;
 static uint32_t na_ram;    /* bloco que esta no frame_buf agora (0 = nenhum certo) */
 static uint32_t pal_blk;   /* bloco de onde veio a pal1 (BNK2) */
 
+#ifdef BANK_PAR
+/* TESTE (make PAR=1, 2026-12-10): um leitor em paralelo (cothread) busca o
+   PROXIMO quadro da transformacao enquanto o jogo mostra o atual - como o
+   FastVideoDS e o Rocket Video fazem. So rende no flashcart cujo driver DLDI
+   roda no ARM7 (o BlocksDS ja escolhe isso sozinho): ai o ARM9 cede a vez
+   enquanto espera o cartao. Driver so-ARM9, cartucho e emulador: a leitura
+   segura o ARM9 como antes - sem ganho, sem perda. Quem le do fh e SO o
+   leitor ou o bank_prepare depois de esperar o leitor (par_espera). */
+#include <nds/cothread.h>
+static cothread_t par_th;
+static volatile int par_pede, par_ocupado, par_pronto, par_fim;
+static volatile uint32_t par_o, par_z;
+static uint8_t *par_buf;               /* o quadro buscado adiantado */
+static uint32_t par_buf_sz;
+unsigned par_acertos, par_erros;       /* buscou o quadro certo / errado ou nada */
+static int par_corre(void *a)
+{
+    (void)a;
+    while (!par_fim) {
+        if (!par_pede) { cothread_yield(); continue; }
+        par_pede = 0; par_ocupado = 1;
+        par_pronto = fs_le(fh, (long)par_o, par_buf, par_z);
+        par_ocupado = 0;
+    }
+    return 0;
+}
+static void par_espera(void) { while (par_pede || par_ocupado) cothread_yield(); }
+static void par_liga(void)
+{
+    if (par_th || !bnk2) return;
+    par_buf = (uint8_t *)malloc((bufsz + 3) & ~3u);
+    if (!par_buf) return;              /* sem memoria: le como antes */
+    par_buf_sz = bufsz;
+    par_pede = par_ocupado = par_pronto = par_fim = 0;
+    par_th = cothread_create(par_corre, NULL, 8 * 1024, 0);
+    if (!par_th) { free(par_buf); par_buf = NULL; par_buf_sz = 0; }
+}
+static void par_desliga(void)
+{
+    if (par_th) {
+        par_espera();
+        par_fim = 1;
+        while (!cothread_has_joined(par_th)) cothread_yield();
+        cothread_delete(par_th);
+        par_th = 0;
+    }
+    free(par_buf); par_buf = NULL; par_buf_sz = 0;
+    par_pronto = par_fim = 0;
+}
+/* pede o proximo bloco diferente do que acabou de ir para a tela */
+static void par_proximo(int frame)
+{
+    if (!par_th) return;
+    uint32_t o = blob_idx[frame * 2];
+    for (uint32_t f = (uint32_t)frame + 1; f < n_frames; f++) {
+        uint32_t o2 = blob_idx[f * 2], z2 = blob_idx[f * 2 + 1];
+        if (o2 == o) continue;         /* repetido: nao precisa ler */
+        if (z2 > par_buf_sz) return;
+        par_pronto = 0;
+        par_o = o2; par_z = z2; par_pede = 1;
+        return;
+    }
+}
+#endif
+
 int bank_open(void)
 {
     uint32_t hdr[4];
@@ -98,6 +163,9 @@ int bank_open(void)
     }
     buf = scratch_para(bufsz);
     if (!buf) { bank_close(); return 0; }
+#ifdef BANK_PAR
+    par_liga();
+#endif
     return 1;
 }
 
@@ -173,11 +241,29 @@ void bank_prepare(int frame)
     /* o comeco da animacao le sempre: entre uma transformacao e outra o
        frame_buf foi da live */
     if (frame == 0) na_ram = 0;
+#ifdef BANK_PAR
+    if (bnk2 && o == na_ram) { if (!par_pede && !par_ocupado && !par_pronto) par_proximo(frame); return; }
+#else
     if (bnk2 && o == na_ram) return;    /* o mesmo quadro de antes: ja esta ai */
+#endif
     buf = scratch_para(bufsz);          /* a live pode te-lo trocado */
     if (!buf) return;
     if (!bnk2) { quadro(fh, o, z, buf); return; }
     na_ram = 0;
+#ifdef BANK_PAR
+    if (par_th) {
+        par_espera();                   /* o fh e um so: nada de ler junto */
+        const uint8_t *b = buf;
+        if (par_pronto && par_o == o && par_z == z) { b = par_buf; par_acertos++; }
+        else { par_erros++; if (!fs_le(fh, (long)o, buf, z)) { par_pronto = 0; par_proximo(frame); return; } }
+        par_pronto = 0;
+        memcpy(pal1, b, 512);
+        pal_blk = o;
+        if (quadro_rle(b + 512, z - 512)) na_ram = o;
+        par_proximo(frame);
+        return;
+    }
+#endif
     if (!fs_le(fh, (long)o, buf, z)) return;     /* fica o quadro anterior */
     memcpy(pal1, buf, 512);
     pal_blk = o;
@@ -192,6 +278,9 @@ const uint16_t *bank_pal(int frame)
     if (bnk2) {                         /* a paleta vem no comeco do bloco */
         uint32_t o = blob_idx[frame * 2];
         if (o != pal_blk) {
+#ifdef BANK_PAR
+            par_espera();
+#endif
             if (!fs_le(fh, (long)o, pal1, 512)) { pal_blk = 0; return 0; }
             pal_blk = o;
         }
@@ -206,6 +295,9 @@ const uint16_t *bank_pal(int frame)
 
 void bank_close(void)
 {
+#ifdef BANK_PAR
+    par_desliga();
+#endif
     if (fh) { fclose(fh); fh = NULL; }
     free(blob_idx); blob_idx = NULL;
     buf = NULL;                          /* o scratch e dividido: fica */

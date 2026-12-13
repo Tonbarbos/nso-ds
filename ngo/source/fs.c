@@ -114,13 +114,22 @@ static bool fs_le_comum(FN_MEDIUM_READSECTORS le, int arm9, sec_t s, sec_t n, vo
     return true;
 }
 
+#if defined(BENCH) && BENCH == 1
+unsigned fs_n7, fs_n9;   /* TESTE: leituras de setor pelo DLDI do ARM7 / do ARM9 */
+#endif
 static bool fs_le_setores(sec_t s, sec_t n, void *buffer)
 {
+#if defined(BENCH) && BENCH == 1
+    fs_n7++;
+#endif
     return fs_le_comum(fs_le_orig, 0, s, n, buffer);
 }
 
 static bool fs_le_setores9(sec_t s, sec_t n, void *buffer)
 {
+#if defined(BENCH) && BENCH == 1
+    fs_n9++;
+#endif
     return fs_le_comum(fs_le_orig9, 1, s, n, buffer);
 }
 
@@ -145,6 +154,16 @@ static int chip_tem(void);
 static void ee_le(u32 a, u8 *d, u32 n);
 static void ee_grava(u32 a, const u8 *d, u32 n);
 static const char *sav_nome(void);
+/* 1 se o cartao e o SD do DSi/3DS pelo nds-bootstrap (DLDI 'DSID'): o aviso
+   de dados que nao abrem (main.c) manda abrir em modo DSi. */
+int fs_dldi_dsid(void)
+{
+#if defined(AVISO_TESTE) && AVISO_TESTE == 2
+    return 1;
+#endif
+    return io_dldi_data && io_dldi_data->ioInterface.ioType == ('D' | 'S' << 8 | 'I' << 16 | 'D' << 24);
+}
+
 int fs_mount(void)
 {
     fs_protege();
@@ -298,6 +317,30 @@ void fs_bench(const char *txt)
             isDSiMode() ? "DSi" : "DS");
     fclose(f);
 }
+
+#if defined(BENCH) && BENCH == 1
+/* TESTE: o teste do aparelho (ap_roda no main.c) - quem le o cartao. */
+void fs_bench_info(char *b, int n, int linha)
+{
+    if (linha == 0) {
+        if (!io_dldi_data) { snprintf(b, n, "DLDI nenhum"); return; }
+        unsigned long t = io_dldi_data->ioInterface.ioType;
+        char ty[5] = { (char)t, (char)(t >> 8), (char)(t >> 16), (char)(t >> 24), 0 };
+        for (int i = 0; i < 4; i++) if (ty[i] < 32 || ty[i] > 126) ty[i] = '?';
+        char nm[24]; snprintf(nm, sizeof nm, "%.23s", io_dldi_data->friendlyName);
+        for (int i = 0; nm[i]; i++) if (nm[i] < 32 || nm[i] > 126) nm[i] = '?';
+        snprintf(b, n, "DLDI %s [%s] f%02lx", nm, ty, io_dldi_data->ioInterface.features & 0xFF);
+    } else if (linha == 1) {
+        const char *sn = sav_nome();
+        snprintf(b, n, "confere %d ARM7 %u ARM9 %u save %s", fs_confere, fs_n7, fs_n9, sn ? sn : "nenhum");
+    } else {
+        const char *a = "-";
+        if (__system_argv->argvMagic == 0x5f617267 && __system_argv->argc > 0 && __system_argv->argv[0])
+            a = __system_argv->argv[0];
+        snprintf(b, n, "argv %.40s", a);
+    }
+}
+#endif
 
 /* --- O chip de save do cartucho (o .sav do emulador) ----------------------
    So na ROM de emulador (ngo_emu.nds, codigo NGOD no cabecalho): o melonDS

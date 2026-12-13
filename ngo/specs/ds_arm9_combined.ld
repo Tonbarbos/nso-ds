@@ -3,7 +3,10 @@
 MEMORY {
 	ewram	: ORIGIN = 0x02000000, LENGTH = 4M - 512k
 	dtcm	: ORIGIN = 0x02ff4000, LENGTH = 16K
-	itcm	: ORIGIN = 0x01000000, LENGTH = 32K
+
+	/* There's a gap between ITCM and main RAM on purpose so that we can catch
+	 * overflows from ITCM and underflows from main RAM with the MPU.  */
+	itcm	: ORIGIN = 0x01ff0000, LENGTH = 32K
 }
 /* Copyright (C) 2014-2024 Free Software Foundation, Inc.
    Copying and distribution of this script, with or without modification,
@@ -19,8 +22,8 @@ ENTRY(_start)
 /* User-configurable symbols. */
 
 /* DTCM data area size. */
-/* If zero, DTCM data is placed at the beginning of the DTCM block, rather than the end. */
-PROVIDE(__dtcm_data_size = 0);
+/* We use PROVIDE so that users can overwrite this value. */
+PROVIDE(__dtcm_data_size = 4096);
 ASSERT((__dtcm_data_size & 3) == 0, "__dtcm_data_size must be a multiple of 4");
 
 /* DLDI driver area size. */
@@ -35,13 +38,13 @@ ASSERT((__dtcm_reserved_size & 3) == 0, "__dtcm_reserved_size must be a multiple
 PROVIDE(__svc_stack_size = 0x100);
 ASSERT((__svc_stack_size & 3) == 0, "__svc_stack_size must be a multiple of 4");
 
-/* ARM interrupt handler stack size. */
+/* ARM interrupt handler stack size. Used by the system IRQ dispatcher. */
 PROVIDE(__irq_stack_size = 0x100);
 ASSERT((__irq_stack_size & 3) == 0, "__irq_stack_size must be a multiple of 4");
 
-/* ARM user stack size. Used only for stack smash validation at link time. */
-PROVIDE(__usr_stack_size = 0);
-ASSERT((__usr_stack_size & 3) == 0, "__usr_stack_size must be a multiple of 4");
+/* ARM user IRQ stack size. Used in user IRQ Handlers. */
+PROVIDE(__irq_user_stack_size = 2048);
+ASSERT((__irq_user_stack_size & 3) == 0, "__irq_user_stack_size must be a multiple of 4");
 
 __ewram_end	=	ORIGIN(ewram) + LENGTH(ewram);
 __eheap_end	=	ORIGIN(ewram) + LENGTH(ewram);
@@ -53,10 +56,14 @@ __irq_vector	=	__dtcm_top - 0x04;
 
 __sp_svc	=	__dtcm_top - __dtcm_reserved_size; /* Top of SVC mode stack. */
 __sp_irq	=	__sp_svc - __svc_stack_size; /* Top of IRQ mode stack. */
-__sp_usr	=	__sp_irq - __irq_stack_size - __dtcm_data_size; /* Top of user stack. */
+__sp_irq_user	=	__sp_irq - __irq_stack_size; /* Top of user handling IRQ stack. */
 
-__dtcm_data_start = __dtcm_data_size > 0 ? __sp_usr : ORIGIN(dtcm); /* Start of DTCM data section. */
-__dtcm_data_top = __dtcm_data_size > 0 ? __sp_irq - __irq_stack_size : __sp_usr - __usr_stack_size; /* Top of DTCM data section. */
+/* Space for DTCM bss, data and heap. */
+__dtcm_data_top		=  __sp_irq_user - __irq_user_stack_size;
+__dtcm_data_start	=  __dtcm_data_top - __dtcm_data_size;
+
+/* Top of the user stack. It's below DTCM data so that the stack can grow into main RAM. */
+__sp_usr	=	__dtcm_data_start;
 
 __dldi_log2_size = LOG2CEIL(__dldi_size + 1) - 1;
 
@@ -315,11 +322,25 @@ SECTIONS
         __tls_start = ABSOLUTE(.);
         . = . + __tdata_size + __tbss_size;
         . = ALIGN(4);
-         __tls_end = ABSOLUTE(.);
-        __end__ = ABSOLUTE(.);
+        __tls_end = ABSOLUTE(.);
     } >ewram :NONE
 
     __tls_size = __tls_end - __tls_start ;
+
+    .tls_extra_threads ALIGN(4) (NOLOAD) :
+    {
+        __tls_sleep_start = ABSOLUTE(.);
+        . = . + __tls_size;
+        __tls_sleep_end = ABSOLUTE(.);
+        . = ALIGN(4);
+
+        __tls_fifo_start = ABSOLUTE(.);
+        . = . + __tls_size;
+        __tls_fifo_end = ABSOLUTE(.);
+        . = ALIGN(4);
+
+        __end__ = ABSOLUTE(.);
+    } >ewram :NONE
 
     .twl __end__ : AT(MAX(0x2400000,__end__))
     {

@@ -1955,7 +1955,7 @@ static uint32_t nz_hash(uint32_t a, uint32_t b, uint32_t c)
 
 /* burn de b sobre a (0..255): 1 - (1 - b) / a, preso em 0..255. A divisao
    (o ARM9 nao tem) vem de uma tabela de 255/a, x 4096. */
-static uint32_t ITCM_BSS nz_inv[256];
+static uint32_t DTCM_BSS nz_inv[256];   /* DTCM (2026-12-12): na BlocksDS 2.0 a ITCM ficou 428 bytes curta */
 static inline int nz_burn(int a, int b)
 {
     int q = (int)(((255 - b) * nz_inv[a]) >> 12);

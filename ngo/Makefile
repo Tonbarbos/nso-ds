@@ -171,11 +171,25 @@ endif
 LDFLAGS		+= -Wl,--wrap=fread -Wl,--wrap=fseek
 endif
 
+ifdef CLK   # TESTE: CLK=1 mede e liga; CLK=2 mede e volta a 67 MHz - os 133 MHz do DSi (source/main.c CLK_TESTE)
+CFLAGS		+= -DCLK_TESTE=$(CLK)
+endif
+
+ifeq ($(PAR),1)   # TESTE: a transformacao le o proximo quadro em paralelo (source/bank.c)
+CFLAGS		+= -DBANK_PAR
+endif
+
 ifeq ($(FALHA),1)   # TESTE: leituras do cartao que falham de vez em quando (source/lenta.c)
 CFLAGS		+= -DFALHA_LEITURA
 LDFLAGS		+= -Wl,--wrap=fread -Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=fopen -Wl,--wrap=fclose
 endif
 
+ifneq ($(AVISO),)   # TESTE: a tela do aviso de dados que nao abrem (2 = a do TWiLight)
+CFLAGS		+= -DAVISO_TESTE=$(AVISO)
+endif
+ifeq ($(DIAGSD),1)   # TESTE: diag_sd.c no inicio do main (onde a leitura do SD falha)
+CFLAGS		+= -DSD_DIAG
+endif
 ifeq ($(SD7),1)   # TESTE: SD=1 com o DLDI rodando no ARM7
 CFLAGS		+= -DNITRO_PELO_SD -DDLDI_NO_ARM7
 endif

@@ -25,8 +25,15 @@ static void espera_us(unsigned us)
        do laco nem do cache */
     unsigned linhas = (us * 2 + 63) / 127, v = REG_VCOUNT;
     while (linhas) {
+#ifdef BANK_PAR   /* como o DLDI no ARM7: enquanto o cartao responde, o ARM9 faz outra coisa */
+        cothread_yield();
+#endif
         unsigned a = REG_VCOUNT;
+#ifdef BANK_PAR   /* a vez pode voltar muitas linhas depois: conta todas */
+        if (a != v) { unsigned d = (a + 263 - v) % 263; v = a; linhas = d >= linhas ? 0 : linhas - d; }
+#else
         if (a != v) { v = a; linhas--; }
+#endif
     }
 }
 size_t __wrap_fread(void *p, size_t t, size_t n, FILE *f)

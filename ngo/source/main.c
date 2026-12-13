@@ -46,7 +46,11 @@ static void qt_sincroniza(int sorteia);
 static inline int dma_na_ram(const void *p)
 {
     uintptr_t a = (uintptr_t)p;
-    return a >= 0x02000000 && a < 0x03000000;   /* 16 MB no modo DSi (era 4 MB: o DS) */
+    /* 4 MB (o DS). A 1.4 estendeu para os 16 MB do modo DSi e, no modo DSi,
+       as imagens passaram a sair pretas (o quarto, o fundo da tela de saves):
+       achado por bissecao no melonDS-dsi em 2026-12-11. Nao estender sem
+       testar no modo DSi. */
+    return a >= 0x02000000 && a < 0x02400000;
 }
 static inline void dma_limpa(const void *src, void *dst, uint32_t n)
 {
@@ -136,7 +140,24 @@ static void jn_foto_fala(int r);  /* a fala da linha r tem foto? (JineCell2D) */
 #ifndef NIVEL_DATA8
 #define NIVEL_DATA8 0    /* TESTE: no Data8 de teste, L/R na escolha da live trocam o nivel da ficha; 0 na entrega */
 #endif
+#ifdef CLK_TESTE
+#define SONDA_TELA 1
+#else
 #define SONDA_TELA 0     /* TESTE: "SND OK / HEAP" na tela de saves (a memoria livre); 0 na entrega */
+#endif
+#if defined(CLK_TESTE) || (defined(BENCH) && BENCH == 1)
+/* TESTE (make CLK=1, 2026-12-11): o DSi XL do relato roda o jogo a 133 MHz.
+   No boot mede o mesmo laco a 67 e a 133 MHz (ticks do timer, que nao muda
+   com a CPU) e deixa a CPU em 133: a tela de saves mostra os dois numeros.
+   Se o emulador obedece, o segundo e ~metade do primeiro. */
+static unsigned clk_67, clk_133;
+static unsigned clk_laco(void)
+{
+    cpuStartTiming(0);
+    for (volatile int i = 0; i < 200000; i++) ;
+    return cpuEndTiming();
+}
+#endif
 static int ad_on, ad_fim, ad_pend;  /* o Save 0 (bloco ad_, depois do ns_) */
 static void ad_comeca(void);
 static void ad_pos_fim(void);
@@ -1321,6 +1342,7 @@ static int mp_pend = 0, tr_pend = 0;
 static int mp_sel = 0;
 static int tr_t = 0;
 static int tr_fim = 0;
+static int tr_trem = 0;          /* o trem ja comecou (musica e paleta postas) */
 static int mt_pend = 0;
 static const char *const MT_PARTE[3] = { EN_2, EN_3, EN_4 };
 static const char *const TW_NAME[2]   = { "OMGkawaii Angel-chan", EN_5 };
@@ -1651,6 +1673,10 @@ static int bd_t = 0;
    DelaySkippable, e o jn_pula e esse clique. */
 #define JN_PISO    45            /* nem a fala mais curta passa voando */
 static int jn_pula = 0;          /* o toque (cada um, nao mantido) adianta a espera */
+/* Uma fala nova fica pelo menos isto na tela antes de um toque/A pular a
+   espera dela: quem saia apertando A passava as falas sem ver (2026-12-13). */
+#define JN_PULA_MIN 20
+static unsigned jn_add_vbl = 0;  /* quando entrou a ultima fala (jn_add) */
 static int jn_espera(const char *t)
 {
     int n = 0;
@@ -4024,10 +4050,16 @@ static void nd_vermelho(int g)
     dmaCopy(kk(nd_pb), BG_PALETTE_SUB, 256 * 2);
 }
 
+static int io_hw_on;              /* (definido junto do giro do surto) */
 static void nd_treme(int forca)
 {
     int dx = forca ? (rand() % (2 * forca + 1)) - forca : 0;
     int dy = forca ? (rand() % (2 * forca + 1)) - forca : 0;
+    /* Com a tela girada pelo surto o centro do giro e o meio da tela e a
+       rolagem de repouso e (128, 96), nao (0, 0): rolando em volta do zero a
+       imagem ia para o canto de baixo/direita, e a facada aparecia num quarto
+       da tela, sobre branco, ate a virada final (2026-12-13). */
+    if (io_hw_on) { dx += 128; dy += 96; }
     if (bg_cima >= 0) bgSetScroll(bg_cima, dx, dy);
     if (bg_baixo >= 0) bgSetScroll(bg_baixo, dx, dy);
     bgUpdate();
@@ -9950,6 +9982,11 @@ static void draw_gameover(void)
     // OVERDOSE) o 0 vira preto para as bordas do giro, e o fundo saia preto.
     memset(main_gfx, 2, 256 * 192);
     memset(sub_gfx, 2, 256 * 192);
+    /* O azul ja, junto com o fundo: no fim, a tela pintada com o indice 2 da
+       paleta ANTERIOR ficava no ar enquanto os textos eram escritos (a letra
+       do japones vem do cartao) - a cor errada antes do GAME OVER no DSi. */
+    dmaCopy(kk(pal_go), BG_PALETTE, 256 * 2);
+    dmaCopy(kk(pal_go), BG_PALETTE_SUB, 256 * 2);
 
     // Em cima so o que e o final: a grade, o GAME OVER e o titulo, com folga
     // entre eles. Os creditos vao para a tela de baixo, que antes ficava com
@@ -12108,6 +12145,11 @@ static void draw_user(void)
             // so o topo media a marca d'agua, nao a memoria livre de fato
             { struct mallinfo mi = mallinfo();
               utoa_r((unsigned)(((getHeapLimit() - getHeapEnd()) + mi.fordblks) / 1024), h); }
+#ifdef CLK_TESTE
+            { char c1[12], c2[12]; utoa_r(clk_67 / 100, c1); utoa_r(clk_133 / 100, c2);
+              text_b(sub_gfx, 4, 16, isDSiMode() ? "DSI 67:" : "DS 67:", C_SEL); text_b(sub_gfx, 60, 16, c1, C_SEL);
+              text_b(sub_gfx, 110, 16, "133:", C_SEL); text_b(sub_gfx, 140, 16, c2, C_SEL); }
+#endif
             text_b(sub_gfx, 124, 4, isDSiMode() ? "DSI" : "HEAP", C_SEL);
             text_b(sub_gfx, 152, 4, h, C_SEL);
             text_b(sub_gfx, 176, 4, "K", C_SEL);
@@ -12486,6 +12528,11 @@ static void us_sonda(void)
     text_b(sub_gfx, 124, 4, "HEAP", C_SEL);
     text_b(sub_gfx, 152, 4, h, C_SEL);
     text_b(sub_gfx, 176, 4, "K", C_SEL);
+#ifdef CLK_TESTE
+    { char c1[12], c2[12]; utoa_r(clk_67 / 100, c1); utoa_r(clk_133 / 100, c2);
+      text_b(sub_gfx, 4, 16, isDSiMode() ? "DSI 67:" : "DS 67:", C_SEL); text_b(sub_gfx, 60, 16, c1, C_SEL);
+      text_b(sub_gfx, 110, 16, "133:", C_SEL); text_b(sub_gfx, 140, 16, c2, C_SEL); }
+#endif
 }
 
 /* O icone do My Pictures (icon_picture), no lugar do icon_no_image da arte:
@@ -13797,6 +13844,7 @@ static void lg_licencas(void)
     }
 }
 
+static int lg_de_aviso = 0;
 static void lg_comeca(void)
 {
     state = ST_LINGUA; t = 0;
@@ -13820,7 +13868,9 @@ static void lg_comeca(void)
     dmaCopy(login_setup, main_gfx, 256 * 192);   /* em cima, o fundo */
     lg_licencas();                               /* e os creditos e licencas */
     draw_lingua();
-    bgm_outra("bgm_op.raw");  // BGM_OP_PV: Approval desire
+    /* voltando do Cancel do aviso, a musica ja e esta: nao recomeca */
+    if (!lg_de_aviso) bgm_outra("bgm_op.raw");  // BGM_OP_PV: Approval desire
+    lg_de_aviso = 0;
 }
 
 /* Troca o idioma no ar: a fonte e o texto do antigo saem; o proximo texto
@@ -14526,6 +14576,7 @@ static void jn_bubble(int x, int y, int w, int h)
 
 static void jn_add(int who, int kind, int txt, int stamp, int sp)
 {
+    jn_add_vbl = vbl_count;
     for (int r = 0; r < JN_ROWS - 1; r++) {
         jn_who[r] = jn_who[r + 1];   jn_kind[r] = jn_kind[r + 1];
         jn_txt[r] = jn_txt[r + 1];   jn_stamp[r] = jn_stamp[r + 1];
@@ -15686,6 +15737,7 @@ static void enter_trip(void)
     // dezenas de milhares e a viagem nunca saia do lugar.
     tr_vbl0 = vbl_count;
     tr_fim = 0;
+    tr_trem = 0;
     live_open();               /* pode nao ter havido live ainda hoje */
     live_clip = CLIP_NONE; live_set_clip(CAM_OUT(), 0);   /* sempre do comeco: o 2o Sleep do dia pedia o mesmo clipe e ela sumia parada */               /* WebCamManager.GoOut */
     live_af = 0;
@@ -15926,7 +15978,11 @@ static void escurecer_desktop(void)
     // Sem isto o vblank seguinte trocava a paleta de volta pela do desktop e a
     // tela voltava acesa no meio da transicao.
     dt_pal = pal_dim;
-    dmaCopy(kk(pal_dim), BG_PALETTE_SUB, 256 * 2);
+    /* A paleta vai com a imagem, no vblank (dt_pend). Copiada aqui ela caia
+       sobre a tela que ainda estava no ar - a lista da live ficava amarela e
+       azul antes da transformacao (DSi, 2026-12-13: o cartao demora mais e o
+       quadro errado durava). So o Otona, sem dt_buf, ainda precisa dela agora. */
+    if (!dt_pend) dmaCopy(kk(pal_dim), BG_PALETTE_SUB, 256 * 2);
 }
 
 // A barra da foto ampliada: so o "close", no canto de cima/direita, com o
@@ -21576,7 +21632,7 @@ static void io_tick(void)
             }
             // SLOW depois do remedio o OD3 sobe a 0,2 em 1,2 s; MIDDLE parado
             // e entao o ResetShaderCalmly, que continua pela transformacao.
-            if (dv == 120 + 264) som_efeito(SOM_OD, 0, 200, 72, 132);
+            if (dv >= 120 + 264 && io_remedio == 2) { io_remedio = 3; som_efeito(SOM_OD, 0, 200, 72, 132); }   /* por flag: o relogio de vblank pula */
             if (dv >= 120 + 264) {
                 int f = dv - (120 + 264);
                 // Ease.InExpo ate 0,2 em 1,2 s
@@ -24204,6 +24260,33 @@ static void sv_aplica(int tw_n)
 #define X(v) { int n_ = (int)sizeof(v), g_ = n_;                if ((void *)&(v) == (void *)tw_dia || (void *)&(v) == (void *)tw_seg) g_ = tw_n;                memset(&(v), 0, (size_t)n_);                memcpy(&(v), sv_buf + p, (size_t)(g_ < n_ ? g_ : n_)); p += g_; }
     SV_LISTA
 #undef X
+}
+
+/* O New Game parte do estado do boot: tudo do SV_LISTA como na primeira
+   passagem pelo BIOS. Antes ele so zerava os quatro status, e um Data novo
+   sem reiniciar o DS herdava as lives feitas, os bonus e a "primeira live" ja
+   gasta da partida anterior - os seguidores ficavam em 1 para sempre (o ganho
+   escala com log de seguidores; quem tira do 1 e a primeira live). DSi do
+   dono, 2026-12-13. As opcoes (velocidade, legenda) ficam como estao. */
+static uint8_t *sv_ini;
+static void sv_foto_inicio(void)
+{
+    if (sv_ini || sv_tam() > SV_BLK) return;
+    sv_ini = malloc(SV_BLK);
+    if (!sv_ini) return;
+    memset(sv_ini, 0, SV_BLK);
+    int p = 12;
+#define X(v) memcpy(sv_ini + p, &(v), sizeof(v)); p += (int)sizeof(v);
+    SV_LISTA
+#undef X
+}
+static void sv_novo_jogo(void)
+{
+    if (!sv_ini) return;
+    int vel = live_speed, est = sub_estilo;
+    memcpy(sv_buf, sv_ini, SV_BLK);
+    sv_aplica(N_TWPAIR);
+    live_speed = vel; sub_estilo = est;
 }
 
 static int sv_le(int n, int dia)
@@ -27544,10 +27627,16 @@ static void sm_janela_input(int k)
             return;
         }
         if (sm_jan == 3) {                         /* ShutDownDialog: Application.Quit */
-            // no DS o jogo "fecha" voltando ao boot (desligar no emulador
-            // so deixava a tela de cima quebrada)
+            // Desliga o aparelho de verdade (o ARM7 da BlocksDS atende o
+            // PM_REQ_SHUTDOWN: no DS pelo controle de energia, no DSi pelo
+            // i2c). Onde nao desliga (emulador, algum carregador), passado 1 s
+            // volta ao boot como antes - desligar no emulador so deixava a
+            // tela de cima quebrada.
             sm_jan = 0;
             bgm_stop();
+            for (int i = 0; i < 4; i++) swiWaitForVBlank();   /* o clique sai antes */
+            systemShutDown();
+            for (int i = 0; i < 60; i++) swiWaitForVBlank();
             state = ST_BIOS; t = 0;
             return;
         }
@@ -30681,6 +30770,256 @@ static void bl_roda(void)
 }
 #endif
 
+#if defined(BENCH) && BENCH == 1
+/* TESTE (make BENCH=1, 2026-12-12): o teste do aparelho, no boot, antes do
+   jogo. Para o DSi XL do relato (tela de cima preta e sem som pelo TWiLight)
+   e o DS Pico: modo, velocidade, memoria, quem le o cartao e a que
+   velocidade, se a leitura bate, se o DMA entrega, e cinco perguntas (A sim,
+   B nao) sobre a tela de cima e o som. Tudo na tela (para foto) e no
+   ngo_bench.txt. Depois o jogo segue e o bench de sempre roda na mesa. */
+void fs_bench_info(char *b, int n, int linha);
+unsigned fs_heap_kb(void);
+extern unsigned fs_diverge, fs_n7, fs_n9;
+unsigned ap_clk;                     /* o laco do clk_laco, medido no boot */
+static volatile uint32_t ap_marca;
+static int ap_y;
+static void ap_lin(const char *s, uint8_t c)
+{
+    if (ap_y > 192 - 11) return;
+    for (int yy = ap_y; yy < ap_y + 11; yy++) memset(sub_gfx + yy * 256, 1, 256);
+    lat_txt(sub_gfx, 4, ap_y + 1, s, (int)strlen(s), c);
+    ap_y += 11;
+}
+/* uma linha na tela e no arquivo */
+static void ap_reg(const char *s, int ruim)
+{
+    ap_lin(s, ruim ? C_SEL : C_TEXT);
+    char b[96];
+    snprintf(b, sizeof b, "ap %s", s);
+    fs_bench(b);
+}
+static void ap_pagina(const char *tit)
+{
+    clear_b(sub_gfx, 1);
+    ap_y = 2;
+    ap_lin(tit, C_SEL);
+}
+static void ap_quadro(void)
+{
+    swiWaitForVBlank();
+    audio_frame();
+    sfx_quadro();
+}
+static void ap_espera_a(void)
+{
+    ap_lin("A: continuar", C_SEL);
+    do { ap_quadro(); scanKeys(); } while (!(keysDown() & KEY_A));
+}
+/* som: 0 nada, 1 o bip do JINE a cada segundo */
+static int ap_pergunta(const char *q, int som)
+{
+    ap_lin(q, C_TEXT);
+    ap_lin("      A = sim        B = nao", C_SEL);
+    unsigned ult = vbl_count;
+    if (som) sfx(SND_JINE_RECEIVE);
+    for (;;) {
+        ap_quadro();
+        if (som && vbl_count - ult >= 60) { ult = vbl_count; sfx(SND_JINE_RECEIVE); }
+        scanKeys();
+        int k = keysDown();
+        if (k & KEY_A) return 1;
+        if (k & KEY_B) return 0;
+    }
+}
+static void ap_cima_limpa(void)
+{
+    uint16_t *v = (uint16_t *)main_gfx;
+    for (int i = 0; i < 256 * 192 / 2; i++) v[i] = 0;
+    BG_PALETTE[0] = 0;
+}
+static void ap_roda(void)
+{
+    char m[96];
+    uint16_t brilho = (uint16_t)REG_MASTER_BRIGHT;
+    uint32_t dispcnt = REG_DISPCNT;
+    REG_MASTER_BRIGHT = 0; REG_MASTER_BRIGHT_SUB = 0;
+    dmaCopy(kk(pal_boot), BG_PALETTE_SUB, 256 * 2);
+    ap_pagina("TESTE DO APARELHO - nao desligue");
+    fs_bench("ap ---- teste do aparelho ----");
+
+    /* o modo e os registros do DSi (no DS e no modo DS travado leem 0) */
+    snprintf(m, sizeof m, "modo %s SCFG rom %02x clk %04x ext %08lx",
+             isDSiMode() ? "DSi" : "DS", *(vu8 *)0x04004000, *(vu16 *)0x04004004,
+             (unsigned long)*(vu32 *)0x04004008);
+    ap_reg(m, 0);
+    snprintf(m, sizeof m, "laco %lu us (melonDS 67 MHz: 38917)",
+             (unsigned long)((unsigned long long)ap_clk * 1000 / 33514));
+    ap_reg(m, 0);
+    snprintf(m, sizeof m, "brilho %04x tela %08lx", brilho, (unsigned long)dispcnt);
+    ap_reg(m, 0);
+
+    /* a RAM: 4 MB espelhados em 0x02400000, ou mais que isso a vista */
+    {
+        volatile uint32_t *esp = (volatile uint32_t *)((uintptr_t)&ap_marca + 0x400000);
+        ap_marca = 0x12345678; DC_FlushRange((void *)&ap_marca, 32);
+        uint32_t v1 = *esp;
+        ap_marca = 0xCAFEF00D; DC_FlushRange((void *)&ap_marca, 32);
+        uint32_t v2 = *esp;
+        int espelho = v1 == 0x12345678 && v2 == 0xCAFEF00D;
+        snprintf(m, sizeof m, "RAM %s (%08lx %08lx)", espelho ? "4 MB, espelho" : "MAIS DE 4 MB",
+                 (unsigned long)v1, (unsigned long)v2);
+        ap_reg(m, 0);
+    }
+    {
+        void *blk = malloc(65536);
+        snprintf(m, sizeof m, "memoria livre %uK, bloco em %08lx", fs_heap_kb(), (unsigned long)(uintptr_t)blk);
+        ap_reg(m, 0);
+        free(blk);
+    }
+    snprintf(m, sizeof m, "som: iniciado %d, efeitos %ldK", audio_ok(), audio_bytes() / 1024);
+    ap_reg(m, !audio_ok());
+
+    /* o DMA: RAM -> VRAM (o caminho das imagens do jogo), VRAM -> RAM, e o
+       mesmo sem descarregar o cache (no aparelho difere; no melonDS nao) */
+    {
+        uint8_t *buf = (uint8_t *)malloc(16384), *volta = (uint8_t *)malloc(16384);
+        uint16_t *vr = (uint16_t *)(band_gfx + 256 * 192);   /* 64 linhas fora da tela */
+        if (buf && volta) {
+            for (int i = 0; i < 16384; i++) buf[i] = (uint8_t)(i * 7 + 3);
+            dma_copia(buf, vr, 16384);
+            unsigned ida = 0;
+            for (int i = 0; i < 8192; i++) if (vr[i] != (uint16_t)(buf[2 * i] | buf[2 * i + 1] << 8)) ida++;
+            memset(volta, 0, 16384);
+            dma_copia(vr, volta, 16384);
+            unsigned vo = 0;
+            for (int i = 0; i < 16384; i++) if (volta[i] != buf[i]) vo++;
+            DC_FlushAll();
+            volatile unsigned soma = 0;
+            for (int i = 0; i < 16384; i++) soma += buf[i];   /* traz o fim para o cache */
+            for (int i = 0; i < 16384; i++) buf[i] = (uint8_t)(i * 13 + 5);
+            dmaCopy(buf, vr, 16384);
+            unsigned sf = 0;
+            for (int i = 0; i < 8192; i++) if (vr[i] != (uint16_t)(buf[2 * i] | buf[2 * i + 1] << 8)) sf++;
+            snprintf(m, sizeof m, "DMA ida %u volta %u erradas; sem flush %u", ida, vo, sf);
+            ap_reg(m, ida || vo);
+        } else ap_reg("DMA: sem memoria para o teste", 1);
+        free(buf); free(volta);
+    }
+
+    /* o cartao: a 2 MB seguidos, 64 pedacos aleatorios e a mesma leitura
+       por dois caminhos (de uma vez e setor a setor) */
+    {
+        unsigned r0 = fs_repetidas, f0 = fs_falhas, d0 = fs_diverge, a7 = fs_n7, a9 = fs_n9;
+        FILE *f = fopen("bank.dat", "rb");
+        long tam = f ? fs_tam(f) : 0;
+        uint8_t *b1 = (uint8_t *)malloc(32768), *b2 = (uint8_t *)malloc(16384);
+        if (f && tam > 65536 && b1 && b2) {
+            long tot = 0; int ok = 1;
+            cpuStartTiming(2);
+            for (long o = 0; o + 32768 <= tam && o < 2 * 1024 * 1024; o += 32768) {
+                if (!fs_le(f, o, b1, 32768)) ok = 0;
+                tot += 32768;
+            }
+            uint32_t tk = cpuEndTiming(); if (!tk) tk = 1;
+            unsigned kbs = (unsigned)((unsigned long long)tot * 33513982ull / 1024ull / tk);
+            snprintf(m, sizeof m, "cartao seguido %u KB/s (%ldK em %lu ms)%s", kbs, tot / 1024,
+                     (unsigned long)(tk / 33514), ok ? "" : " FALHOU");
+            ap_reg(m, !ok);
+            uint32_t x = 12345, soma = 0, pior = 0; ok = 1;
+            for (int i = 0; i < 64; i++) {
+                x = x * 1103515245u + 12345u;
+                long o = (long)((x >> 8) % (uint32_t)((tam - 16384) / 512)) * 512;
+                cpuStartTiming(2);
+                if (!fs_le(f, o, b2, 16384)) ok = 0;
+                uint32_t t1 = cpuEndTiming();
+                soma += t1; if (t1 > pior) pior = t1;
+            }
+            unsigned long mu = (unsigned long)((unsigned long long)soma / 64 * 1000 / 33514);
+            unsigned long pu = (unsigned long)((unsigned long long)pior * 1000 / 33514);
+            snprintf(m, sizeof m, "cartao 64x16K: media %lu.%lu ms, pior %lu.%lu ms%s",
+                     mu / 1000, mu % 1000 / 100, pu / 1000, pu % 1000 / 100, ok ? "" : " FALHOU");
+            ap_reg(m, !ok);
+            unsigned dif1 = 0, dif2 = 0;
+            for (int i = 0; i < 16; i++) {
+                x = x * 1103515245u + 12345u;
+                long o = (long)((x >> 8) % (uint32_t)((tam - 16384) / 512)) * 512;
+                fs_le(f, o, b1, 16384);
+                for (int k = 0; k < 32; k++) fs_le(f, o + k * 512, b2 + k * 512, 512);
+                if (memcmp(b1, b2, 16384)) dif1++;
+                fs_le(f, o, b2, 16384);
+                if (memcmp(b1, b2, 16384)) dif2++;
+            }
+            snprintf(m, sizeof m, "cartao confere: %u e %u de 16 diferentes", dif1, dif2);
+            ap_reg(m, dif1 || dif2);
+        } else ap_reg("cartao: nao abriu bank.dat", 1);
+        free(b1); free(b2);
+        if (f) fclose(f);
+        snprintf(m, sizeof m, "setores ARM7 +%u ARM9 +%u; repet +%u falha +%u diverge +%u",
+                 fs_n7 - a7, fs_n9 - a9, fs_repetidas - r0, fs_falhas - f0, fs_diverge - d0);
+        ap_reg(m, fs_falhas != f0);
+    }
+    for (int i = 0; i < 3; i++) { fs_bench_info(m, sizeof m, i); ap_reg(m, 0); }
+    ap_espera_a();
+
+    /* as perguntas */
+    ap_pagina("TESTE DO APARELHO - responda com A ou B");
+    int r[5];
+    {   /* 1: listras pela CPU, sem DMA */
+        static const uint16_t cor[8] = { RGB15(31, 0, 0), RGB15(31, 31, 0), RGB15(0, 31, 0), RGB15(0, 31, 31),
+                                         RGB15(0, 0, 31), RGB15(31, 0, 31), RGB15(31, 31, 31), RGB15(12, 12, 12) };
+        for (int i = 0; i < 8; i++) BG_PALETTE[2 + i] = cor[i];
+        uint16_t *v = (uint16_t *)main_gfx;
+        for (int y = 0; y < 192; y++)
+            for (int x = 0; x < 128; x++) { uint16_t c = (uint16_t)(2 + x / 16); v[y * 128 + x] = c | c << 8; }
+        r[0] = ap_pergunta("1. Tela de CIMA: listras coloridas?", 0);
+    }
+    {   /* 2 e 3: um quadro da transformacao lido do cartao, por DMA e pela CPU */
+        static uint16_t ap_pal[256];
+        ap_cima_limpa();
+        bank_prepare(0);
+        const uint8_t *fr = frame_ram();
+        const uint16_t *pl = bank_pal(0);
+        uint32_t soma = 0;
+        for (int i = 0; i < 256 * 192; i++) soma = soma * 31 + fr[i];
+        if (pl) memcpy(ap_pal, pl, 512); else memset(ap_pal, 0, 512);
+        dma_copia(ap_pal, BG_PALETTE, 512);
+        dma_copia(fr, main_gfx, 256 * 192);
+        r[1] = ap_pergunta("2. Tela de CIMA: imagem da Ame?", 0);
+        ap_cima_limpa();
+        for (int i = 0; i < 30; i++) ap_quadro();
+        for (int i = 0; i < 256; i++) BG_PALETTE[i] = ap_pal[i];
+        uint16_t *v = (uint16_t *)main_gfx;
+        for (int i = 0; i < 256 * 192 / 2; i++) v[i] = (uint16_t)(fr[2 * i] | fr[2 * i + 1] << 8);
+        r[2] = ap_pergunta("3. E agora (de novo, outro jeito)?", 0);
+        snprintf(m, sizeof m, "quadro 0 soma %08lx paleta %s", (unsigned long)soma, pl ? "ok" : "FALHOU");
+        fs_bench(m);
+        ap_cima_limpa();
+    }
+    r[3] = ap_pergunta("4. Ouve um bip a cada segundo?", 1);
+    bgm_start(BGM_DT[0]);
+    r[4] = ap_pergunta("5. Ouve a musica?", 0);
+    bgm_stop();
+
+    ap_pagina("TESTE DO APARELHO - resultado");
+    static const char *pq[5] = { "listras", "imagem DMA", "imagem CPU", "bip", "musica" };
+    for (int i = 0; i < 5; i++) {
+        snprintf(m, sizeof m, "%d. %-10s %s", i + 1, pq[i], r[i] ? "sim" : "NAO");
+        ap_reg(m, !r[i]);
+    }
+    {
+        const char *sn = 0;
+        char b[64]; fs_bench_info(b, sizeof b, 1);
+        sn = strstr(b, "save nenhum") ? "NAO gravou o arquivo: tire foto" : "gravado em ngo_bench.txt";
+        ap_lin(sn, C_SEL);
+    }
+    ap_lin("Depois: abra um save e deixe na mesa,", C_TEXT);
+    ap_lin("o bench das cenas roda sozinho.", C_TEXT);
+    ap_espera_a();
+    clear_b(main_gfx, 1);
+    REG_MASTER_BRIGHT = brilho;
+}
+#endif
+
 #ifndef SONDA_CIMA
 #define SONDA_CIMA 0
 #endif
@@ -30796,12 +31135,45 @@ static void sonda_tela(void)
 }
 #endif
 
+/* Os dados do jogo (o NitroFS) nao abriram: uma tela de texto e para. */
+static void aviso_sem_dados(void)
+{
+    videoSetMode(MODE_0_2D);          /* tela de cima: so o fundo, preto */
+    BG_PALETTE[0] = 0;
+    consoleDemoInit();
+    int fs_dldi_dsid(void);
+    printf("\n Could not read the game data.\n\n");
+    /* O DLDI do SD do DSi/3DS (o nds-bootstrap do TWiLight em modo DS): no
+       DS Lite e no flashcart o DLDI e outro, entao la nao fala em modo DSi. */
+    if (fs_dldi_dsid())
+        printf(" On TWiLight Menu++: select\n"
+               " the game, press Y and set\n"
+               " \"Run in\" to \"DSi mode\".\n");
+    else
+        printf(" Copy ngo.nds to the card\n"
+               " again (the copy may be bad).\n");
+    for (;;) swiWaitForVBlank();
+}
+
 int main(void)
 {
     /* No DS de verdade um ponteiro nulo da "Data abort". A tela da quebra
        (crash_tela): PC e endereco embaixo, o diagnostico do jogo em cima. Com
        a foto, o ngo.elf diz a funcao (arm-none-eabi-addr2line). */
     setExceptionHandler(crash_tela);
+#ifdef SD_DIAG   /* TESTE (make DIAGSD=1): onde a leitura do cartao SD falha (DSi/TWiLight) */
+    { extern int fs_ok; int diag_sd(const char *, int); if (diag_sd("inicio do main", 1)) fs_ok = 1; }
+#endif
+#if defined(BENCH) && BENCH == 1
+    { extern unsigned ap_clk; ap_clk = clk_laco(); }   /* TESTE: o teste do aparelho */
+#endif
+#ifdef CLK_TESTE
+    setCpuClock(false); clk_67 = clk_laco();
+    setCpuClock(true);  clk_133 = clk_laco();
+#if CLK_TESTE == 2
+    setCpuClock(false);   /* a prova contraria: mede e volta a 67 */
+#endif
+#endif
 #if PERF_SONDA
     cpuStartTiming(2);   /* a sonda do Kyouizon (timers 2 e 3) */
 #endif
@@ -30955,6 +31327,13 @@ int main(void)
         sav_salva();
     }
     bank_open();
+    /* Sem as imagens o jogo seguia com tudo preto e mudo (DSi XL com o
+       TWiLight em modo DS, 2026-12-12: o cartao SD nao responde ali). Avisa
+       como abrir em modo DSi, onde funciona, e para. */
+#ifdef AVISO_TESTE   /* TESTE (make AVISO=1/2): a tela do aviso sem precisar falhar */
+    aviso_sem_dados();
+#endif
+    if (!bank_count()) aviso_sem_dados();
 #if defined(CHIP_TESTE) && CHIP_TESTE == 7
     { void fs_chip_teste(const char *); fs_chip_teste("apos bank_open"); }
 #endif
@@ -30978,6 +31357,9 @@ int main(void)
 #if defined(BENCH) && BENCH == 2
     bl_roda();   /* TESTE: o teste da letra (make BENCH=2) */
 #endif
+#if defined(BENCH) && BENCH == 1
+    ap_roda();   /* TESTE: o teste do aparelho (make BENCH=1) */
+#endif
 
     while (1) {
         if (t16_fim_ts) {
@@ -30989,7 +31371,11 @@ int main(void)
 #if PERF_SONDA || PERF_TXT
         static unsigned pf_ini; if (pf_ini) pf_ocu += pf_agora() - pf_ini;
 #endif
+#ifdef BANK_PAR   /* TESTE (make PAR=1): esperando o vblank, o leitor da transformacao (bank.c) anda */
+        cothread_yield_irq(IRQ_VBLANK);
+#else
         swiWaitForVBlank();
+#endif
 #ifdef LEITURA_LENTA
         { static unsigned up, ui; unsigned p = cx_pal(), i = cx_img();
           if (p != up || i != ui) { cx(0x46000000 | state, vbl_count, p, i); up = p; ui = i; } }
@@ -31405,6 +31791,7 @@ int main(void)
             // (no surto do Needy o A vem da colheita do vblank: um aperto curto
             // entre duas voltas lentas nao aparecia no keysDown)
             jn_pula = state == ST_JINE && !ha_resp &&
+                      (int)(vbl_count - jn_add_vbl) >= JN_PULA_MIN &&
                       (((keysDown() & KEY_TOUCH) && !soltar) || (keysDown() & KEY_A) ||
                        (ky_on && (ky_teclas & KEY_A)));
         }
@@ -31823,11 +32210,14 @@ int main(void)
                 memset(tw_dia, 0, sizeof tw_dia);   /* o historico do Poketter e da partida */
                 memset(tw_seg, 0, sizeof tw_seg);
                 memset(jn_usada, 0, sizeof jn_usada);
+                sv_foto_inicio();        /* so na 1a vez: o estado de um boot limpo */
             }
+            /* o texto de cima ANTES do som: o sfx le o cartao e, num microSD
+               lento (DSi), o logo saia com o som e as linhas so depois */
+            draw_bios();
             if (t == BIOS_SHOW) { draw_logo(sub_gfx, (256 - LOGO_W) / 2, 46);
                                   sfx(SND_BOOT_PIKO); }
             if (t == BIOS_DELAY) sfx(SND_BOOT_HDD);   // SE_BIOS_HDD
-            draw_bios();
             if (t > BIOS_DELAY + BIOS_TYPE + 30 || (k & KEY_A)) {
                 state = ST_SPLASH; t = 0;
                 // paleta preta ANTES do bitmap: copiar a paleta cheia primeiro
@@ -31948,9 +32338,12 @@ int main(void)
                     cau_sel = tp.px >= 128;
                     draw_caution_bottom();
                     if (cau_sel) { state = ST_USER; t = 0; day_sel = 0; }
+                    else { sfx(SND_UI_CANCEL); lg_de_aviso = 1; lg_comeca(); break; }
                 }
             }
             if ((k & KEY_A) && cau_sel) { state = ST_USER; t = 0; day_sel = 0; }
+            /* Cancel (no original, Application.Quit): volta a escolha do idioma */
+            else if (((k & KEY_A) && !cau_sel) || (k & KEY_B)) { sfx(SND_UI_CANCEL); lg_de_aviso = 1; lg_comeca(); }
             break;
 
         case ST_WELCOME:
@@ -32216,6 +32609,7 @@ int main(void)
                 // e nao os do save de teste.
                 if (novo_jogo) {
                     novo_jogo = 0;
+                    sv_novo_jogo();
                     day = 1;
                     followers = 1; stress = 5; affection = 40; darkness = 15;
                     time_pend = 0;
@@ -33410,7 +33804,10 @@ int main(void)
                     break;
                 }
                 if (kb_on) break;          /* segurar nao pula nada aqui */
-                if (ky_perg < 0 && (keysHeld() & (KEY_TOUCH | KEY_A))) ky_t = 9999;   /* o A tambem adianta */
+                /* (Segurar A/toque punha ky_t = 9999 a cada quadro: pulava ate o que o
+                   original nao deixa pular - o vermelho, a lista do surto, os 3,5 s do
+                   veredito - e a facada vinha logo. Quem adianta e o jn_pula, uma
+                   espera por aperto, so nas DelaySkippable, como no jogo.) */
                 if (ky_perg >= 0 && (k & KEY_TOUCH)) {
                     touchPosition tp;
                     touchRead(&tp);
@@ -33888,6 +34285,12 @@ int main(void)
             tr_t = (int)(vbl_count - tr_vbl0);
             if (tr_t < TR_SAIDA) {
                 // stream_ame_out_a: ela se levanta e sai do quarto
+                /* O clipe anda pelo RELOGIO, como no ST_LOVE: um quadro por volta
+                   do laco, no DSi (cada quadro dela vem do cartao) ela ia mais
+                   devagar que os 2 s do GoOut e o trem cortava antes de ela sair
+                   do quarto (2026-12-13). Lento, pula quadros e sai na hora. */
+                live_af = tr_t;
+                if (live_af > live_clip_len(live_clip)) live_af = live_clip_len(live_clip);
                 int nk = live_clip_nkeys(live_clip), want = -1, wf = 0;
                 for (int i = 0; i < nk; i++) {
                     int tk, fr;
@@ -33899,11 +34302,13 @@ int main(void)
                     live_ak = want;
                     live_show_frame(wf);
                 }
-                if (++live_af >= live_clip_len(live_clip))
-                    live_af = live_clip_len(live_clip);
                 break;
             }
-            if (tr_t == TR_SAIDA) {
+            /* Por flag, nao "== TR_SAIDA": no DSi a volta da saida dela passa de
+               um quadro, o relogio pulava o 120 e o trem vinha sem a musica e
+               sem a paleta dele (2026-12-13). */
+            if (!tr_trem) {
+                tr_trem = 1;
                 bgm_outra("bgm_train.raw");               /* BGM_Train */
                 // AppType Train / Train_twilight / Train_night: as texturas sao
                 // as mesmas, o que muda e a cor. Cada periodo tem sua paleta.
@@ -34322,6 +34727,9 @@ int main(void)
         case ST_SLEEP: {
             sl_t = (int)(vbl_count - sl_vbl0);
             if (sl_t < SL_SAIDA) {           // ela sai do quarto
+                /* pelo relogio, como a viagem (ST_TRIP): no DSi o quarto cortava antes dela sair */
+                live_af = sl_t;
+                if (live_af > live_clip_len(live_clip)) live_af = live_clip_len(live_clip);
                 int nk = live_clip_nkeys(live_clip), want = -1, wf = 0;
                 for (int i = 0; i < nk; i++) {
                     int tk, fr;
@@ -34333,8 +34741,6 @@ int main(void)
                     live_ak = want;
                     live_show_frame(wf);
                 }
-                if (++live_af >= live_clip_len(live_clip))
-                    live_af = live_clip_len(live_clip);
                 break;
             }
             {
@@ -34826,7 +35232,12 @@ int main(void)
                 // sistema: sem trocar a paleta ela herdava as cores das
                 // molduras das fichas.
                 dt_pal = pal_bottom;
-                if (!jan_fechando()) dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);   /* fechando: quem poe e o jan_minimiza */
+                /* A paleta da mesa NAO vai para a tela agora: a lista das
+                   fichas ainda esta no ar, e com ela ficava amarela e azul
+                   enquanto a transformacao carregava (no DSi, quase meio
+                   segundo - 2026-12-13). A transformacao poe a mesa escura
+                   junto com a imagem (escurecer_desktop); os dois finais
+                   abaixo, que nao passam por ela, copiam como antes. */
                 // Live.SetScenario: o roteiro do Day 0 so entra no primeiro
                 // dia da primeira volta, com a ficha que o jogador escolheu.
                 // Nos outros dias vale o roteiro da propria ficha.
@@ -34836,12 +35247,14 @@ int main(void)
                 // StartHaishin: com o Sexy Stream no nivel 5 o jogo enfileira o
                 // Ending_Av e da um return - a live nem comeca.
                 if (live_topic[live_sel] == 6 && live_level[live_sel] == 5) {
+                    if (!jan_fechando()) dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
                     av_comeca();
                     break;
                 }
                 // E o gemeo: Yamihaishin nivel 5, a Breakdown Stream 5. Aqui a
                 // live acontece - mas depois dos seis posts, e nao agora.
                 if (live_topic[live_sel] == 9 && live_level[live_sel] == 5) {
+                    if (!jan_fechando()) dmaCopy(kk(pal_bottom), BG_PALETTE_SUB, 256 * 2);
                     ym_comeca();
                     break;
                 }
