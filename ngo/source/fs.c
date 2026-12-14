@@ -97,6 +97,16 @@ static bool fs_le_um(FN_MEDIUM_READSECTORS le, int arm9, sec_t s, uint8_t *d)
 static bool fs_le_comum(FN_MEDIUM_READSECTORS le, int arm9, sec_t s, sec_t n, void *buffer)
 {
     uint8_t *b = (uint8_t *)buffer;
+#ifdef BOOT_TRACE
+    {   static int bt_lidas, bt_dentro; void bt(const char *);
+        if (!bt_dentro && bt_lidas < 2) {
+            static char m[40]; bt_lidas++;
+            snprintf(m, sizeof m, "%s leitura %d setor %lu", arm9 ? "arm9" : "arm7", bt_lidas, (unsigned long)s); bt(m);
+            bt_dentro = 1; bool r = fs_le_comum(le, arm9, s, n, buffer); bt_dentro = 0;
+            bt(r ? "  leu ok" : "  leu FALHOU"); return r;
+        }
+    }
+#endif
     if (n == 0) return true;
     if (arm9 && fs_na_dtcm(b, n)) {
         for (sec_t i = 0; i < n; i++)
@@ -195,7 +205,23 @@ int fs_mount(void)
 #ifdef NITRO_SD_DSI   /* TESTE (make SDDSI=1): no modo DSi le a ROM do cartao SD, como o TWiLight (argv) */
     if (!fs_ok && isDSiMode() && nitroFSInit("sd:/ngo.nds")) fs_ok = 1;
 #endif
+#ifdef BOOT_TRACE
+    if (!fs_ok) {
+        void bt(const char *); static char m[40];
+        if (io_dldi_data) {
+            snprintf(m, sizeof m, "dldi %.27s", io_dldi_data->friendlyName); bt(m);
+            snprintf(m, sizeof m, "f %lx t %.4s modo %d", (unsigned long)io_dldi_data->ioInterface.features,
+                     (const char *)&io_dldi_data->ioInterface.ioType, (int)dldiGetMode()); bt(m);
+        } else bt("dldi nenhum");
+        bt("fs nitroFSInit...");
+    }
+    {   int era = fs_ok;
+#endif
     if (!fs_ok && nitroFSInit(NULL)) fs_ok = 1;
+#ifdef BOOT_TRACE
+        if (!era) { void bt(const char *); static char m[40]; snprintf(m, sizeof m, "fs nitro %d errno %d", fs_ok, errno); bt(m); }
+    }
+#endif
     return fs_ok;
 }
 

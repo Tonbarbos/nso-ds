@@ -238,6 +238,12 @@ endif
 ifeq ($(GOT),1)   # TESTE: o GAME OVER logo na tela de saves (main.c, GO_TESTE)
 CFLAGS		+= -DGO_TESTE=1
 endif
+ifeq ($(BTR),1)   # TESTE: as etapas do boot escritas na tela de baixo (main.c bt)
+CFLAGS		+= -DBOOT_TRACE=1
+endif
+ifeq ($(D9),1)   # (sem efeito: o DLDI agora e sempre no ARM9, main.c)
+CFLAGS		+= -DDLDI_FORCA_ARM9=1
+endif
 ifeq ($(FSD),1)   # TESTE: tela de erro se o NitroFS nao montar (source/fs.c)
 CFLAGS		+= -DFS_DIAG=1
 endif

@@ -824,6 +824,11 @@ static int mv_leg = -2;          /* qual legenda esta desenhada */
    comeca o clipe, na miniatura do post, continua valendo como "pular" no
    primeiro quadro dele - e o clipe morria no mesmo gesto que o abriu. */
 static int mv_solto = 0;
+/* Pular o clipe pede SEGURAR (toque ou B) por 1,5 s: um toque so pulava sem
+   querer (dono, 2026-12-13). A barra embaixo enche enquanto segura. */
+#define MV_SEGURA 90
+static int mv_seg = 0, mv_bar = 0;
+static unsigned mv_seg_vbl = 0;
 static unsigned mv_vbl = 0;
 static const uint8_t *mv_pix = 0;
 static uint16_t pal_mv[256];
@@ -16299,7 +16304,7 @@ static void mv_comeca(void)
     mv_calmo = 0; mv_espera = 150;          /* 10 s a 15 fps */
     if (!mv_on) return;
     mvl_abre();
-    mv_q = 0; mv_som = 0; mv_pix = 0; mv_solto = 0;
+    mv_q = 0; mv_som = 0; mv_pix = 0; mv_solto = 0; mv_seg = 0; mv_bar = 0;
     {
         int fps = psy_vid_fps();
         if (fps < 1) fps = 12;
@@ -16440,6 +16445,17 @@ static void mv_tarja(int i)
             x += FONT_ADV((unsigned char)q[k]) + 1;
         }
     }
+    dt_pend = 1;
+    dt_pal = pal_bottom;
+}
+
+/* A barra de "segure para pular", w de 0 (apagada) a 240 px. */
+static void mv_barra(int w)
+{
+    if (w == mv_bar) return;
+    fill_b(dt_buf, 8, 180, 240, 4, C_PRETO);
+    if (w > 0) fill_b(dt_buf, 8, 180, w, 4, MV_C_TXT);
+    mv_bar = w;
     dt_pend = 1;
     dt_pal = pal_bottom;
 }
@@ -31155,12 +31171,43 @@ static void aviso_sem_dados(void)
     for (;;) swiWaitForVBlank();
 }
 
+#include <nds/arm9/dldi.h>
+#ifdef BOOT_TRACE   /* TESTE (make BTR=1): cada etapa do boot na tela de baixo; onde parar e onde trava */
+static char bt_log[24][33];
+static int bt_n;
+void bt(const char *m)
+{
+    if (bt_n < 24) { strncpy(bt_log[bt_n], m, 32); bt_log[bt_n][32] = 0; bt_n++; }
+    consoleDemoInit();   /* de novo a cada vez: o jogo reconfigura a tela de baixo no meio */
+    for (int i = 0; i < bt_n; i++) printf("%s\n", bt_log[i]);
+}
+#define BT(m) bt(m)
+#else
+#define BT(m) ((void)0)
+#endif
 int main(void)
 {
     /* No DS de verdade um ponteiro nulo da "Data abort". A tela da quebra
        (crash_tela): PC e endereco embaixo, o diagnostico do jogo em cima. Com
        a foto, o ngo.elf diz a funcao (arm-none-eabi-addr2line). */
     setExceptionHandler(crash_tela);
+    /* O leitor do cartao (DLDI) roda SEMPRE no ARM9. Com o AUTODETECT do
+       BlocksDS, um driver marcado "pode rodar no ARM7" (o do DSpico, 0x123)
+       ia para o ARM7 e a primeira leitura travava para sempre: tela preta
+       logo no boot, em modo DS e DSi (DSi XL + DSpico pelo TWiLight,
+       2026-12-13; t5/t7 paravam em "arm7 leitura 1 setor 0", a t6 com o
+       ARM9 abriu tudo). Os relatos de R4/Ace3DS e DS Lite pelo TWiLight
+       batem com isto. O ARM9 e o modo classico de todo driver. */
+#ifndef DLDI_NO_ARM7
+    dldiSetMode(DLDI_MODE_ARM9);
+#endif
+#ifdef BOOT_TRACE
+    {   static char m[40];
+        BT(isDSiMode() ? "1 main (DSi)" : "1 main (DS)");
+        snprintf(m, sizeof m, "argc %d", __system_argv->argvMagic == 0x5f617267 ? __system_argv->argc : -1); BT(m);
+        if (__system_argv->argvMagic == 0x5f617267 && __system_argv->argc > 0) { snprintf(m, sizeof m, "%.32s", __system_argv->argv[0]); BT(m); }
+    }
+#endif
 #ifdef SD_DIAG   /* TESTE (make DIAGSD=1): onde a leitura do cartao SD falha (DSi/TWiLight) */
     { extern int fs_ok; int diag_sd(const char *, int); if (diag_sd("inicio do main", 1)) fs_ok = 1; }
 #endif
@@ -31299,7 +31346,9 @@ int main(void)
 
     // O soundbank sao 1085 KB num pedaco so - se os pequenos vierem antes,
     // sobra espaco total mas nao um buraco desse tamanho.
+    BT("2 audio_init");
     audio_init();
+    BT("3 audio ok");
 #if defined(CHIP_TESTE) && CHIP_TESTE == 1
     { void fs_chip_teste(const char *); fs_chip_teste("apos audio_init"); }
 #endif
@@ -31313,7 +31362,9 @@ int main(void)
         static int16_t eco_mem[16384];   /* o eco em 16 bits (~1 s a meia taxa de 32 kHz) */
         audio_fx_mem(eco_mem, (int)sizeof eco_mem);
     }
+    BT("4 sav_carrega");
     sav_carrega();                   /* finais vistos, volumes, internet */
+    BT("5 sav ok");
 #if defined(CHIP_TESTE) && CHIP_TESTE == 2
     { void fs_chip_teste(const char *); fs_chip_teste("apos sav_carrega"); }
 #endif
@@ -31326,7 +31377,9 @@ int main(void)
         adieu = 0;                   /* so o port: desfaz o Save 0 */
         sav_salva();
     }
+    BT("6 bank_open");
     bank_open();
+    BT("7 bank ok");
     /* Sem as imagens o jogo seguia com tudo preto e mudo (DSi XL com o
        TWiLight em modo DS, 2026-12-12: o cartao SD nao responde ali). Avisa
        como abrir em modo DSi, onde funciona, e para. */
@@ -31344,6 +31397,7 @@ int main(void)
     // a webcam das lives dos dias 25 e 26 ficava preta (ou no ultimo quadro da
     // transformacao). Numa partida normal o uso e o mesmo: so muda quando abre.
     live_open();
+    BT("8 live ok - laco");
 #if defined(CHIP_TESTE) && CHIP_TESTE == 8
     { void fs_chip_teste(const char *); fs_chip_teste("apos live_open"); }
 #endif
@@ -34564,10 +34618,15 @@ int main(void)
             // DelaySkippable: segurar o toque pula, como em todo o resto do
             // jogo - mas so depois de o dedo ter saido da tela uma vez, senao
             // o toque na miniatura que abre o clipe o fecha no mesmo instante.
+            // Pular pede segurar 1,5 s (MV_SEGURA, no relogio do vblank: o
+            // laco do clipe nao roda a 60 por segundo).
             if (!(keysHeld() & KEY_TOUCH)) mv_solto = 1;
-            if (mv_solto && ((k & KEY_B) || (keysHeld() & KEY_TOUCH))) {
-                mv_fim(); break;
-            }
+            if ((keysHeld() & KEY_B) || (mv_solto && (keysHeld() & KEY_TOUCH))) {
+                if (!mv_seg) { mv_seg = 1; mv_seg_vbl = vbl_count; }
+                int e = (int)(vbl_count - mv_seg_vbl);
+                if (e >= MV_SEGURA) { mv_seg = 0; mv_bar = 0; mv_fim(); break; }
+                mv_barra(30 * (1 + e * 8 / MV_SEGURA));
+            } else if (mv_seg) { mv_seg = 0; mv_barra(0); }
             mv_tick();
             break;
 
