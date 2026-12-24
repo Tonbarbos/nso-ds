@@ -24,6 +24,23 @@ JINE conversation, the music video and the effects of every pill.
   <img src="docs/cuide.gif" width="300" alt="Take good care of her">
 </p>
 
+## Videos
+
+<table align="center">
+  <tr>
+    <td align="center" width="50%">
+      <a href="https://www.youtube.com/watch?v=lWIbysNGzQ0"><img src="https://i.ytimg.com/vi/lWIbysNGzQ0/maxresdefault.jpg" width="400" alt="Launch trailer on YouTube"></a><br>
+      <a href="https://www.youtube.com/watch?v=lWIbysNGzQ0"><b>Launch trailer</b></a><br>
+      <sub>1:41</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="https://www.youtube.com/watch?v=JtWP2dP0AKI"><img src="https://i.ytimg.com/vi/JtWP2dP0AKI/maxresdefault.jpg" width="400" alt="All 26 endings showcase on YouTube"></a><br>
+      <a href="https://www.youtube.com/watch?v=JtWP2dP0AKI"><b>All 26 endings showcase</b></a><br>
+      <sub>1:07:57, with how to get each one. Full spoilers!</sub>
+    </td>
+  </tr>
+</table>
+
 ## Languages
 
 English, Japanese, Chinese (Simplified and Traditional), Korean, Spanish, Italian, German,
