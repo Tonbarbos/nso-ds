@@ -133,11 +133,15 @@ const uint16_t *tw_img_pal(int i)
 // --- a motosserra do Nerdy Girl Overload --------------------------------
 // Dezessete quadros de 56x384 com uma paleta so, em nitrofs/chainsaw.dat: os
 // cinco primeiros sao o "idle" e os doze seguintes o "win" do OnFever. Um
-// quadro tem 21 KB; a dez quadros por segundo isso e menos do que a animacao da
-// live ja le do cartao, entao ele vem de la a cada troca em vez de morar na RAM.
+// quadro tem 21 KB. Lido do cartao a cada troca (dez por segundo) ele travava a
+// cena; agora cada um fica na RAM depois de lido, enquanto sobrar heap com folga, e
+// tudo e devolvido no fim (chainsaw_solta). Sem heap, volta a ler a cada troca.
 #define CS_HDR  12
+unsigned fs_heap_kb(void);
 static uint8_t cs_pix[CHAINSAW_W * CHAINSAW_H] __attribute__((aligned(4)));
 static int cs_qual = -1;
+static uint8_t *cs_mem[CHAINSAW_N];
+#define CS_FOLGA 320              /* KB de heap que ficam livres */
 
 int chainsaw_pal(uint16_t *pal)
 {
@@ -155,23 +159,47 @@ int chainsaw_pal(uint16_t *pal)
     return ok;
 }
 
-const uint8_t *chainsaw_img(int i)
+static int cs_le(int i, uint8_t *d)
 {
-    if (i < 0 || i >= CHAINSAW_N) i = 0;
-    if (cs_qual == i) return cs_pix;
     FILE *f = fs_mount() ? fopen("chainsaw.dat", "rb") : NULL;
-    if (!f) return cs_pix;
+    if (!f) return 0;
     uint8_t h[CS_HDR];
+    int ok = 0;
     if (fread(h, 1, CS_HDR, f) == CS_HDR) {
         long nc = h[10] | (h[11] << 8);
         long off = CS_HDR + nc * 2 + (long)i * (CHAINSAW_W * CHAINSAW_H);
-        if (fseek(f, off, SEEK_SET) == 0 &&
-            fread(cs_pix, 1, CHAINSAW_W * CHAINSAW_H, f) ==
-                CHAINSAW_W * CHAINSAW_H)
-            cs_qual = i;
+        ok = fseek(f, off, SEEK_SET) == 0 &&
+             fread(d, 1, CHAINSAW_W * CHAINSAW_H, f) == CHAINSAW_W * CHAINSAW_H;
     }
     fclose(f);
+    return ok;
+}
+
+const uint8_t *chainsaw_img(int i)
+{
+    if (i < 0 || i >= CHAINSAW_N) i = 0;
+    if (cs_mem[i]) return cs_mem[i];
+    if (cs_qual == i) return cs_pix;
+    if (fs_heap_kb() > CS_FOLGA + CHAINSAW_W * CHAINSAW_H / 1024) {
+        uint8_t *m = malloc(CHAINSAW_W * CHAINSAW_H);
+        if (m && cs_le(i, m)) return cs_mem[i] = m;
+        free(m);
+    }
+    if (cs_le(i, cs_pix)) cs_qual = i;
     return cs_pix;
+}
+
+/* Le o proximo quadro que ainda nao esta na RAM (se couber). */
+void chainsaw_adianta(void)
+{
+    if (fs_heap_kb() <= CS_FOLGA + CHAINSAW_W * CHAINSAW_H / 1024) return;
+    for (int i = 0; i < CHAINSAW_N; i++)
+        if (!cs_mem[i]) { chainsaw_img(i); return; }
+}
+
+void chainsaw_solta(void)
+{
+    for (int i = 0; i < CHAINSAW_N; i++) { free(cs_mem[i]); cs_mem[i] = NULL; }
 }
 
 // --- a figura do Welcome To My Religion ---------------------------------

@@ -619,7 +619,9 @@ void ef_aneis16(int id, uint16_t *dst, const int32_t *h, int nx, int gs, const u
                 const uint16_t *pal, int w, int ya, int yb)
 {
     uint16_t (*T)[256] = an16_t[id];
-    if (ya == 0) {
+    static uint16_t puro[EF_AN_N];     /* src NULL: so os aneis, sem a imagem */
+    if (!src && !puro[0]) for (int k = 0; k < EF_AN_N; k++) puro[k] = ef_matiz(k, 0, 0) | 0x8000;
+    if (ya == 0 && src) {
         if (an16_pronto[id]) an16_pronto[id] = 0;      /* as etapas ja fizeram */
         else {
             uint32_t chave = an16_chave_de(pal, w);
@@ -634,8 +636,16 @@ void ef_aneis16(int id, uint16_t *dst, const int32_t *h, int nx, int gs, const u
         const int32_t *ha = h + g0 * nx, *hb = ha + nx;
         for (int gx = 0; gx < nx; gx++)
             lin[gx] = ha[gx] + (((hb[gx] - ha[gx]) * fy) >> 4);
-        const uint8_t *s0 = src + y * 256, *s1 = s0 + 256;
         uint16_t *d = dst + yo * 128;
+        if (!src) {
+            for (int xo = 0; xo < 128; xo++) {
+                int x = xo * 2, g = x >> gs, fx = x & msk;
+                int hv = lin[g] + (((lin[g + 1] - lin[g]) * fx) >> gs);
+                d[xo] = puro[(hv >> 8) & (EF_AN_N - 1)];
+            }
+            continue;
+        }
+        const uint8_t *s0 = src + y * 256, *s1 = s0 + 256;
         for (int xo = 0; xo < 128; xo++) {
             int x = xo * 2;
             uint8_t c = s0[x];

@@ -68,8 +68,8 @@ One ROM works everywhere:
 - **melonDS** (PC or Android). Saves go to the save chip, or to its SD card if DLDI is on.
 - **DeSmuME** and other emulators. Saves go to the save chip, next to the ROM.
 
-Tested on a DS Lite with DS Pico, melonDS (PC and Android), DeSmuME, and through TWiLight Menu++
-and akmenu-next. Not tested yet on a real DSi or 3DS: if you try it, let me know how it went.
+Tested on a DS Lite and a DSi XL with DS Pico, melonDS (PC and Android), DeSmuME, and through TWiLight Menu++
+and akmenu-next. Not tested yet on a real 3DS: if you try it, let me know how it went.
 
 ## Building from source
 
@@ -83,21 +83,21 @@ The setup is a Python program, and `NGO_DS_setup.exe` is the official Python lau
 the Python icon. Everything else it runs (the compiler, ffmpeg, the setup scripts) is in the same
 folder, in plain sight. Here is the current version on VirusTotal:
 
-<p align="center"><a href="https://www.virustotal.com/gui/file/c435cdd9370ed588091c6e5b74f46b33ddadae9529e64a9f2ed7a3c8c6458048"><img src="docs/virustotal.png" width="720" alt="VirusTotal: NGO_DS_setup.zip, 0 of 54"></a></p>
+<p align="center"><a href="https://www.virustotal.com/gui/file/22f0a43bce20cd0eec9d124893426921ac79aa4b06bc2b3bc22681322be660a7"><img src="docs/virustotal.png" width="720" alt="VirusTotal: NGO_DS_setup.zip, 0 of 61"></a></p>
 
-SHA-256 of `NGO_DS_setup.zip`: `c435cdd9370ed588091c6e5b74f46b33ddadae9529e64a9f2ed7a3c8c6458048`
+SHA-256 of `NGO_DS_setup.zip`: `22f0a43bce20cd0eec9d124893426921ac79aa4b06bc2b3bc22681322be660a7`
 
 The small update package used by "Check for updates":
 
-<p align="center"><a href="https://www.virustotal.com/gui/file/3b2afdb505904ebbd3ad287428461eaafad38dc076b8510d6e2eddc1c7f1c635"><img src="docs/virustotal_update.png" width="720" alt="VirusTotal: NGO_DS_update.zip, 0 of 66"></a></p>
+<p align="center"><a href="https://www.virustotal.com/gui/file/9f08e929ab9c9dea238bcc6c2daefada667bd9db51b5da158826e727febe000d"><img src="docs/virustotal_update.png" width="720" alt="VirusTotal: NGO_DS_update.zip, 0 of 67"></a></p>
 
-SHA-256 of `NGO_DS_update.zip`: `3b2afdb505904ebbd3ad287428461eaafad38dc076b8510d6e2eddc1c7f1c635`
+SHA-256 of `NGO_DS_update.zip`: `9f08e929ab9c9dea238bcc6c2daefada667bd9db51b5da158826e727febe000d`
 
 The Linux setup:
 
-<p align="center"><a href="https://www.virustotal.com/gui/file/3db097dfa985f5a0b8975d84bdc9b83b050f0e47dda02bbb9228905b14cf500f"><img src="docs/virustotal_linux.png" width="720" alt="VirusTotal: NGO_DS_setup_linux.tar.gz, 0 of 56"></a></p>
+<p align="center"><a href="https://www.virustotal.com/gui/file/b27f9bc7cbbf3fc4f4781f4641806080245093ff8446e7a049e8db56505e95a3"><img src="docs/virustotal_linux.png" width="720" alt="VirusTotal: NGO_DS_setup_linux.tar.gz, 0 of 48"></a></p>
 
-SHA-256 of `NGO_DS_setup_linux.tar.gz`: `3db097dfa985f5a0b8975d84bdc9b83b050f0e47dda02bbb9228905b14cf500f`
+SHA-256 of `NGO_DS_setup_linux.tar.gz`: `b27f9bc7cbbf3fc4f4781f4641806080245093ff8446e7a049e8db56505e95a3`
 
 ## Credits
 

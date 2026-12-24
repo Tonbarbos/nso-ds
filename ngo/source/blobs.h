@@ -24,6 +24,8 @@ const uint8_t *tw_img_g(int i);
 #define CHAINSAW_FEVER 5          /* dali em diante e a animacao do OnFever */
 int chainsaw_pal(uint16_t *pal);
 const uint8_t *chainsaw_img(int i);
+void chainsaw_adianta(void);      /* le mais um quadro para a RAM */
+void chainsaw_solta(void);        /* devolve a RAM deles */
 
 /* A figura do Welcome To My Religion, de nitrofs/kyouso.img: 256x192 ja
    deitada sobre o branco, com a paleta dela. Devolve 0 se o arquivo faltar. */
