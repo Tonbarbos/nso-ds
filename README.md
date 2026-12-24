@@ -41,6 +41,23 @@ JINE conversation, the music video and the effects of every pill.
   </tr>
 </table>
 
+## Running on real hardware
+
+<table align="center">
+  <tr>
+    <td align="center">
+      <img src="docs/dsi_xl.jpg" height="360" alt="The game running on a blue DSi XL, with a cat behind it"><br>
+      <b>DSi XL</b><br>
+      <sub>TWiLight Menu++</sub>
+    </td>
+    <td align="center">
+      <img src="docs/ds_lite.jpg" height="360" alt="The game running on a black DS Lite"><br>
+      <b>DS Lite</b><br>
+      <sub>DS Pico</sub>
+    </td>
+  </tr>
+</table>
+
 ## Languages
 
 English, Japanese, Chinese (Simplified and Traditional), Korean, Spanish, Italian, German,
@@ -124,7 +141,7 @@ SHA-256 of `NGO_DS_setup_linux.tar.gz`: `b27f9bc7cbbf3fc4f4781f4641806080245093f
 - Korean and Vietnamese fonts: Galmuri9 and Galmuri7 by Lee Minseo (SIL Open Font License 1.1)
 - Flags: Terrabandiere (CC0) and Pixel Country Flags
 
-NEEDY STREAMER OVERLOAD is by xemono and WSS playpark. Original concept and scenario: Nyalra.
+NEEDY STREAMER OVERLOAD is by xemono and WSS playground. Original concept and scenario: Nyalra.
 Direction, design and development: kinakobooster. Pixel art: nen_ai. Character design: Ohisashiburi.
 Music: Aiobahn. Sound effects: peposoft. Producer: Daichi Saito. The game, its art, music and
 text belong to them. If you like this, buy the game.
