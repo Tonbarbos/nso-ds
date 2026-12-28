@@ -112,6 +112,15 @@ the port's own code in `ngo/`. The generators that turn your copy of the game in
 are not here: they ship inside the setup, which runs them and then compiles the ROM.
 Heads up: the code, comments and file names are in Portuguese.
 
+Want the whole project, with the generated code and the converted data? Open the setup from a
+terminal with `--manter` ("keep"). It works as usual and leaves everything in a `_work` folder,
+next to the ROM:
+
+- Windows: `.\NGO_DS_setup.exe setup --manter`
+- Linux: `./NGO_DS_setup.sh --manter`
+
+That folder has art, music and text from the game, so please don't share it.
+
 The setup is a Python program, and `NGO_DS_setup.exe` is the official Python launcher
 (`pythonw.exe`, signed by the Python Software Foundation) under another name. That is why it has
 the Python icon. Everything else it runs (the compiler, ffmpeg, the setup scripts) is in the same
@@ -146,4 +155,15 @@ Direction, design and development: kinakobooster. Pixel art: nen_ai. Character d
 Music: Aiobahn. Sound effects: peposoft. Producer: Daichi Saito. The game, its art, music and
 text belong to them. If you like this, buy the game.
 
-Licenses for everything the setup bundles are in `tools/setup/LICENSES.txt`.
+Licenses for everything the setup bundles are in `LICENSES.txt`, inside the setup.
+
+## License
+
+The port's own code is under the [MIT License](LICENSE): this repository and the scripts inside
+the setup. Use it, change it, fork it, just keep the credit.
+
+The button icons, by [@alludrawz](https://www.instagram.com/alludrawz/), and the Brazilian
+Portuguese translation, by [Fepulo](https://fepulo.itch.io/), can be used too, with credit to them.
+
+This does not cover the game itself: its art, music, text and characters belong to xemono and
+WSS playground. Third-party parts, and files with their own notice, keep their own licenses.
